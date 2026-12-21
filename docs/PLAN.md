@@ -1,18 +1,29 @@
 # Ember plan
 
+**Goal:** a small, offline security model with two jobs: (1) an AI agent security checker and (2) a secure code reviewer.
+
 | # | Phase | What | Status |
 |---|---|---|---|
-| 0 | Setup | Repo, my agent and proxies copied in, tests passing | in progress |
-| 1 | Baby LLM from scratch | Tokenizer, a tiny transformer, a training loop and text generation, trained on a small public-domain text on the laptop CPU. Learning only. | next |
-| 2 | Playground | A small Qwen in Ollama, behind my proxy, used from my terminal agent | |
-| 3 | Ember's memory | A cleaned, work-free store of facts about me that Ember searches before answering | |
-| 4 | Training data | Question and answer pairs from my own words, code and preferences | |
-| 5 | Fine-tune | LoRA fine-tune of Qwen into Ember (laptop or a free Colab GPU) | |
-| 6 | Package | `ollama run ember`, wired into the agent with retrieval | |
-| 7 | Test | A fixed test set: plain Qwen against Ember | |
+| 0 | Setup | Repo, the terminal agent and proxies, tests passing | done (PR #1); agent security fixes (PR #2) |
+| 1 | Baby LLM from scratch | A tiny GPT (0.8M parameters) trained on Tiny Shakespeare on the laptop CPU, to learn how models work. Learning only. | in progress |
+| 2 | Playground | Qwen3.5 2B in Ollama, used from the terminal agent and the `ember` CLI | next |
+| 3 | Retrieval | A local reference library (CWE entries, vulnerability classes) that Ember searches before answering | started (code) |
+| 4 | Datasets | Collect licensed public datasets for both jobs, check and record each license, convert them to one findings format, split into train / validation / test | |
+| 5 | Baseline | Score plain Qwen3.5 2B on the test split, so we can measure what fine-tuning adds | |
+| 6 | Fine-tune | LoRA fine-tune into Ember (a short CPU run, or a free Colab GPU) | |
+| 7 | Package | `ollama run ember` (Modelfile + GGUF), wired into the agent with retrieval | |
+| 8 | Evaluate | Ember against plain Qwen on the held-out test set, per job: precision, recall, format accuracy | |
 
-## Ground rules
-- Train on my own words, code and writing. Use notes written by an AI assistant only for retrieval, never as training data (Anthropic's terms do not allow Claude outputs to train other models).
-- Nothing confidential from work.
-- Data and model files never leave the laptop.
-- Cost: $0 (open models, Ollama, optionally a free Colab GPU).
+## Output format (both jobs)
+```json
+{"verdict": "unsafe", "findings": [
+  {"category": "prompt_injection | tool_poisoning | data_exfiltration | secret_leak | ssrf | CWE-89 | ...",
+   "severity": "high | medium | low", "evidence": "the exact text or line", "fix": "what to change"}]}
+```
+
+## Data rules
+- Training data: public datasets whose licenses allow commercial use (license checked and recorded in `docs/DATA.md`), plus examples written by the project owner.
+- Never AI assistant output as training data (Anthropic's terms forbid training other models on Claude's outputs). AI helps write code only.
+- No personal data, nothing confidential from any employer.
+- Data and model files stay on the laptop (`.gitignore`).
+- Cost: $0.

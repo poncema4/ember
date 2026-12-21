@@ -1,37 +1,43 @@
 # Ember
 
-Ember is my own small language model project. The goal is a model that knows me (who I am, how I code, how I like answers) and runs fully on my laptop, plus a terminal coding agent that talks to it.
+Ember is a small, specialized language model for **security**, built to run fully offline on an ordinary laptop. It has two jobs:
 
-It is a learning project. Ember will not replace a large hosted model like Claude for hard tasks. It is a private, offline, free helper for everyday questions, and a hands-on way to learn how language models are built, trained and fine-tuned.
+1. **AI agent security checker:** reads MCP tool descriptions, prompts and tool outputs, and flags prompt injection, tool poisoning, data exfiltration, leaked secrets and SSRF bait, with an explanation and a fix.
+2. **Secure code reviewer:** reads Python or TypeScript snippets and flags common vulnerabilities (OWASP Top 10 and CWE classes such as injection, path traversal and hard-coded secrets), with the line, the reason and a fix.
 
-## How Ember works
+Why small and narrow: a 2-billion-parameter model can't compete with large hosted models at everything, but fine-tuned on one job it is fast, private and free to run, and your code and prompts never leave your machine.
+
+## How Ember is built
 
 | Part | What it is |
 |---|---|
-| **The model** | A small open model (Qwen) fine-tuned on my own words, code and preferences. Fine-tuning teaches style. |
-| **Retrieval** | Ember looks up facts about me in a local notes store before answering. Retrieval supplies facts, so they stay correct and easy to update. |
-| **The agent** (`agent/`) | My terminal coding agent: an Ink chat UI, an agent loop, sandboxed file and shell tools, and providers. |
-| **The proxy** (`agent/src/ollamaCompatProxy.ts`) | A local server on `127.0.0.1:8792` that speaks the Claude Messages API format and answers with a local Ollama model, so Claude-format clients can run on Ember. |
+| **Base model** | Qwen3.5 2B (Apache 2.0), run locally with Ollama |
+| **Fine-tuning** | LoRA fine-tune on security data so Ember answers in one consistent findings format |
+| **Retrieval** | Ember looks up reference material (CWE entries, vulnerability classes) before answering, so its explanations stay accurate |
+| **The agent** (`agent/`) | A terminal agent and a local proxy that speaks the Claude Messages API format, so Claude-format clients can run on a local model |
+| **The baby model** (`llm/baby/`) | A tiny GPT written from scratch, to learn how language models work inside |
 
-Ember's training data and model files stay on this laptop only (see `.gitignore`). Nothing confidential from work goes into Ember.
+## Data rules
+Ember's training data must be legal to use commercially, so the model can be shared or sold:
+- Public datasets whose licenses allow commercial use (each license is checked and recorded), and examples written by the project owner.
+- No AI assistant output is used as training data (Anthropic's terms do not allow Claude's outputs to train other models). AI assistants help write the code only.
+- No personal data, and nothing confidential from any employer.
 
 ## Layout
 
 ```
-agent/   TypeScript terminal agent and the Claude-format proxies (from my claw-dev project)
-llm/     Python: the from-scratch baby model (phase 1), then fine-tuning (phase 5)
+agent/   TypeScript terminal agent and the Claude-format proxies
+llm/     Python: the from-scratch baby model, Ember's retrieval and CLI, later fine-tuning
 docs/    Plan and notes
-data/    local only, never committed
-models/  local only, never committed
+data/    datasets, local only, never committed
+models/  checkpoints, local only, never committed
 ```
 
-## Run the agent
+## Quick start
 
 ```
-cd agent
-npm install
-npm test
-npm run dev
+cd agent && npm install && npm test          # the agent
+cd llm && see llm/README.md                   # the model side
 ```
 
 ## Plan
