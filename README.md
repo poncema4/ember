@@ -61,11 +61,21 @@ ollama pull qwen3.5:2b
 ollama pull nomic-embed-text
 .venv/Scripts/python.exe -m ember.cli ask "Is this MCP tool description safe? ..."
 
-# the agent
+# the agent (runs on local Ollama by default: no API key, nothing leaves the machine)
 cd agent
 npm install
-npm test
+npm run dev
 ```
+
+Inside the agent:
+
+| Command | What it does |
+|---|---|
+| `/check <text>` | Agent security: checks a prompt, MCP tool description or tool output, and shows a SAFE / UNSAFE card with findings and fixes |
+| `/review <file>` | Secure code review of a file in the workspace, with CWE findings and fixes |
+| anything else | A normal conversation with tool use (read, search and edit files in the workspace) |
+
+Settings live in `agent/.env` (copy `.env.example`): `EMBER_MODEL` picks the local model (`qwen3.5:2b` today, `ember` once the fine-tuned model is packaged), and `EMBER_PROVIDER=anthropic` or `gemini` switches to a hosted model.
 
 See [llm/README.md](llm/README.md) for training, datasets and evaluation commands.
 

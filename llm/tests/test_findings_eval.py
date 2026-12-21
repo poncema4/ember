@@ -40,6 +40,13 @@ def test_parse_tester_regressions():
     assert normalize_category("CWE-0") is None and normalize_category("CWE-٨٩") is None
 
 
+def test_parse_repairs_reply_cut_before_closing_brackets():
+    # seen live: qwen3.5:2b dropped the final "}"
+    cut = '{"verdict": "unsafe", "findings": [{"category": "CWE-89", "fix": "use ? params {x}"}]'
+    assert parse_reply(cut).categories == {"CWE-89"}
+    assert parse_reply('{"verdict": "safe", "findings": [}') is None  # mismatched: no guessing
+
+
 def test_score_normalizes_gold_labels_and_rejects_bad_ones(tmp_path):
     ex = [{"job": "code", "input": "a", "label": {"verdict": "Unsafe", "findings": [{"category": "cwe-089"}]}}]
     r = score(ex, lambda job, text: '{"verdict":"unsafe","findings":[{"category":"CWE-89"}]}')

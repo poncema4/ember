@@ -7,7 +7,7 @@ export type AgentTurnResult = {
 export class CodingAgent {
   private readonly provider: LlmProvider;
 
-  constructor(args: { provider: ProviderName; apiKey: string; model: string; cwd: string }) {
+  constructor(args: { provider: ProviderName; apiKey: string; model: string; cwd: string; baseURL?: string }) {
     if (args.provider === "gemini") {
       this.provider = new GeminiProvider({
         apiKey: args.apiKey,
@@ -17,10 +17,13 @@ export class CodingAgent {
       return;
     }
 
+    // "local" (Ollama) and "anthropic" both speak the Messages API; local just has a baseURL.
     this.provider = new AnthropicProvider({
       apiKey: args.apiKey,
       model: args.model,
       cwd: args.cwd,
+      ...(args.baseURL ? { baseURL: args.baseURL } : {}),
+      disableThinking: args.provider === "local",
     });
   }
 
@@ -30,5 +33,10 @@ export class CodingAgent {
 
   async runTurn(prompt: string): Promise<AgentTurnResult> {
     return this.provider.runTurn(prompt);
+  }
+
+  // Stateless, tool-free request for a security verdict (/check, /review).
+  async check(prompt: string): Promise<AgentTurnResult> {
+    return this.provider.check(prompt);
   }
 }

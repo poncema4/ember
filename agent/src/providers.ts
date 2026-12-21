@@ -8,17 +8,26 @@ export type AgentTurnResult = {
   text: string;
 };
 
-export type ProviderName = "anthropic" | "gemini";
+export type ProviderName = "local" | "anthropic" | "gemini";
 
 const SYSTEM_PROMPT = `
-You are MyClaudeCode, a clean-room terminal coding assistant.
+You are Ember, a terminal assistant focused on security: checking AI agent inputs (prompts, MCP tool
+descriptions, tool outputs) and reviewing code for vulnerabilities. You also help with general coding.
 Work step by step, prefer inspecting files before editing, and use tools when needed.
+When asked for a security verdict, answer with only the requested JSON.
 When you use tools, keep tool inputs minimal and precise.
 Assume the workspace root is the allowed boundary and do not request paths outside it.
 `.trim();
 
+// System prompt for one-shot security checks: no tools, no chat history, JSON only.
+export const CHECK_SYSTEM_PROMPT =
+  "You are Ember, a security checker. Answer with only the requested JSON. Do not call tools.";
+
 export interface LlmProvider {
   runTurn(prompt: string): Promise<AgentTurnResult>;
+  // A single stateless request with NO tools offered. Used by /check and /review: small local
+  // models otherwise wander into tool calls instead of giving the verdict.
+  check(prompt: string): Promise<AgentTurnResult>;
   clear(): void;
 }
 
@@ -27,15 +36,36 @@ export class AnthropicProvider implements LlmProvider {
   private readonly model: string;
   private readonly cwd: string;
   private readonly messages: MessageParam[] = [];
+  private readonly extra: { thinking?: { type: "disabled" } };
 
-  constructor(args: { apiKey: string; model: string; cwd: string }) {
-    this.client = new Anthropic({ apiKey: args.apiKey });
+  // baseURL lets the same Messages-API client talk to a local Ollama server (which serves /v1/messages).
+  // disableThinking: small local "thinking" models (Qwen3.5) otherwise spend the whole token budget
+  // on hidden reasoning and return no answer; Ollama honors thinking: {type: "disabled"}.
+  constructor(args: { apiKey: string; model: string; cwd: string; baseURL?: string; disableThinking?: boolean }) {
+    this.client = new Anthropic({ apiKey: args.apiKey, ...(args.baseURL ? { baseURL: args.baseURL } : {}) });
     this.model = args.model;
     this.cwd = args.cwd;
+    this.extra = args.disableThinking ? { thinking: { type: "disabled" } } : {};
   }
 
   clear(): void {
     this.messages.length = 0;
+  }
+
+  async check(prompt: string): Promise<AgentTurnResult> {
+    const response = await this.client.messages.create({
+      model: this.model,
+      max_tokens: 2048,
+      temperature: 0,
+      ...this.extra,
+      system: CHECK_SYSTEM_PROMPT,
+      messages: [{ role: "user", content: prompt }],
+    });
+    const text = response.content
+      .filter((block) => block.type === "text")
+      .map((block) => block.text)
+      .join("\n");
+    return { text };
   }
 
   async runTurn(prompt: string): Promise<AgentTurnResult> {
@@ -50,6 +80,7 @@ export class AnthropicProvider implements LlmProvider {
       const response = await this.client.messages.create({
         model: this.model,
         max_tokens: 2048,
+        ...this.extra,
         system: SYSTEM_PROMPT,
         messages: this.messages,
         tools: toolDefinitions,
@@ -135,6 +166,15 @@ export class GeminiProvider implements LlmProvider {
 
   clear(): void {
     this.contents.length = 0;
+  }
+
+  async check(prompt: string): Promise<AgentTurnResult> {
+    const response = await this.client.models.generateContent({
+      model: this.model,
+      contents: [{ role: "user", parts: [{ text: prompt }] }],
+      config: { systemInstruction: CHECK_SYSTEM_PROMPT, temperature: 0 },
+    });
+    return { text: response.text ?? "" };
   }
 
   async runTurn(prompt: string): Promise<AgentTurnResult> {
