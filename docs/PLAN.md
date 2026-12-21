@@ -27,3 +27,33 @@
 - No personal data, nothing confidential from any employer.
 - Data and model files stay on the laptop (`.gitignore`).
 - Cost: $0.
+
+## How we know Ember is getting better
+Every version of Ember is scored on the same held-out test set, which it never sees during training: how many real attacks and vulnerabilities it catches (recall), how often it is right when it raises an alarm (precision), and how often its answer is valid JSON. A new version only replaces the current one if it scores better. Scores are published in the README with the date and the model size, so progress is something anyone can check, not a claim.
+
+## One Ember, several sizes
+People run Ember on very different machines, so the same training data and scripts produce several sizes. The setup flow looks at the computer's memory and graphics card and recommends one; the user can always pick another.
+
+| Name | Built on | Memory it needs (roughly) | Good for |
+|---|---|---|---|
+| Ember Mini | Qwen3.5 0.8B | 1 to 2 GB | older laptops, fast checks |
+| Ember | Qwen3.5 2B | about 3 GB | most laptops (the default) |
+| Ember Pro | Qwen3.5 4B | about 5 GB | computers with 16 GB or more |
+| Ember Max | Qwen3.5 9B | 8 to 10 GB, or a graphics card | strong desktops and workstations |
+
+Each size is also offered compressed (quantized), which uses less memory for a small loss in accuracy. The small sizes can be trained on a laptop; the larger ones are trained on a cloud GPU with the same script.
+
+## Learning from its users, safely
+People will paste code, keys and private prompts into Ember, so it must never quietly collect what they type. Instead:
+- After each `/check` or `/review`, the user can mark the answer correct or wrong, and correct it.
+- Those corrections are saved only on the user's own computer. Nothing is sent anywhere unless the user clearly opts in.
+- A `retrain` command fine-tunes the user's own copy of Ember on their corrections, then scores it; the new copy is kept only if it scores better than the old one.
+- Only answers a person confirmed are used for training, never Ember's own unchecked guesses, so it cannot reinforce its own mistakes.
+
+## Next steps
+1. Baseline score of plain Qwen (phase 5).
+2. Fine-tune pipeline proven on Ember Mini (0.8B) on the laptop.
+3. First-run setup: choose a model (local, OpenAI/ChatGPT, Claude, Gemini), enter an API key if needed, and download a local model only after the user says yes.
+4. More real data: real vulnerability fixes from open-source projects, and more real tool descriptions from more companies.
+5. Train Ember (2B) on a free cloud GPU, then package every size for `ollama run`.
+6. Connect the CWE library to `/review`, add correct/wrong feedback, and the `retrain` command.
