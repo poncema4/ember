@@ -71,13 +71,15 @@ def cosine(a: list[float], b: list[float]) -> float:
 
 def build_index(embed: Embedder, facts_dir: Path = FACTS_DIR, index_path: Path = INDEX_PATH) -> int:
     facts_dir = Path(facts_dir)
-    files = sorted(facts_dir.glob("*.md"))
+    # Subfolders too (e.g. data/reference/cwe/); a folder's README.md is license/attribution text,
+    # not reference content, so it is not indexed.
+    files = sorted(f for f in facts_dir.rglob("*.md") if f.name.lower() != "readme.md")
     if not files:
         raise FileNotFoundError(f"no reference files (*.md) in {facts_dir}")
     items = []
     for f in files:
         for chunk in chunk_markdown(f.read_text(encoding="utf-8")):
-            items.append({"text": chunk, "source": f.name})
+            items.append({"text": chunk, "source": f.relative_to(facts_dir).as_posix()})
     vectors = embed([it["text"] for it in items])
     for it, v in zip(items, vectors):
         it["vector"] = v

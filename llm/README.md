@@ -75,4 +75,4 @@ Ember looks up reference notes before answering. `ember/reference.py` builds the
 
 It also writes `data/reference/cwe/README.md` with the CWE version, the date and the CWE Terms of Use. The download is treated as untrusted data (parsed with `xml.etree` only; DOCTYPE/ENTITY declarations are refused).
 
-Note: `memory_store.build_index` currently reads only `data/reference/*.md`, not subfolders, so the `cwe/` notes are not indexed until it globs recursively (or the notes are written one level up).
+`memory_store.build_index` reads `data/reference/` including subfolders (folder `README.md` files are skipped), so after building the notes run `python -m ember.cli index` to make them searchable.
