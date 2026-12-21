@@ -1,6 +1,7 @@
-// Setup's device-aware model list: the recommended Ember size first, other sizes labelled, and a
-// clear message when an Ember size can't be downloaded yet. Ollama is a fake node:http server and
-// the device is a fake; nothing touches the real Ollama on 11434.
+// Setup's device-aware model list: the recommended Ember size first when it is installed or
+// published on GitHub Releases, unpublished sizes as "coming soon", and a clear message when an
+// Ember size can't be downloaded yet. Ollama is a fake node:http server, GitHub and the device
+// are fakes; nothing touches the real Ollama on 11434 or the network.
 
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -10,8 +11,11 @@ import { register } from "tsx/esm/api";
 
 import {
   EMBER_NOT_PUBLISHED_MESSAGE,
+  emberListNotes,
+  emberModelOf,
   localModelOptions,
   localOptionNote,
+  planEmberSizes,
   pullFailureMessage,
 } from "../src/setupLogic.ts";
 
@@ -21,30 +25,79 @@ const { runSetupWizard } = await import("../src/setup.tsx");
 const GIB = 1024 ** 3;
 const fakeDevice = (gb, gpus = []) => ({ totalRamBytes: Math.round(gb * GIB * 0.98), freeRamBytes: 4 * GIB, cpuCores: 8, gpus });
 
-test("localModelOptions with a recommendation: that Ember size first, then the others", () => {
-  const opts = localModelOptions(
-    [
-      { name: "qwen3.5:2b", size: 1 },
-      { name: "nomic-embed-text:latest", size: 1 },
-      { name: "llama3.2:3b", size: 1 },
-    ],
-    "ember-pro",
-  );
+const fakeRel = (model, bytes = 833_590_240) => ({ model, tag: `${model}-20261221`, publishedAt: "2026-12-21", bytes, assets: [] });
+const published = (...models) => new Map(models.map((m) => [m, fakeRel(m)]));
+
+test("localModelOptions, offline or nothing published: no Ember size is offered, the base model is recommended", () => {
+  const installed = [
+    { name: "qwen3.5:2b", size: 1 },
+    { name: "nomic-embed-text:latest", size: 1 },
+    { name: "llama3.2:3b", size: 1 },
+  ];
+  const opts = localModelOptions(installed, "ember-pro", new Map());
   assert.deepEqual(
     opts.map((o) => [o.name, o.installed]),
     [
-      ["ember-pro", false],
-      ["ember-mini", false],
-      ["ember", false],
-      ["ember-max", false],
       ["qwen3.5:2b", true],
       ["llama3.2:3b", true],
     ],
   );
-  assert.match(opts[0].note, /^recommended for this computer, 4B$/);
-  assert.equal(localOptionNote(opts[0]), "recommended for this computer, 4B, not installed: download about 3 GB?");
-  assert.equal(localOptionNote(opts[1]), "Ember 0.8B, not installed: download about 1 GB?");
-  assert.equal(localOptionNote(opts[4]), "installed, base model");
+  assert.equal(localOptionNote(opts[0]), "installed, recommended, base model");
+  const plan = planEmberSizes("ember-pro", installed, new Map());
+  assert.equal(plan.pick, null);
+  assert.deepEqual(emberListNotes(plan), [
+    "ember-pro (4B) fits this computer but isn't published yet.",
+    "Coming soon: ember-mini (0.8B), ember (2B), ember-pro (4B), ember-max (9B).",
+  ]);
+  // When GitHub could not be asked, the list says so instead of calling everything "coming soon".
+  assert.deepEqual(emberListNotes(plan, "Could not check GitHub for Ember downloads (timed out)."), [
+    "ember-pro (4B) fits this computer but isn't published yet.",
+    "Could not check GitHub for Ember downloads (timed out). Only Ember sizes already on this computer are listed.",
+  ]);
+});
+
+test("localModelOptions, ember-mini published and installed, 16 GB laptop: ember-mini is recommended, ember is coming soon", () => {
+  const installed = [{ name: "ember-mini:latest", size: GIB }, { name: "qwen3.5:2b", size: 1 }];
+  const opts = localModelOptions(installed, "ember", published("ember-mini"));
+  assert.deepEqual(
+    opts.map((o) => [o.name, o.installed]),
+    [
+      ["ember-mini", true],
+      ["qwen3.5:2b", true],
+    ],
+  );
+  assert.equal(localOptionNote(opts[0]), "installed, recommended for this computer, 0.8B");
+  assert.equal(opts[0].release, undefined, "an installed size is not downloaded again");
+  const plan = planEmberSizes("ember", installed, published("ember-mini"));
+  assert.equal(plan.pick, "ember-mini");
+  assert.deepEqual(emberListNotes(plan), [
+    "ember (2B) fits this computer but isn't published yet, so ember-mini is recommended for now.",
+    "Coming soon: ember (2B), ember-pro (4B), ember-max (9B).",
+  ]);
+});
+
+test("localModelOptions, ember published but not installed: offered as a GitHub download with its real size", () => {
+  const rel = fakeRel("ember", 2_000_000_000);
+  const opts = localModelOptions([{ name: "qwen3.5:2b", size: 1 }], "ember", new Map([["ember", rel], ["ember-mini", fakeRel("ember-mini")]]));
+  assert.deepEqual(
+    opts.map((o) => o.name),
+    ["ember", "ember-mini", "qwen3.5:2b"],
+  );
+  assert.equal(opts[0].release, rel);
+  assert.equal(localOptionNote(opts[0]), "recommended for this computer, 2B, not installed: download about 1.9 GB from GitHub?");
+  assert.equal(localOptionNote(opts[1]), "Ember 0.8B, not installed: download about 795.0 MB from GitHub?");
+  assert.equal(localOptionNote(opts[2]), "installed, base model");
+  assert.deepEqual(planEmberSizes("ember", [], new Map([["ember", rel]])), { pick: "ember", comingSoon: ["ember-mini", "ember-pro", "ember-max"] });
+});
+
+test("planEmberSizes: never recommends a size bigger than the device's; a size above it is still listed when usable", () => {
+  assert.equal(planEmberSizes("ember-mini", [], published("ember-pro")).pick, null);
+  assert.equal(planEmberSizes("ember-max", [], published("ember-mini", "ember")).pick, "ember");
+  const opts = localModelOptions([], "ember", published("ember-mini", "ember-pro"));
+  assert.deepEqual(
+    opts.map((o) => o.name),
+    ["ember-mini", "ember-pro", "qwen3.5:2b"],
+  );
 });
 
 test("localModelOptions: an installed Ember size is marked installed (ember:latest counts as ember)", () => {
@@ -52,7 +105,14 @@ test("localModelOptions: an installed Ember size is marked installed (ember:late
   assert.equal(opts[0].name, "ember");
   assert.equal(opts[0].installed, true);
   assert.equal(localOptionNote(opts[0]), "installed, recommended for this computer, 2B");
-  assert.equal(opts.filter((o) => o.name.startsWith("ember")).length, 4, "no duplicate for ember:latest");
+  assert.equal(opts.filter((o) => o.name.startsWith("ember")).length, 1, "no duplicate for ember:latest, unpublished sizes left out");
+});
+
+test("emberModelOf: only the plain or :latest name maps to a release", () => {
+  assert.equal(emberModelOf("ember"), "ember");
+  assert.equal(emberModelOf("Ember-Pro:latest"), "ember-pro");
+  assert.equal(emberModelOf("ember:q4"), null);
+  assert.equal(emberModelOf("qwen3.5:2b"), null);
 });
 
 test("pullFailureMessage: Ember sizes say 'not available yet', others show the error", () => {
@@ -144,28 +204,44 @@ async function fakeOllama({ tags = [] } = {}) {
   return { base: `http://127.0.0.1:${server.address().port}`, pulls, close: () => new Promise((r) => server.close(r)) };
 }
 
-function start(env, detectDevice) {
+// A fake GitHub: which sizes are published, and a recorded install with fake progress.
+function fakeReleases(models = [], { problem, fail } = {}) {
+  const installs = [];
+  return {
+    installs,
+    find: async () => ({ sizes: new Map(models.map((m) => [m, fakeRel(m, 2 * GIB)])), ...(problem ? { problem } : {}) }),
+    install: async (release, { onProgress }) => {
+      installs.push(release.model);
+      onProgress({ status: `downloading ${release.model} from GitHub`, completed: GIB, total: 2 * GIB });
+      await new Promise((r) => setTimeout(r, 50));
+      if (fail) throw new Error(fail);
+      onProgress({ status: "success", completed: 2 * GIB, total: 2 * GIB });
+    },
+  };
+}
+
+function start(env, detectDevice, emberReleases = fakeReleases()) {
   const stdin = new FakeStdin();
   const stdout = new FakeStdout();
-  const done = runSetupWizard({ env, envPath: "/tmp/not-written/.env", stdin, stdout, detectDevice });
+  const done = runSetupWizard({ env, envPath: "/tmp/not-written/.env", stdin, stdout, detectDevice, emberReleases });
   return { stdin, stdout, done };
 }
 
-test("wizard: shows the device summary and lists the recommended Ember size first", async () => {
+test("wizard, 16 GB laptop with only ember-mini published: ember-mini is recommended, ember is coming soon", async () => {
   const ollama = await fakeOllama({ tags: ["qwen3.5:2b"] });
   try {
-    const { stdin, stdout, done } = start({ OLLAMA_BASE_URL: ollama.base }, async () => fakeDevice(16));
+    const { stdin, stdout, done } = start({ OLLAMA_BASE_URL: ollama.base }, async () => fakeDevice(16), fakeReleases(["ember-mini"]));
     await waitFor(stdout, "Which model do you want Ember to use?");
     await press(stdin, stdout, "1");
     await waitFor(stdout, "Which local model?");
     const screen = stdout.fresh.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "");
     assert.match(screen, /16 GB RAM, no NVIDIA GPU -> ember \(2B\)/);
-    const first = screen.indexOf("1. ember ");
-    assert.ok(first >= 0, "item 1 is ember");
-    assert.match(screen.slice(first, first + 200), /recommended for this computer/);
-    assert.ok(screen.indexOf("2. ember-mini") > first);
-    assert.ok(screen.indexOf("qwen3.5:2b") > screen.indexOf("ember-max"), "other models come after the Ember sizes");
-    assert.match(screen, /not installed: download about 2 GB\?/);
+    assert.match(screen, /ember \(2B\) fits this computer but isn't published yet, so ember-mini is recommended for now\./);
+    assert.match(screen, /Coming soon: ember \(2B\), ember-pro \(4B\), ember-max \(9B\)\./);
+    const first = screen.indexOf("1. ember-mini");
+    assert.ok(first >= 0, "item 1 is ember-mini");
+    assert.match(screen.slice(first, first + 200), /recommended for this computer, 0\.8B, not installed: download about 2\.0 GB from GitHub\?/);
+    assert.ok(!/\d\. ember /.test(screen), "ember (2B) is not offered");
     stdin.write("\u0003");
     assert.equal(await done, null);
     assert.deepEqual(ollama.pulls, [], "nothing downloads without a yes");
@@ -174,26 +250,70 @@ test("wizard: shows the device summary and lists the recommended Ember size firs
   }
 });
 
-test("wizard: an Ember size that can't be downloaded yet gives a clear message and the list again", async () => {
+test("wizard: a published Ember size downloads from GitHub after a yes, never from the Ollama registry", async () => {
   const ollama = await fakeOllama({ tags: ["qwen3.5:2b"] });
   try {
-    const { stdin, stdout, done } = start({ OLLAMA_BASE_URL: ollama.base }, async () => fakeDevice(64));
+    const gh = fakeReleases(["ember-mini", "ember"]);
+    const { stdin, stdout, done } = start({ OLLAMA_BASE_URL: ollama.base }, async () => fakeDevice(16), gh);
     await waitFor(stdout, "Which model do you want Ember to use?");
     await press(stdin, stdout, "1");
     await waitFor(stdout, "Which local model?");
-    await press(stdin, stdout, "\r"); // the recommended size, ember-max
-    await waitFor(stdout, "Download ember-max (about 6 GB)?");
+    await press(stdin, stdout, "\r"); // ember, recommended
+    await waitFor(stdout, "Download ember (about 2.0 GB) from GitHub?");
     await press(stdin, stdout, "n");
     await waitFor(stdout, "Not downloaded. Pick another model.");
-    assert.deepEqual(ollama.pulls, [], "no means no download");
+    assert.deepEqual(gh.installs, [], "no means no download");
     await press(stdin, stdout, "1");
-    await waitFor(stdout, "Download ember-max");
+    await waitFor(stdout, "from GitHub?");
     await press(stdin, stdout, "y");
-    await waitFor(stdout, "isn't available to download yet");
+    await waitFor(stdout, "Remember this choice?");
+    assert.deepEqual(gh.installs, ["ember"]);
+    assert.deepEqual(ollama.pulls, [], "Ember sizes never go through /api/pull");
+    await press(stdin, stdout, "n");
+    assert.deepEqual(await done, { provider: "local", model: "ember", saveChoice: false, saveKey: false });
+  } finally {
+    await ollama.close();
+  }
+});
+
+test("wizard: a failed GitHub download shows why and the list again", async () => {
+  const ollama = await fakeOllama({ tags: ["qwen3.5:2b"] });
+  try {
+    const gh = fakeReleases(["ember-mini"], { fail: "ember-mini.q8_0.gguf: SHA-256 does not match the release; the file was not kept" });
+    const { stdin, stdout, done } = start({ OLLAMA_BASE_URL: ollama.base }, async () => fakeDevice(4), gh);
+    await waitFor(stdout, "Which model do you want Ember to use?");
+    await press(stdin, stdout, "1");
+    await waitFor(stdout, "Which local model?");
+    await press(stdin, stdout, "\r");
+    await waitFor(stdout, "from GitHub?");
+    await press(stdin, stdout, "y");
+    await waitFor(stdout, "Download of ember-mini from GitHub failed: ember-mini.q8_0.gguf: SHA-256 does not match");
     assert.match(stdout.fresh, /Which local model\?/);
-    assert.deepEqual(ollama.pulls, ["ember-max"]);
-    // The base model still works from the same list.
-    await press(stdin, stdout, "5");
+    stdin.write("\u0003");
+    assert.equal(await done, null);
+  } finally {
+    await ollama.close();
+  }
+});
+
+test("wizard, offline: says GitHub could not be checked; a typed unpublished Ember size is refused without a download", async () => {
+  const ollama = await fakeOllama({ tags: ["qwen3.5:2b"] });
+  try {
+    const gh = fakeReleases([], { problem: "Could not check GitHub for Ember downloads (timed out)." });
+    const { stdin, stdout, done } = start({ OLLAMA_BASE_URL: ollama.base }, async () => fakeDevice(64), gh);
+    await waitFor(stdout, "Which model do you want Ember to use?");
+    await press(stdin, stdout, "1");
+    await waitFor(stdout, "Which local model?");
+    assert.match(stdout.fresh, /Could not check GitHub for Ember downloads \(timed out\)\. Only Ember sizes already on this computer are listed\./);
+    assert.match(stdout.fresh, /1\. qwen3\.5:2b/);
+    await press(stdin, stdout, "2"); // type another model name
+    await waitFor(stdout, "Type an Ollama model name");
+    await press(stdin, stdout, "ember-max");
+    await press(stdin, stdout, "\r");
+    await waitFor(stdout, "isn't available to download yet");
+    assert.deepEqual(ollama.pulls, [], "ember-max is never pulled from the Ollama registry");
+    assert.deepEqual(gh.installs, []);
+    await press(stdin, stdout, "1");
     await waitFor(stdout, "Remember this choice?");
     await press(stdin, stdout, "n");
     assert.deepEqual(await done, { provider: "local", model: "qwen3.5:2b", saveChoice: false, saveKey: false });

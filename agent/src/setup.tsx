@@ -6,21 +6,28 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Box, render, Text, useApp, useInput } from "ink";
 import TextInput from "ink-text-input";
 
-import { deviceSummary, freeRamGB, recommendSize, type DeviceInfo, type EmberModel } from "./device.js";
+import { deviceSummary, freeRamGB, isEmberSizeName, recommendSize, type DeviceInfo, type EmberModel } from "./device.js";
 import type { ProviderName } from "./providers.js";
+import { findPublishedEmber, installEmberRelease, type EmberRelease, type PublishedEmber, type ReleaseProgress } from "./releases.js";
 import {
   DEFAULT_BASE_URLS,
+  EMBER_NOT_PUBLISHED_MESSAGE,
   HOSTED_MODEL_SUGGESTIONS,
   OLLAMA_DOWNLOAD_URL,
   PROVIDER_CHOICES,
   checkOllama,
+  emberListNotes,
+  emberModelOf,
   isLocalUrl,
   isModelInstalled,
   knownModelSize,
   listOllamaModels,
   localModelOptions,
   localOptionNote,
+  planEmberSizes,
   pullFailureMessage,
+  releaseFailureMessage,
+  releaseSize,
   maskKey,
   progressBar,
   providerChoice,
@@ -52,6 +59,17 @@ export type SetupOptions = {
    * The app passes detectDevice from device.ts; tests pass a fake. Left out, no size is recommended.
    */
   detectDevice?: () => Promise<DeviceInfo>;
+  /**
+   * Where Ember sizes come from: GitHub Releases of this repository (releases.ts). Tests pass a
+   * fake. Only asked when there is a device recommendation, the only list that offers Ember sizes.
+   */
+  emberReleases?: EmberReleaseSource;
+};
+
+export type EmberReleaseSource = {
+  /** Which sizes are published. Must not throw; failure means none published (with a problem). */
+  find: () => Promise<PublishedEmber>;
+  install: (release: EmberRelease, opts: { signal: AbortSignal; onProgress: (p: ReleaseProgress) => void }) => Promise<unknown>;
 };
 
 type DeviceAdvice = { model: EmberModel; summary: string; hint?: string };
@@ -190,10 +208,25 @@ function Wizard({ options, onDone }: { options: SetupOptions; onDone: (r: SetupR
   const [progress, setProgress] = useState<PullProgress | null>(null);
   const pullAbort = useRef<AbortController | null>(null);
   const advice = useRef<DeviceAdvice | null>(null);
-  const modelOptions = (installed: Parameters<typeof localModelOptions>[0]) =>
-    localModelOptions(installed, advice.current?.model);
+  const published = useRef<PublishedEmber | null>(null);
+  const listNotes = useRef<string[]>([]);
   const ollamaBase = (options.env.OLLAMA_BASE_URL?.trim() || DEFAULT_BASE_URLS.local).replace(/\/+$/, "");
   const fetchOpt = options.fetchImpl ? { fetchImpl: options.fetchImpl } : {};
+  const releases: EmberReleaseSource = options.emberReleases ?? {
+    find: () => findPublishedEmber(fetchOpt),
+    install: (release, o) =>
+      installEmberRelease(release, { ...fetchOpt, ...o, ...(options.env.OLLAMA_BASE_URL?.trim() ? { ollamaHost: ollamaBase } : {}) }),
+  };
+  const publishedSizes = () => published.current?.sizes ?? new Map();
+  const modelOptions = (installed: Parameters<typeof localModelOptions>[0]) => {
+    const rec = advice.current?.model;
+    listNotes.current = rec ? emberListNotes(planEmberSizes(rec, installed, publishedSizes()), published.current?.problem) : [];
+    return localModelOptions(installed, rec, publishedSizes());
+  };
+  const releaseFor = (model: string): EmberRelease | undefined => {
+    const m = emberModelOf(model);
+    return m ? publishedSizes().get(m) : undefined;
+  };
 
   const finish = useCallback(
     (r: SetupResult | null) => {
@@ -246,8 +279,18 @@ function Wizard({ options, onDone }: { options: SetupOptions; onDone: (r: SetupR
                 })
                 .catch(() => {})
             : Promise.resolve();
+        // Asked alongside the Ollama check; find() has its own short timeout and never throws.
+        const finding =
+          options.detectDevice && !published.current
+            ? releases
+                .find()
+                .then((p) => {
+                  published.current = p;
+                })
+                .catch(() => {})
+            : Promise.resolve();
         const status = await checkOllama(ollamaBase, fetchOpt);
-        await detecting;
+        await Promise.all([detecting, finding]);
         if (cancelled) return;
         if (!status.ok) {
           go({ name: "ollamaDown", message: status.message });
@@ -266,10 +309,13 @@ function Wizard({ options, onDone }: { options: SetupOptions; onDone: (r: SetupR
       pullAbort.current = controller;
       setProgress(null);
       const { model } = screen;
-      void pullOllamaModel(ollamaBase, model, (p) => !cancelled && setProgress(p), {
-        ...fetchOpt,
-        signal: controller.signal,
-      })
+      const release = releaseFor(model);
+      const onProgress = (p: PullProgress) => !cancelled && setProgress(p);
+      // Ember sizes come from GitHub Releases; everything else from the Ollama registry.
+      const download = release
+        ? releases.install(release, { signal: controller.signal, onProgress })
+        : pullOllamaModel(ollamaBase, model, onProgress, { ...fetchOpt, signal: controller.signal });
+      void download
         .then(() => {
           if (!cancelled) chooseLocal(model);
         })
@@ -281,7 +327,11 @@ function Wizard({ options, onDone }: { options: SetupOptions; onDone: (r: SetupR
           go(
             aborted
               ? { name: "localModels", options: opts, notice: `Download of ${model} cancelled.` }
-              : { name: "localModels", options: opts, error: pullFailureMessage(model, error) },
+              : {
+                  name: "localModels",
+                  options: opts,
+                  error: release ? releaseFailureMessage(model, error) : pullFailureMessage(model, error),
+                },
           );
         })
         .finally(() => {
@@ -303,6 +353,9 @@ function Wizard({ options, onDone }: { options: SetupOptions; onDone: (r: SetupR
     if (!m) return;
     const installed = opts.filter((o) => o.installed).map((o) => ({ name: o.name }));
     if (isModelInstalled(m, installed)) chooseLocal(m);
+    // An Ember size is never pulled from the Ollama registry (Ember does not own those names there):
+    // it downloads from GitHub Releases when published, otherwise it is not available yet.
+    else if (isEmberSizeName(m) && !releaseFor(m)) go({ name: "localModels", options: opts, error: EMBER_NOT_PUBLISHED_MESSAGE });
     else go({ name: "confirmDownload", model: m, options: opts });
   }
 
@@ -522,6 +575,11 @@ function Wizard({ options, onDone }: { options: SetupOptions; onDone: (r: SetupR
           <Title>Which local model?</Title>
           {advice.current ? <Text color={theme.glow}>{clean(advice.current.summary)}</Text> : null}
           {advice.current?.hint ? <Text color={theme.ash}>{clean(advice.current.hint)}</Text> : null}
+          {listNotes.current.map((line) => (
+            <Text key={line} color={theme.ash}>
+              {clean(line)}
+            </Text>
+          ))}
           <Text color={theme.ash}>Installed models start right away. Others need a download first (you will be asked).</Text>
           {s.notice ? <Text color={theme.glow}>{clean(s.notice)}</Text> : null}
           <ErrorLine text={s.error} />
@@ -552,11 +610,15 @@ function Wizard({ options, onDone }: { options: SetupOptions; onDone: (r: SetupR
 
     case "confirmDownload": {
       const s = screen;
+      const release = releaseFor(s.model);
+      const question = release
+        ? `Download ${clean(s.model)} (${releaseSize(s.model, release)}) from GitHub?`
+        : `Download ${clean(s.model)} (${knownModelSize(s.model)})?`;
       body = (
         <>
           <Title>{clean(s.model)} is not on this computer yet</Title>
           <YesNo
-            question={`Download ${clean(s.model)} (${knownModelSize(s.model)})?`}
+            question={question}
             onAnswer={(yes) =>
               yes
                 ? go({ name: "pulling", model: s.model, options: s.options })

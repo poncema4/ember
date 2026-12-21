@@ -12,6 +12,7 @@ import { parse as parseDotenv } from "dotenv";
 import { EMBER_SIZES, emberSize, isEmberSizeName, type EmberModel } from "./device.js";
 import { defaultEnvPath } from "./envPath.js";
 import type { ProviderName } from "./providers.js";
+import type { EmberRelease } from "./releases.js";
 import { redactSecret } from "./sanitize.js";
 
 export { defaultEnvPath };
@@ -465,7 +466,16 @@ export function knownModelSize(model: string): string {
 
 export const RECOMMENDED_LOCAL_MODEL = "qwen3.5:2b";
 
-export type LocalModelOption = { name: string; installed: boolean; note: string };
+export type LocalModelOption = {
+  name: string;
+  installed: boolean;
+  note: string;
+  /** Set for an Ember size that is not installed but published on GitHub Releases. */
+  release?: EmberRelease;
+};
+
+/** Published Ember sizes, by model (from releases.ts findPublishedEmber). */
+export type PublishedSizes = ReadonlyMap<EmberModel, EmberRelease>;
 
 // Embedding models (used for search, e.g. nomic-embed-text) cannot chat, so they are never offered.
 // Seen live: the real Ollama listed nomic-embed-text next to qwen3.5:2b.
@@ -474,25 +484,81 @@ export function isEmbeddingModel(name: string): boolean {
 }
 
 /**
+ * The Ember size a model name means when it can come from a release: "ember-pro" or
+ * "ember-pro:latest". Other tags ("ember:q4") and other names give null.
+ */
+export function emberModelOf(name: string): EmberModel | null {
+  const n = normalizeModelName(name);
+  const base = n.endsWith(":latest") ? n.slice(0, -":latest".length) : "";
+  return EMBER_SIZES.find((s) => s.model === base)?.model ?? null;
+}
+
+export type EmberPlan = {
+  /** The size marked "recommended for this computer", or null when none is installed or published. */
+  pick: EmberModel | null;
+  /** Sizes that are neither installed nor published: shown as "coming soon", never offered. */
+  comingSoon: EmberModel[];
+  /** Why the pick differs from the device's size, e.g. "ember (2B) fits this computer but isn't published yet". */
+  note?: string;
+};
+
+/**
+ * Adjust the device recommendation (recommendSize, which stays pure) to what can actually be
+ * used: the recommended size when it is installed or published, else the largest installed or
+ * published size that is not bigger, else none.
+ */
+export function planEmberSizes(recommended: EmberModel, installed: readonly InstalledModel[], published: PublishedSizes): EmberPlan {
+  const usable = (m: EmberModel) => isModelInstalled(m, installed) || published.has(m);
+  const comingSoon = EMBER_SIZES.filter((s) => !usable(s.model)).map((s) => s.model);
+  if (usable(recommended)) return { pick: recommended, comingSoon };
+  const limit = EMBER_SIZES.findIndex((s) => s.model === recommended);
+  const pick = [...EMBER_SIZES.slice(0, limit)].reverse().find((s) => usable(s.model))?.model ?? null;
+  const fits = `${recommended} (${emberSize(recommended).params}) fits this computer but isn't published yet`;
+  return { pick, comingSoon, note: pick ? `${fits}, so ${pick} is recommended for now.` : `${fits}.` };
+}
+
+/** Lines shown above the list: why the pick changed, which sizes are coming, or why GitHub wasn't asked. */
+export function emberListNotes(plan: EmberPlan, problem?: string): string[] {
+  const out: string[] = [];
+  if (plan.note) out.push(plan.note);
+  if (problem) {
+    out.push(`${problem} Only Ember sizes already on this computer are listed.`);
+  } else if (plan.comingSoon.length > 0) {
+    out.push(`Coming soon: ${plan.comingSoon.map((m) => `${m} (${emberSize(m).params})`).join(", ")}.`);
+  }
+  return out;
+}
+
+/**
  * The local models setup offers.
  * Without a device recommendation: `ember` first when installed, then the default, then other
  * installed chat models.
- * With one (`recommended`, from recommendSize): the recommended Ember size first, marked
- * "recommended for this computer", then the other Ember sizes, the base model and the other
- * installed chat models. Ember sizes that are not installed are offered for download (asked first).
+ * With one (`recommended`, from recommendSize): the Ember size from planEmberSizes first, marked
+ * "recommended for this computer", then the other Ember sizes that are installed or published,
+ * the base model and the other installed chat models. Ember sizes come from GitHub Releases, never
+ * from the Ollama registry, so a size that is neither installed nor published is not offered.
  */
-export function localModelOptions(installed: readonly InstalledModel[], recommended?: EmberModel): LocalModelOption[] {
+export function localModelOptions(
+  installed: readonly InstalledModel[],
+  recommended?: EmberModel,
+  published: PublishedSizes = new Map(),
+): LocalModelOption[] {
   const options: LocalModelOption[] = [];
   const add = (name: string, note: string) => {
     if (isEmbeddingModel(name)) return;
     if (options.some((o) => normalizeModelName(o.name) === normalizeModelName(name))) return;
     const isIn = isModelInstalled(name, installed);
-    options.push({ name, installed: isIn, note: isIn ? `installed${note ? `, ${note}` : ""}` : note });
+    const option: LocalModelOption = { name, installed: isIn, note: isIn ? `installed${note ? `, ${note}` : ""}` : note };
+    const ember = emberModelOf(name);
+    const release = ember && !isIn ? published.get(ember) : undefined;
+    if (release) option.release = release;
+    options.push(option);
   };
   if (recommended) {
-    add(recommended, `recommended for this computer, ${emberSize(recommended).params}`);
-    for (const s of EMBER_SIZES) add(s.model, `Ember ${s.params}`);
-    add(RECOMMENDED_LOCAL_MODEL, "base model");
+    const plan = planEmberSizes(recommended, installed, published);
+    if (plan.pick) add(plan.pick, `recommended for this computer, ${emberSize(plan.pick).params}`);
+    for (const s of EMBER_SIZES) if (!plan.comingSoon.includes(s.model)) add(s.model, `Ember ${s.params}`);
+    add(RECOMMENDED_LOCAL_MODEL, plan.pick ? "base model" : "recommended, base model");
     for (const m of installed) add(m.name, m.size ? formatBytes(m.size) : "");
     return options;
   }
@@ -503,10 +569,19 @@ export function localModelOptions(installed: readonly InstalledModel[], recommen
   return options;
 }
 
-/** The note shown next to a model in the list ("not installed: download about 2 GB?" when missing). */
+/** Download size of a published Ember size: the real size of its release files, else the estimate. */
+export function releaseSize(model: string, release?: EmberRelease): string {
+  return release && release.bytes > 0 ? `about ${formatBytes(release.bytes)}` : knownModelSize(model);
+}
+
+/**
+ * The note shown next to a model in the list: "not installed: download about 2.7 GB?" for an
+ * Ollama model, "not installed: download about 795.0 MB from GitHub?" for a published Ember size.
+ */
 export function localOptionNote(o: LocalModelOption): string {
   if (o.installed) return o.note;
-  return [o.note, `not installed: download ${knownModelSize(o.name)}?`].filter(Boolean).join(", ");
+  const download = o.release ? `download ${releaseSize(o.name, o.release)} from GitHub` : `download ${knownModelSize(o.name)}`;
+  return [o.note, `not installed: ${download}?`].filter(Boolean).join(", ");
 }
 
 export const EMBER_NOT_PUBLISHED_MESSAGE =
@@ -516,6 +591,11 @@ export const EMBER_NOT_PUBLISHED_MESSAGE =
 export function pullFailureMessage(model: string, error: unknown): string {
   if (isEmberSizeName(model)) return EMBER_NOT_PUBLISHED_MESSAGE;
   return `Download failed: ${error instanceof Error ? error.message : String(error)}`;
+}
+
+/** What to say when downloading an Ember size from GitHub fails (network, checksum, ollama create). */
+export function releaseFailureMessage(model: string, error: unknown): string {
+  return `Download of ${model} from GitHub failed: ${error instanceof Error ? error.message : String(error)}`;
 }
 
 export function formatBytes(n: number): string {
