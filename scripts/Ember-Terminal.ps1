@@ -5,8 +5,10 @@
 #   scripts\Ember-Terminal.cmd         start Ember (first run: setup asks which model to use)
 #   scripts\Ember-Terminal.cmd --setup         choose the provider or model again
 #   scripts\Ember-Terminal.cmd --provider openai --model gpt-5-mini
+#   scripts\Ember-Terminal.cmd --cwd ..\my-app      (a relative folder is read from where you started)
 #
-# Every argument is passed to the agent unchanged, except four that exist for the sandbox test
+# Every argument is passed to the agent unchanged, except a relative --cwd (made full from the folder
+# the script was started in) and four that exist for the sandbox test
 # (agent/tests/launcher.test.mjs), which passes fakes by full path so a test never reaches the real tools:
 #   -NodeCmd <path>  -NpmCmd <path>  -OllamaCmd <path>  -WingetCmd <path>
 # No admin rights are needed. No param block on purpose: agent flags such as --debug must not bind to
@@ -30,6 +32,32 @@ for ($i = 0; $i -lt $args.Count; $i++) {
     if ($a -eq '-WingetCmd' -and $hasValue) { $i++; $WingetCmd = "$($args[$i])"; continue }
     $Pass += $a
 }
+
+# The agent runs in agent\, so a relative --cwd would be read from there. Read it from the folder the
+# user started in instead: Ember-Terminal.cmd passes that folder in EMBER_START_DIR (it changes folder
+# before calling this script); run directly, it is the current folder. --cwd=X is passed on as --cwd X.
+$StartDir = "$env:EMBER_START_DIR"
+Remove-Item Env:EMBER_START_DIR -ErrorAction SilentlyContinue
+if (-not $StartDir) { $StartDir = (Get-Location).ProviderPath }
+function Resolve-FromStart([string]$Path) {
+    try {
+        if ([System.IO.Path]::IsPathRooted($Path)) { return $Path }
+        return [System.IO.Path]::GetFullPath((Join-Path $StartDir $Path))
+    } catch { return $Path }
+}
+$Fixed = @()
+for ($i = 0; $i -lt $Pass.Count; $i++) {
+    $a = $Pass[$i]
+    if ($a -eq '--cwd' -and ($i + 1) -lt $Pass.Count) {
+        $v = "$($Pass[$i + 1])"
+        if ($v.Trim() -and -not $v.StartsWith('--')) { $i++; $Fixed += '--cwd'; $Fixed += (Resolve-FromStart $v); continue }
+    }
+    if ($a.StartsWith('--cwd=') -and "$($a.Substring(6))".Trim()) {
+        $Fixed += '--cwd'; $Fixed += (Resolve-FromStart $a.Substring(6)); continue
+    }
+    $Fixed += $a
+}
+$Pass = $Fixed
 
 function Say([string]$Text) { Write-Host $Text }
 function Step([string]$Text) { Write-Host ''; Write-Host "== $Text" -ForegroundColor Cyan }

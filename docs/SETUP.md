@@ -86,7 +86,7 @@ Anything you type after the script name goes to Ember itself. From a terminal in
 ```
 scripts\Ember-Terminal.cmd --setup                 choose the model again
 scripts\Ember-Terminal.cmd --deep                  start in Deep mode
-scripts\Ember-Terminal.cmd --cwd C:\work\my-app    work on another folder (use a full path)
+scripts\Ember-Terminal.cmd --cwd C:\work\my-app    work on another folder (full, or relative to where you run it)
 scripts\Ember-Terminal.cmd --help                  list every flag
 ```
 
@@ -175,7 +175,7 @@ Installed models start right away. Others need a download first (you will be ask
 ```
 
 - Pick the first entry unless you have a reason not to.
-- Models you already have show `installed` and start straight away.
+- Models you already have show `installed` and start straight away. An Ember size that setup installed and that has a newer release on GitHub shows `installed, update available (download about 1.9 GB from GitHub)?` instead ([Update a model](#update-a-model)).
 - "Coming soon" sizes have no release yet and cannot be picked.
 - If GitHub could not be reached, the list says so and shows only the Ember sizes already on this computer.
 - "Type another model name" takes any model from the Ollama library (https://ollama.com/library). Embedding-only models are never listed, since they cannot answer.
@@ -195,7 +195,8 @@ Type `y` and Enter. Any other answer goes back to the list with "Not downloaded.
 1. downloads the release's `manifest.json`, the model file (or its parts) and the `Modelfile` from GitHub into `%LOCALAPPDATA%\ember\models\<release>` on Windows, or `~/.cache/ember/models/<release>` on macOS and Linux;
 2. checks every part's size and SHA-256 against the manifest, joins the parts and checks the whole file's SHA-256;
 3. runs `ollama create` so Ollama has the model;
-4. deletes the download folder, since Ollama keeps its own copy.
+4. deletes the download folder, since Ollama keeps its own copy;
+5. notes which release it installed in `installed.json` (`%LOCALAPPDATA%\ember\installed.json` on Windows, `~/.cache/ember/installed.json` on macOS and Linux), so setup can offer a newer release later ([Update a model](#update-a-model)).
 
 Downloads are only accepted from GitHub's own hosts over HTTPS. A file that does not match its SHA-256 is deleted and nothing is installed. If the install stops partway, the checked files are kept, so trying again does not download them again. Ember sizes always come from this repository's GitHub Releases, never from the Ollama library. Other models, such as `qwen3.5:2b`, are downloaded by Ollama from its own library.
 
@@ -250,7 +251,7 @@ Make an account with the provider, create a key on the page below, and copy it. 
 
 | Provider | Key page | Setting | Default model |
 |---|---|---|---|
-| Anthropic (Claude) | https://console.anthropic.com/settings/keys | `ANTHROPIC_API_KEY` | `claude-sonnet-4-20250514` |
+| Anthropic (Claude) | https://platform.claude.com/keys/api-keys | `ANTHROPIC_API_KEY` | `claude-sonnet-4-20250514` |
 | DeepSeek | https://platform.deepseek.com/api_keys | `DEEPSEEK_API_KEY` | `deepseek-flash` |
 | Gemini (Google) | https://aistudio.google.com/apikey | `GEMINI_API_KEY` | `gemini-2.5-flash` |
 | Groq | https://console.groq.com/keys | `GROQ_API_KEY` | `openai/gpt-oss-120b` |
@@ -259,7 +260,7 @@ Make an account with the provider, create a key on the page below, and copy it. 
 | OpenRouter | https://openrouter.ai/settings/keys | `OPENROUTER_API_KEY` | `moonshotai/kimi-k3.1-pro` |
 | Qwen (Alibaba Cloud Model Studio) | https://modelstudio.console.alibabacloud.com/ | `DASHSCOPE_API_KEY` | `qwen3.7-plus` |
 
-- The Anthropic address opens the Claude Console's API keys page.
+- The Anthropic address opens the API keys page of the Claude Platform (the old console.anthropic.com address redirects there).
 - Model Studio keys belong to one region. Ember uses the international (Singapore) region, so create the key there.
 - Cloud providers charge for use. Check the provider's pricing page.
 
@@ -297,7 +298,7 @@ Ember works on the files of its workspace. Started from the script, the workspac
 scripts\Ember-Terminal.cmd --cwd C:\work\my-app
 ```
 
-Use a full path with `--cwd`: a relative one is read from the `agent` folder.
+A relative path, such as `--cwd ..\my-app`, is read from the folder you ran the script from (on macOS and Linux too). Only when you start Ember by hand with `npm run dev` is it read from the `agent` folder.
 
 A file or folder outside the workspace is read only after you agree. Ember shows the full path and asks `Read a file outside the workspace? [y/N]` (or `Scan a folder outside the workspace?`). Nothing at that path is touched before you answer. Network paths such as `\\server\share\app.py` are refused. Put quotes around a path with spaces.
 
@@ -516,13 +517,29 @@ The next start installs the app's packages again only when they changed.
 
 ### Update a model
 
-Setup downloads an Ember size only when it is not on your computer. To get a newer release of a size you already have, remove it from Ollama, then pick it again in `/model`:
+When GitHub has a newer release of an Ember size that setup installed, the list in `/model` (or `--setup`) shows it as:
+
+```
+ 1. ember · recommended for this computer, 2B, installed, update available (download about 1.9 GB from GitHub)?
+```
+
+Pick it and Ember asks:
+
+```
+A newer ember is available
+Say no to keep using the installed one.
+Download ember-20261230 (about 1.9 GB) from GitHub and replace the installed ember? [y/N]
+```
+
+`y` downloads the new release with the same SHA-256 checks as a first install, then replaces the model in Ollama under the same name. Any other answer keeps the installed model and goes on with it.
+
+Setup knows which release you have from `installed.json`, which it writes after each install from GitHub. A size installed before this was added, [by hand](#download-a-model-by-hand) or by the PC training scripts has no entry there, so it shows plain `installed` and no update is offered. To update such a size (or any size), remove it from Ollama, then pick it again in `/model`:
 
 ```
 ollama rm ember
 ```
 
-Setup then offers the newest release from GitHub.
+Setup then offers the newest release from GitHub as a normal download.
 
 #### Download a model by hand
 
@@ -544,7 +561,7 @@ python -m ember.fetch_release --size ember
    ollama rm qwen3.5:2b
    ```
 2. **Delete the Ember folder.** This also deletes `agent/.env` with any saved key, the app's packages, and any downloaded notes or models inside it.
-3. **Delete the download folder if it is there.** It only remains when a model install stopped partway: `%LOCALAPPDATA%\ember` on Windows, `~/.cache/ember` on macOS and Linux.
+3. **Delete Ember's per-user folder if it is there:** `%LOCALAPPDATA%\ember` on Windows, `~/.cache/ember` on macOS and Linux. It holds `installed.json` (which releases setup installed) and, only when a model install stopped partway, the checked download.
 4. **Revoke saved API keys** on the provider's key page if you no longer need them.
 5. **Optional:** uninstall Node.js and Ollama if nothing else uses them. If the script installed them on Windows:
    ```
@@ -570,6 +587,6 @@ python -m ember.fetch_release --size ember
 | `Node.js 22 or newer is needed` | An older Node.js is installed | Install the LTS version from https://nodejs.org, close the window and start the script again |
 | `Installing the packages failed` | No internet connection during the first start | Connect and start the script again |
 | `No MITRE CWE notes on this computer` from `/explain` | The optional notes are not downloaded | See [Reference notes for /explain](#reference-notes-for-explain) |
-| `--cwd folder does not exist` | A relative `--cwd` is read from the `agent` folder | Give the full path, for example `--cwd C:\work\my-app` |
+| `--cwd folder does not exist` | The folder is not there. The start scripts read a relative `--cwd` from the folder you ran them from; started by hand with `npm run dev`, it is read from the `agent` folder | Check the path the message shows, or give the full path, for example `--cwd C:\work\my-app` |
 
 More on sizes, modes and providers: [MODELS.md](MODELS.md). How scores are measured: [EVALUATION.md](EVALUATION.md).

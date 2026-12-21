@@ -68,7 +68,7 @@ export const PROVIDER_CHOICES: readonly ProviderChoice[] = [
     models: ["claude-sonnet-4-20250514", "claude-opus-4-1-20250805", "claude-3-5-haiku-20241022"],
     keyVar: "ANTHROPIC_API_KEY",
     modelVar: "ANTHROPIC_MODEL",
-    keyHelpUrl: "https://console.anthropic.com/settings/keys",
+    keyHelpUrl: "https://platform.claude.com/keys/api-keys",
   },
   {
     // Source: https://api-docs.deepseek.com/ (base URL, Bearer DEEPSEEK_API_KEY),

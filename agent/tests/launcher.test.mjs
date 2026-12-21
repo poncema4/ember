@@ -18,6 +18,12 @@ const mkSandbox = (prefix) => {
   sandboxes.push(dir);
   return dir;
 };
+// The environment the launchers see: the real one minus anything that would change where --cwd is read from.
+const baseEnv = () => {
+  const env = { ...process.env };
+  delete env.EMBER_START_DIR;
+  return env;
+};
 test.after(() => {
   for (const d of sandboxes) fs.rmSync(d, { recursive: true, force: true, maxRetries: 5 });
 });
@@ -30,6 +36,7 @@ function winSandbox({ node = "v24.1.0", ollama = "stopped", env = "" } = {}) {
   fs.mkdirSync(path.join(repo, "scripts"), { recursive: true });
   fs.mkdirSync(path.join(repo, "agent"), { recursive: true });
   fs.copyFileSync(path.join(ROOT, "scripts", "Ember-Terminal.ps1"), path.join(repo, "scripts", "Ember-Terminal.ps1"));
+  fs.copyFileSync(path.join(ROOT, "scripts", "Ember-Terminal.cmd"), path.join(repo, "scripts", "Ember-Terminal.cmd"));
   fs.writeFileSync(path.join(repo, "agent", "package.json"), '{"name":"x","engines":{"node":">=22"}}');
   fs.writeFileSync(path.join(repo, "agent", "package-lock.json"), '{"lockfileVersion":3}');
   if (env) fs.writeFileSync(path.join(repo, "agent", ".env"), env);
@@ -63,21 +70,22 @@ function winSandbox({ node = "v24.1.0", ollama = "stopped", env = "" } = {}) {
   return { tmp, repo, bin, log: path.join(bin, "calls.log") };
 }
 
+const fakeArgs = (sb) => [
+  "-NodeCmd", path.join(sb.bin, "node.cmd"), "-NpmCmd", path.join(sb.bin, "npm.cmd"),
+  "-OllamaCmd", path.join(sb.bin, "ollama.cmd"), "-WingetCmd", path.join(sb.bin, "winget.cmd"),
+];
+
+// Runs the .ps1 directly, from sb.cwd when set, else the sandbox folder.
 function runPs(sb, answers, ...extra) {
   const r = spawnSync(
     "powershell",
-    [
-      "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", path.join(sb.repo, "scripts", "Ember-Terminal.ps1"),
-      "-NodeCmd", path.join(sb.bin, "node.cmd"), "-NpmCmd", path.join(sb.bin, "npm.cmd"),
-      "-OllamaCmd", path.join(sb.bin, "ollama.cmd"), "-WingetCmd", path.join(sb.bin, "winget.cmd"),
-      ...extra,
-    ],
+    ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", path.join(sb.repo, "scripts", "Ember-Terminal.ps1"), ...fakeArgs(sb), ...extra],
     {
       input: answers,
       encoding: "utf8",
-      cwd: sb.tmp,
+      cwd: sb.cwd ?? sb.tmp,
       timeout: 120_000,
-      env: { ...process.env, LOCALAPPDATA: path.join(sb.tmp, "lad") },
+      env: { ...baseEnv(), LOCALAPPDATA: path.join(sb.tmp, "lad") },
     },
   );
   const calls = fs.existsSync(sb.log) ? fs.readFileSync(sb.log, "utf8") : "";
@@ -176,6 +184,54 @@ test("a failed package install stops before the agent starts", win, () => {
   assert.doesNotMatch(r.calls, /npm run dev/);
 });
 
+// Runs scripts\Ember-Terminal.cmd itself, which changes to the repo folder before starting PowerShell.
+function runCmd(sb, ...extra) {
+  const r = spawnSync("cmd.exe", ["/d", "/c", path.join(sb.repo, "scripts", "Ember-Terminal.cmd"), ...fakeArgs(sb), ...extra], {
+    input: "",
+    encoding: "utf8",
+    cwd: sb.cwd ?? sb.tmp,
+    timeout: 120_000,
+    env: { ...baseEnv(), LOCALAPPDATA: path.join(sb.tmp, "lad") },
+  });
+  const calls = fs.existsSync(sb.log) ? fs.readFileSync(sb.log, "utf8") : "";
+  return { out: (r.stdout ?? "") + (r.stderr ?? ""), code: r.status, calls };
+}
+
+const devLine = (calls) => calls.split(/\r?\n/).find((l) => l.startsWith("npm run dev")) ?? "";
+const escRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, (c) => `\\${c}`);
+
+test("a relative --cwd (both forms) is read from the folder the script was started in; full paths are kept", win, () => {
+  const sb = winSandbox({ ollama: "running" });
+  sb.cwd = path.join(sb.tmp, "work");
+  fs.mkdirSync(sb.cwd);
+  const proj = escRe(path.join(sb.tmp, "proj"));
+
+  const split = runPs(sb, "", "--cwd", "..\\proj", "--deep");
+  assert.equal(split.code, 0, split.out);
+  assert.match(devLine(split.calls), new RegExp(`^npm run dev -- --cwd ${proj} --deep @ .*\\\\agent$`));
+
+  fs.rmSync(sb.log);
+  const joined = runPs(sb, "", "--cwd=sub");
+  assert.match(devLine(joined.calls), new RegExp(`^npm run dev -- --cwd ${escRe(path.join(sb.cwd, "sub"))} @`));
+
+  fs.rmSync(sb.log);
+  const full = path.join(sb.tmp, "elsewhere");
+  const kept = runPs(sb, "", "--cwd", full);
+  assert.match(devLine(kept.calls), new RegExp(`^npm run dev -- --cwd ${escRe(full)} @`));
+
+  // Through the .cmd, which changes to the repo folder first: still read from where it was started.
+  fs.rmSync(sb.log);
+  const viaCmd = runCmd(sb, "--cwd", "app");
+  assert.equal(viaCmd.code, 0, viaCmd.out);
+  assert.match(devLine(viaCmd.calls), new RegExp(`^npm run dev -- --cwd ${escRe(path.join(sb.cwd, "app"))} @`));
+
+  // No --cwd: nothing is added.
+  fs.rmSync(sb.log);
+  const none = runCmd(sb, "--setup");
+  assert.equal(none.code, 0, none.out);
+  assert.match(devLine(none.calls), /^npm run dev -- --setup @/);
+});
+
 // ---------------------------------------------------------------- macOS / Linux (POSIX sh)
 
 function findSh() {
@@ -212,7 +268,7 @@ function shSandbox({ node = "v24.1.0", ollama = true } = {}) {
   return {
     tmp, repo, bin, log: path.join(bin, "calls.log"),
     env: {
-      ...process.env,
+      ...baseEnv(),
       NODE: node ? toSh(path.join(bin, "node")) : toSh(path.join(bin, "no-node")),
       NPM: toSh(path.join(bin, "npm")),
       OLLAMA: ollama ? toSh(path.join(bin, "ollama")) : toSh(path.join(bin, "no-ollama")),
@@ -222,7 +278,7 @@ function shSandbox({ node = "v24.1.0", ollama = true } = {}) {
 
 function runSh(sb, ...args) {
   const r = spawnSync(SH, [toSh(path.join(sb.repo, "scripts", "ember-terminal.sh")), ...args], {
-    encoding: "utf8", cwd: sb.tmp, env: sb.env, timeout: 60_000,
+    encoding: "utf8", cwd: sb.cwd ?? sb.tmp, env: sb.env, timeout: 60_000,
   });
   const calls = fs.existsSync(sb.log) ? fs.readFileSync(sb.log, "utf8") : "";
   return { out: (r.stdout ?? "") + (r.stderr ?? ""), code: r.status, calls };
@@ -253,4 +309,28 @@ test("ember-terminal.sh: missing tools print the install command and install not
   assert.equal(r2.code, 0, r2.out);
   assert.match(r2.out, /brew install ollama|ollama\.com\/install\.sh/);
   assert.match(r2.calls, /npm run dev/);
+});
+
+test("ember-terminal.sh: a relative --cwd (both forms) is read from the folder it was started in; full paths are kept", posix, () => {
+  const sb = shSandbox();
+  sb.cwd = path.join(sb.tmp, "work");
+  fs.mkdirSync(sb.cwd);
+  fs.mkdirSync(path.join(sb.tmp, "proj"));
+  const tmpName = escRe(path.basename(sb.tmp));
+
+  const split = runSh(sb, "--cwd", "../proj", "--deep");
+  assert.equal(split.code, 0, split.out);
+  assert.match(devLine(split.calls), new RegExp(`^npm run dev -- --cwd \\S*/${tmpName}/proj --deep @ \\S*/agent$`));
+
+  fs.rmSync(sb.log);
+  const joined = runSh(sb, "--cwd=sub");
+  assert.match(devLine(joined.calls), new RegExp(`^npm run dev -- --cwd \\S*/${tmpName}/work/sub @`), "a folder that does not exist is still made full");
+
+  fs.rmSync(sb.log);
+  const kept = runSh(sb, "--cwd", "/opt/my app", "--setup");
+  assert.match(devLine(kept.calls), /^npm run dev -- --cwd \/opt\/my app --setup @/);
+
+  fs.rmSync(sb.log);
+  const none = runSh(sb, "--setup");
+  assert.match(devLine(none.calls), /^npm run dev -- --setup @/);
 });

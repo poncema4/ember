@@ -13,7 +13,7 @@ import { EMBER_SIZES, emberSize, isEmberSizeName, type EmberModel } from "./devi
 import { defaultEnvPath } from "./envPath.js";
 import type { ProviderName } from "./providers.js";
 import { PROVIDER_CHOICES, choiceById, presetForBaseURL, providerChoice, type ChoiceId, type ProviderChoice } from "./presets.js";
-import type { EmberRelease } from "./releases.js";
+import { isNewerRelease, type EmberRelease } from "./releases.js";
 import { redactSecret } from "./sanitize.js";
 
 export { defaultEnvPath };
@@ -447,7 +447,15 @@ export type LocalModelOption = {
   note: string;
   /** Set for an Ember size that is not installed but published on GitHub Releases. */
   release?: EmberRelease;
+  /**
+   * Set for an installed Ember size whose recorded release (installed.json) is older than the
+   * newest published one. Without a record nothing is compared and this stays unset.
+   */
+  update?: EmberRelease;
 };
+
+/** Installed release tag by Ember size, from releases.ts readInstalledRecord. */
+export type InstalledTags = ReadonlyMap<EmberModel, string>;
 
 /** Published Ember sizes, by model (from releases.ts findPublishedEmber). */
 export type PublishedSizes = ReadonlyMap<EmberModel, EmberRelease>;
@@ -512,21 +520,32 @@ export function emberListNotes(plan: EmberPlan, problem?: string): string[] {
  * "recommended for this computer", then the other Ember sizes that are installed or published,
  * the base model and the other installed chat models. Ember sizes come from GitHub Releases, never
  * from the Ollama registry, so a size that is neither installed nor published is not offered.
+ * An installed Ember size whose recorded release (`installedTags`) is older than the published
+ * one is marked "installed, update available (download about N GB from GitHub)?".
  */
 export function localModelOptions(
   installed: readonly InstalledModel[],
   recommended?: EmberModel,
   published: PublishedSizes = new Map(),
+  installedTags: InstalledTags = new Map(),
 ): LocalModelOption[] {
   const options: LocalModelOption[] = [];
   const add = (name: string, note: string) => {
     if (isEmbeddingModel(name)) return;
     if (options.some((o) => normalizeModelName(o.name) === normalizeModelName(name))) return;
     const isIn = isModelInstalled(name, installed);
-    const option: LocalModelOption = { name, installed: isIn, note: isIn ? `installed${note ? `, ${note}` : ""}` : note };
     const ember = emberModelOf(name);
-    const release = ember && !isIn ? published.get(ember) : undefined;
-    if (release) option.release = release;
+    const newest = ember ? published.get(ember) : undefined;
+    const have = ember ? installedTags.get(ember) : undefined;
+    const update = isIn && ember && newest && have && isNewerRelease(ember, newest.tag, have) ? newest : undefined;
+    const installedNote = update ? `installed, update available (download ${releaseSize(name, update)} from GitHub)?` : "installed";
+    const option: LocalModelOption = {
+      name,
+      installed: isIn,
+      note: isIn ? (update ? [note, installedNote] : [installedNote, note]).filter(Boolean).join(", ") : note,
+    };
+    if (newest && !isIn) option.release = newest;
+    if (update) option.update = update;
     options.push(option);
   };
   if (recommended) {

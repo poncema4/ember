@@ -8,7 +8,7 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { mkdir, open, readFile, rename, rm, stat } from "node:fs/promises";
+import { mkdir, open, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
@@ -256,6 +256,70 @@ export function modelsRoot(env: NodeJS.ProcessEnv = process.env, platform: NodeJ
   return path.join(home, ".cache", "ember", "models");
 }
 
+// ---------------------------------------------------------------------------------------------
+// Which release of each size is installed
+// ---------------------------------------------------------------------------------------------
+
+export const INSTALLED_RECORD = "installed.json";
+
+/**
+ * The record of which release of each Ember size this app installed, next to the download folder:
+ * %LOCALAPPDATA%\ember\installed.json on Windows, ~/.cache/ember/installed.json elsewhere.
+ */
+export function installedRecordPath(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform, home = os.homedir()): string {
+  return path.join(path.dirname(modelsRoot(env, platform, home)), INSTALLED_RECORD);
+}
+
+/** Installed release tag by size. Never throws: a missing or broken file means nothing is recorded. */
+export async function readInstalledRecord(file: string = installedRecordPath()): Promise<Map<EmberModel, string>> {
+  const out = new Map<EmberModel, string>();
+  let raw: unknown;
+  try {
+    raw = JSON.parse(await readFile(file, "utf8"));
+  } catch {
+    return out;
+  }
+  const sizes = (raw as { sizes?: unknown })?.sizes;
+  if (!sizes || typeof sizes !== "object") return out;
+  for (const s of EMBER_SIZES) {
+    const tag = (sizes as Record<string, unknown>)[s.model];
+    // Only a tag of that size's own form counts; anything else is ignored, never compared.
+    if (typeof tag === "string" && tagPattern(s.model).test(tag)) out.set(s.model, tag);
+  }
+  return out;
+}
+
+/** Record that `tag` of `model` is installed, keeping the other sizes' entries. Written in one step. */
+export async function recordInstalled(model: EmberModel, tag: string, file: string = installedRecordPath()): Promise<void> {
+  const current = await readInstalledRecord(file);
+  current.set(model, tag);
+  const text = `${JSON.stringify({ sizes: Object.fromEntries(current) }, null, 2)}\n`;
+  await mkdir(path.dirname(file), { recursive: true });
+  const tmp = `${file}.${process.pid}.tmp`;
+  try {
+    await writeFile(tmp, text, "utf8");
+    await rename(tmp, file);
+  } catch (error) {
+    await rm(tmp, { force: true }).catch(() => {});
+    throw error;
+  }
+}
+
+/** Date and same-day number of a <name>-YYYYMMDD(-N) tag, for ordering; null for another form. */
+function tagOrder(model: EmberModel, tag: string): [string, number] | null {
+  if (!tagPattern(model).test(tag)) return null;
+  const m = /-(\d{8})(?:-(\d+))?$/.exec(tag);
+  return m ? [m[1]!, Number(m[2] ?? 0)] : null;
+}
+
+/** True only when both tags are releases of `model` and `published` is the later one. */
+export function isNewerRelease(model: EmberModel, published: string, installed: string): boolean {
+  const a = tagOrder(model, published);
+  const b = tagOrder(model, installed);
+  if (!a || !b) return false;
+  return a[0] > b[0] || (a[0] === b[0] && a[1] > b[1]);
+}
+
 export type DownloadCheck = { bytes?: number; sha256?: string; maxBytes: number };
 
 /**
@@ -361,13 +425,19 @@ export type InstallOptions = {
   exec?: ExecLike;
   /** Ollama's address, passed to `ollama create` as OLLAMA_HOST when setup uses a non-default one. */
   ollamaHost?: string;
+  /**
+   * Where the installed tag is recorded after `ollama create` succeeds. Defaults to
+   * installedRecordPath(), or <root>/installed.json when `root` is given.
+   */
+  recordFile?: string;
 };
 
 /**
  * Download, check and install one published Ember size, as fetch_release.fetch does. Parts and a
  * .gguf already on disk with the right size and SHA-256 are not downloaded again. The parts are
  * deleted after a successful join, and the whole download folder after `ollama create` succeeds
- * (it stays when create fails, so a retry needs no new download). Returns that folder's path.
+ * (it stays when create fails, so a retry needs no new download). The installed tag is then
+ * recorded (installed.json), so setup can offer a newer release later. Returns that folder's path.
  */
 export async function installEmberRelease(release: EmberRelease, opts: InstallOptions = {}): Promise<string> {
   const fetchImpl = opts.fetchImpl ?? fetch;
@@ -447,6 +517,10 @@ export async function installEmberRelease(release: EmberRelease, opts: InstallOp
   // Ollama copied the weights into its own store, so the download folder is a redundant copy of
   // up to 6 GB. It is kept only when create fails (that throws above), so a retry needs no download.
   await rm(dir, { recursive: true, force: true });
+  // The model is installed either way; a record that cannot be written only means setup will not
+  // offer updates for this size (it then shows plain "installed").
+  const recordFile = opts.recordFile ?? (opts.root ? path.join(opts.root, INSTALLED_RECORD) : installedRecordPath());
+  await recordInstalled(m.name, release.tag, recordFile).catch(() => {});
   report({ status: "success", completed: total, total });
   return dir;
 }
