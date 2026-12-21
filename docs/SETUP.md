@@ -23,7 +23,7 @@ Ember comes in four sizes. The setup screen reads your computer's RAM and NVIDIA
 |---|---|---|---|---|
 | `ember-mini` | Qwen3.5 0.8B | 795 MB | about 1 GB | less than 8 GB of RAM |
 | `ember` | Qwen3.5 2B | 1.9 GB | about 2 GB | 8 to 16 GB of RAM |
-| `ember-pro` | Qwen3.5 4B | not published yet | about 3 GB | more than 16 GB of RAM (for example 24 GB), or an NVIDIA GPU with 6 GB or more |
+| `ember-pro` | Qwen3.5 4B | 2.8 GB | about 3 GB | more than 16 GB of RAM (for example 24 GB), or an NVIDIA GPU with 6 GB or more |
 | `ember-max` | Qwen3.5 9B | not published yet | about 6 GB | 32 GB of RAM or more, or an NVIDIA GPU with 12 GB or more |
 
 - The download sizes are the files of the current GitHub Releases. Setup always shows the real size before it asks you to download.
@@ -165,13 +165,14 @@ Do that and press `r`. If Ollama runs on another computer, set `OLLAMA_BASE_URL`
 
 ```
 This computer: 16 GB RAM, no NVIDIA GPU -> ember (2B). 16 GB of RAM runs ember (2B, about 2 GB to run) comfortably.
-Coming soon: ember-pro (4B), ember-max (9B).
+Coming soon: ember-max (9B).
 Installed models start right away. Others need a download first (you will be asked).
 
  1. ember-mini · Ember 0.8B, not installed: download about 795.0 MB from GitHub?
  2. ember · recommended for this computer, 2B, not installed: download about 1.9 GB from GitHub?
- 3. qwen3.5:2b · base model, not installed: download about 2.7 GB?
- 4. Type another model name (for example qwen3:4b)
+ 3. ember-pro · Ember 4B, not installed: download about 2.8 GB from GitHub?
+ 4. qwen3.5:2b · base model, not installed: download about 2.7 GB?
+ 5. Type another model name (for example qwen3:4b)
 ```
 
 - The list is always in the same order: the Ember sizes from smallest to largest (`ember-mini`, `ember`, `ember-pro`, `ember-max`), then the plain Qwen3.5 base models, then any other model you have in Ollama.
