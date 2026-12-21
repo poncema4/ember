@@ -5,7 +5,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
@@ -14,7 +14,11 @@ import {
   checkModelfile,
   findPublishedEmber,
   installEmberRelease,
+  installedRecordPath,
+  isNewerRelease,
   modelsRoot,
+  readInstalledRecord,
+  recordInstalled,
   pickRelease,
   publishedFromReleases,
   tagPattern,
@@ -180,6 +184,7 @@ test("installEmberRelease: downloads parts through the allowed redirect, checks,
     assert.equal(last.completed, gh.whole.length);
     assert.equal(last.total, gh.whole.length);
     assert.ok(gh.requests.some((u) => u.startsWith("https://release-assets.githubusercontent.com/")));
+    assert.deepEqual(JSON.parse(readFileSync(path.join(root, "installed.json"), "utf8")), { sizes: { ember: "ember-20261222" } });
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -308,4 +313,59 @@ test("findPublishedEmber: offline, rate limited or a bad answer means nothing pu
   });
   assert.equal(ok.problem, undefined);
   assert.deepEqual([...ok.sizes.keys()], ["ember-mini"]);
+});
+
+// --- which release is installed -----------------------------------------------------------------
+
+test("installedRecordPath: next to the per-user models folder", () => {
+  assert.equal(
+    installedRecordPath({ LOCALAPPDATA: "C:\\Users\\a\\AppData\\Local" }, "win32", "C:\\Users\\a"),
+    path.join("C:\\Users\\a\\AppData\\Local", "ember", "installed.json"),
+  );
+  assert.equal(installedRecordPath({}, "linux", "/home/x"), path.join("/home/x", ".cache", "ember", "installed.json"));
+  assert.equal(path.dirname(installedRecordPath({}, "darwin", "/Users/x")), path.dirname(modelsRoot({}, "darwin", "/Users/x")));
+});
+
+test("recordInstalled / readInstalledRecord: keeps other sizes, ignores a broken file and foreign tags", async () => {
+  const root = tmpRoot();
+  try {
+    const file = path.join(root, "sub", "installed.json");
+    assert.equal((await readInstalledRecord(file)).size, 0, "no file: nothing recorded");
+    await recordInstalled("ember-mini", "ember-mini-20261221", file);
+    await recordInstalled("ember", "ember-20261222", file);
+    await recordInstalled("ember-mini", "ember-mini-20261230", file);
+    assert.deepEqual(Object.fromEntries(await readInstalledRecord(file)), { "ember-mini": "ember-mini-20261230", ember: "ember-20261222" });
+    assert.deepEqual(readdirSync(path.dirname(file)), ["installed.json"], "no temporary file left behind");
+
+    writeFileSync(file, "{not json");
+    assert.equal((await readInstalledRecord(file)).size, 0);
+    writeFileSync(file, JSON.stringify({ sizes: { ember: "ember-mini-20261221", "ember-pro": 5, "not-ember": "x-20261221", "ember-max": "ember-max-20261222" } }));
+    assert.deepEqual(Object.fromEntries(await readInstalledRecord(file)), { "ember-max": "ember-max-20261222" });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("isNewerRelease: later date or same-day number wins; other forms never compare", () => {
+  assert.equal(isNewerRelease("ember", "ember-20261230", "ember-20261222"), true);
+  assert.equal(isNewerRelease("ember", "ember-20261222-2", "ember-20261222"), true);
+  assert.equal(isNewerRelease("ember", "ember-20261222-10", "ember-20261222-9"), true);
+  assert.equal(isNewerRelease("ember", "ember-20261222", "ember-20261222"), false);
+  assert.equal(isNewerRelease("ember", "ember-20261221", "ember-20261222"), false);
+  assert.equal(isNewerRelease("ember", "ember-mini-20261230", "ember-20261222"), false);
+  assert.equal(isNewerRelease("ember", "ember-20261230", "hand-made"), false);
+});
+
+test("installEmberRelease: a failed ollama create records nothing; an install records next to the given root", async () => {
+  const root = tmpRoot();
+  try {
+    const gh = fakeRelease("ember-mini", [Buffer.from("tiny model")]);
+    await assert.rejects(installEmberRelease(gh.release, { fetchImpl: gh.fetchImpl, root, exec: fakeExec({ fail: "no" }).exec }));
+    assert.ok(!existsSync(path.join(root, "installed.json")));
+    const recordFile = path.join(root, "elsewhere", "installed.json");
+    await installEmberRelease(gh.release, { fetchImpl: gh.fetchImpl, root, exec: fakeExec().exec, recordFile });
+    assert.deepEqual(Object.fromEntries(await readInstalledRecord(recordFile)), { "ember-mini": "ember-mini-20261222" });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

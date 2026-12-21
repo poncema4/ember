@@ -83,7 +83,7 @@ The agent works with any of these providers. Pick one in setup or with `/model`;
 | Choice in setup | What you need | Default model | Key variable |
 |---|---|---|---|
 | Local model with Ollama | [Ollama](https://ollama.com/download) on this computer, no key | `qwen3.5:2b` (or the Ember size that fits) | none |
-| Anthropic (Claude) | an API key from [console.anthropic.com](https://console.anthropic.com/settings/keys) | `claude-sonnet-4-20250514` | `ANTHROPIC_API_KEY` |
+| Anthropic (Claude) | an API key from [platform.claude.com](https://platform.claude.com/keys/api-keys) | `claude-sonnet-4-20250514` | `ANTHROPIC_API_KEY` |
 | DeepSeek | an API key from [platform.deepseek.com](https://platform.deepseek.com/api_keys) | `deepseek-flash` | `DEEPSEEK_API_KEY` |
 | Gemini (Google) | an API key from [Google AI Studio](https://aistudio.google.com/apikey) | `gemini-2.5-flash` | `GEMINI_API_KEY` |
 | Groq | an API key from [console.groq.com](https://console.groq.com/keys) | `openai/gpt-oss-120b` | `GROQ_API_KEY` |

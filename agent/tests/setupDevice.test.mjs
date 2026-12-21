@@ -108,6 +108,32 @@ test("localModelOptions: an installed Ember size is marked installed (ember:late
   assert.equal(opts.filter((o) => o.name.startsWith("ember")).length, 1, "no duplicate for ember:latest, unpublished sizes left out");
 });
 
+test("localModelOptions: an installed size with an older recorded release offers the update; no record or same tag shows plain installed", () => {
+  const installed = [{ name: "ember:latest", size: 2 * GIB }, { name: "ember-mini", size: GIB }];
+  const newer = { ...fakeRel("ember", 2_000_000_000), tag: "ember-20261230" };
+  const pub = new Map([["ember", newer], ["ember-mini", fakeRel("ember-mini")]]);
+  const tags = new Map([["ember", "ember-20261221"], ["ember-mini", "ember-mini-20261221"]]);
+  const opts = localModelOptions(installed, "ember", pub, tags);
+  assert.equal(opts[0].name, "ember");
+  assert.equal(opts[0].installed, true);
+  assert.equal(opts[0].update, newer);
+  assert.equal(opts[0].release, undefined);
+  assert.equal(localOptionNote(opts[0]), "recommended for this computer, 2B, installed, update available (download about 1.9 GB from GitHub)?");
+  assert.equal(opts[1].update, undefined, "the same tag is current");
+  assert.equal(localOptionNote(opts[1]), "installed, Ember 0.8B");
+
+  const noRecord = localModelOptions(installed, "ember", pub);
+  assert.equal(noRecord[0].update, undefined, "no record: nothing is compared");
+  assert.equal(localOptionNote(noRecord[0]), "installed, recommended for this computer, 2B");
+
+  const offline = localModelOptions(installed, "ember", new Map(), tags);
+  assert.equal(offline[0].update, undefined, "nothing published: no update");
+
+  const notInstalled = localModelOptions([], "ember", pub, tags);
+  assert.equal(notInstalled[0].update, undefined, "a record without the model in Ollama offers a download, not an update");
+  assert.equal(notInstalled[0].release, newer);
+});
+
 test("emberModelOf: only the plain or :latest name maps to a release", () => {
   assert.equal(emberModelOf("ember"), "ember");
   assert.equal(emberModelOf("Ember-Pro:latest"), "ember-pro");
@@ -205,13 +231,18 @@ async function fakeOllama({ tags = [] } = {}) {
 }
 
 // A fake GitHub: which sizes are published, and a recorded install with fake progress.
-function fakeReleases(models = [], { problem, fail } = {}) {
+function fakeReleases(models = [], { problem, fail, tag, installedTags } = {}) {
   const installs = [];
+  const tags = [];
+  const rel = (m) => (tag ? { ...fakeRel(m, 2 * GIB), tag: `${m}-${tag}` } : fakeRel(m, 2 * GIB));
   return {
     installs,
-    find: async () => ({ sizes: new Map(models.map((m) => [m, fakeRel(m, 2 * GIB)])), ...(problem ? { problem } : {}) }),
+    tags,
+    find: async () => ({ sizes: new Map(models.map((m) => [m, rel(m)])), ...(problem ? { problem } : {}) }),
+    ...(installedTags ? { installed: async () => new Map(Object.entries(installedTags)) } : {}),
     install: async (release, { onProgress }) => {
       installs.push(release.model);
+      tags.push(release.tag);
       onProgress({ status: `downloading ${release.model} from GitHub`, completed: GIB, total: 2 * GIB });
       await new Promise((r) => setTimeout(r, 50));
       if (fail) throw new Error(fail);
@@ -299,6 +330,74 @@ test("wizard: a failed GitHub download shows why and the list again", async () =
     assert.match(stdout.fresh, /Which local model\?/);
     stdin.write("\u0003");
     assert.equal(await done, null);
+  } finally {
+    await ollama.close();
+  }
+});
+
+test("wizard: an installed size with a newer release asks first; no keeps the installed one, y downloads it from GitHub", async () => {
+  const ollama = await fakeOllama({ tags: ["ember:latest", "qwen3.5:2b"] });
+  try {
+    const gh = fakeReleases(["ember"], { tag: "20261230", installedTags: { ember: "ember-20261221" } });
+    const { stdin, stdout, done } = start({ OLLAMA_BASE_URL: ollama.base }, async () => fakeDevice(16), gh);
+    await waitFor(stdout, "Which model do you want Ember to use?");
+    await press(stdin, stdout, "1");
+    await waitFor(stdout, "Which local model?");
+    const screen = stdout.fresh.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "");
+    const first = screen.indexOf("1. ember");
+    assert.ok(first >= 0, "item 1 is ember");
+    assert.match(screen.slice(first, first + 200), /installed, update available \(download about 2\.0 GB from GitHub\)\?/);
+    await press(stdin, stdout, "\r");
+    await waitFor(stdout, "Download ember-20261230 (about 2.0 GB) from GitHub and replace the installed ember?");
+    await press(stdin, stdout, "n");
+    await press(stdin, stdout, "\r"); // Enter confirms the letter
+    await waitFor(stdout, "Remember this choice?");
+    assert.deepEqual(gh.installs, [], "no keeps the installed one without a download");
+    stdin.write("\u0003");
+    assert.equal(await done, null);
+  } finally {
+    await ollama.close();
+  }
+
+  const ollama2 = await fakeOllama({ tags: ["ember:latest"] });
+  try {
+    const gh = fakeReleases(["ember"], { tag: "20261230", installedTags: { ember: "ember-20261221" } });
+    const { stdin, stdout, done } = start({ OLLAMA_BASE_URL: ollama2.base }, async () => fakeDevice(16), gh);
+    await waitFor(stdout, "Which model do you want Ember to use?");
+    await press(stdin, stdout, "1");
+    await waitFor(stdout, "Which local model?");
+    await press(stdin, stdout, "\r");
+    await waitFor(stdout, "and replace the installed ember?");
+    await press(stdin, stdout, "y");
+    await press(stdin, stdout, "\r"); // Enter confirms the letter
+    await waitFor(stdout, "Remember this choice?");
+    assert.deepEqual(gh.tags, ["ember-20261230"], "the newer release is installed from GitHub");
+    assert.deepEqual(ollama2.pulls, [], "never through the Ollama registry");
+    await press(stdin, stdout, "n");
+    await press(stdin, stdout, "\r");
+    assert.deepEqual(await done, { provider: "local", model: "ember", saveChoice: false, saveKey: false });
+  } finally {
+    await ollama2.close();
+  }
+});
+
+test("wizard: an installed size with no record (or the newest tag) starts right away, no update question", async () => {
+  const ollama = await fakeOllama({ tags: ["ember:latest"] });
+  try {
+    for (const installedTags of [undefined, { ember: "ember-20261230" }]) {
+      const gh = fakeReleases(["ember"], { tag: "20261230", ...(installedTags ? { installedTags } : {}) });
+      const { stdin, stdout, done } = start({ OLLAMA_BASE_URL: ollama.base }, async () => fakeDevice(16), gh);
+      await waitFor(stdout, "Which model do you want Ember to use?");
+      await press(stdin, stdout, "1");
+      await waitFor(stdout, "Which local model?");
+      assert.ok(!stdout.fresh.includes("update available"));
+      await press(stdin, stdout, "\r");
+      await waitFor(stdout, "Remember this choice?");
+      assert.ok(!stdout.all.includes("replace the installed"));
+      assert.deepEqual(gh.installs, []);
+      stdin.write("\u0003");
+      assert.equal(await done, null);
+    }
   } finally {
     await ollama.close();
   }

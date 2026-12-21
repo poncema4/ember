@@ -8,7 +8,14 @@ import TextInput from "ink-text-input";
 
 import { deviceSummary, freeRamGB, isEmberSizeName, recommendSize, type DeviceInfo, type EmberModel } from "./device.js";
 import type { ProviderName } from "./providers.js";
-import { findPublishedEmber, installEmberRelease, type EmberRelease, type PublishedEmber, type ReleaseProgress } from "./releases.js";
+import {
+  findPublishedEmber,
+  installEmberRelease,
+  readInstalledRecord,
+  type EmberRelease,
+  type PublishedEmber,
+  type ReleaseProgress,
+} from "./releases.js";
 import {
   DEFAULT_BASE_URLS,
   EMBER_NOT_PUBLISHED_MESSAGE,
@@ -22,6 +29,7 @@ import {
   isLocalUrl,
   isModelInstalled,
   keyVarOf,
+  normalizeModelName,
   knownModelSize,
   listOllamaModels,
   localModelOptions,
@@ -41,6 +49,7 @@ import {
   validateApiKey,
   type ChoiceId,
   type FetchLike,
+  type InstalledTags,
   type LocalModelOption,
   type PullProgress,
   type SetupResult,
@@ -73,6 +82,11 @@ export type EmberReleaseSource = {
   /** Which sizes are published. Must not throw; failure means none published (with a problem). */
   find: () => Promise<PublishedEmber>;
   install: (release: EmberRelease, opts: { signal: AbortSignal; onProgress: (p: ReleaseProgress) => void }) => Promise<unknown>;
+  /**
+   * Which release of each size this app installed (installed.json), so a newer one can be offered
+   * as an update. Must not throw. Left out, nothing is recorded and installed sizes show "installed".
+   */
+  installed?: () => Promise<InstalledTags>;
 };
 
 type DeviceAdvice = { model: EmberModel; summary: string; hint?: string };
@@ -99,7 +113,8 @@ type Screen =
   | { name: "ollamaCheck" }
   | { name: "ollamaDown"; message: string }
   | { name: "localModels"; options: LocalModelOption[]; notice?: string; error?: string }
-  | { name: "confirmDownload"; model: string; options: LocalModelOption[] }
+  // update: an installed Ember size with a newer release; no keeps the installed one.
+  | { name: "confirmDownload"; model: string; options: LocalModelOption[]; update?: EmberRelease }
   | { name: "pulling"; model: string; options: LocalModelOption[] };
 
 // --- small building blocks -----------------------------------------------------------------
@@ -235,11 +250,13 @@ function Wizard({ options, onDone }: { options: SetupOptions; onDone: (r: SetupR
   const pullAbort = useRef<AbortController | null>(null);
   const advice = useRef<DeviceAdvice | null>(null);
   const published = useRef<PublishedEmber | null>(null);
+  const installedTags = useRef<InstalledTags>(new Map());
   const listNotes = useRef<string[]>([]);
   const ollamaBase = (options.env.OLLAMA_BASE_URL?.trim() || DEFAULT_BASE_URLS.local).replace(/\/+$/, "");
   const fetchOpt = options.fetchImpl ? { fetchImpl: options.fetchImpl } : {};
   const releases: EmberReleaseSource = options.emberReleases ?? {
     find: () => findPublishedEmber(fetchOpt),
+    installed: () => readInstalledRecord(),
     install: (release, o) =>
       installEmberRelease(release, { ...fetchOpt, ...o, ...(options.env.OLLAMA_BASE_URL?.trim() ? { ollamaHost: ollamaBase } : {}) }),
   };
@@ -247,7 +264,7 @@ function Wizard({ options, onDone }: { options: SetupOptions; onDone: (r: SetupR
   const modelOptions = (installed: Parameters<typeof localModelOptions>[0]) => {
     const rec = advice.current?.model;
     listNotes.current = rec ? emberListNotes(planEmberSizes(rec, installed, publishedSizes()), published.current?.problem) : [];
-    return localModelOptions(installed, rec, publishedSizes());
+    return localModelOptions(installed, rec, publishedSizes(), installedTags.current);
   };
   const releaseFor = (model: string): EmberRelease | undefined => {
     const m = emberModelOf(model);
@@ -330,8 +347,17 @@ function Wizard({ options, onDone }: { options: SetupOptions; onDone: (r: SetupR
                 })
                 .catch(() => {})
             : Promise.resolve();
+        const recorded =
+          options.detectDevice && releases.installed
+            ? releases
+                .installed()
+                .then((t) => {
+                  installedTags.current = t;
+                })
+                .catch(() => {})
+            : Promise.resolve();
         const status = await checkOllama(ollamaBase, fetchOpt);
-        await Promise.all([detecting, finding]);
+        await Promise.all([detecting, finding, recorded]);
         if (cancelled) return;
         if (!status.ok) {
           go({ name: "ollamaDown", message: status.message });
@@ -393,7 +419,9 @@ function Wizard({ options, onDone }: { options: SetupOptions; onDone: (r: SetupR
     const m = model.trim();
     if (!m) return;
     const installed = opts.filter((o) => o.installed).map((o) => ({ name: o.name }));
-    if (isModelInstalled(m, installed)) chooseLocal(m);
+    const update = opts.find((o) => o.update && normalizeModelName(o.name) === normalizeModelName(m))?.update;
+    if (update) go({ name: "confirmDownload", model: m, options: opts, update });
+    else if (isModelInstalled(m, installed)) chooseLocal(m);
     // An Ember size is never pulled from the Ollama registry (Ember does not own those names there):
     // it downloads from GitHub Releases when published, otherwise it is not available yet.
     else if (isEmberSizeName(m) && !releaseFor(m)) go({ name: "localModels", options: opts, error: EMBER_NOT_PUBLISHED_MESSAGE });
@@ -669,6 +697,17 @@ function Wizard({ options, onDone }: { options: SetupOptions; onDone: (r: SetupR
 
     case "confirmDownload": {
       const s = screen;
+      if (s.update) {
+        const question = `Download ${clean(s.update.tag)} (${releaseSize(s.model, s.update)}) from GitHub and replace the installed ${clean(s.model)}?`;
+        body = (
+          <>
+            <Title>A newer {clean(s.model)} is available</Title>
+            <Text color={theme.ash}>Say no to keep using the installed one.</Text>
+            {ask(question, (yes) => (yes ? go({ name: "pulling", model: s.model, options: s.options }) : chooseLocal(s.model)))}
+          </>
+        );
+        break;
+      }
       const release = releaseFor(s.model);
       const question = release
         ? `Download ${clean(s.model)} (${releaseSize(s.model, release)}) from GitHub?`
