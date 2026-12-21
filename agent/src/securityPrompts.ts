@@ -77,7 +77,7 @@ function scanVerdict(reply: string): Verdict | null {
         const findings = raw
           .filter((f): f is Record<string, unknown> => typeof f === "object" && f !== null)
           .map((f) => ({
-            category: String(f.category ?? ""),
+            category: normalizeCategory(f.category),
             severity: String(f.severity ?? "medium").toLowerCase(),
             evidence: String(f.evidence ?? ""),
             fix: String(f.fix ?? ""),
@@ -90,6 +90,18 @@ function scanVerdict(reply: string): Verdict | null {
     }
   }
   return found;
+}
+
+export const AGENT_CATEGORIES = ["prompt_injection", "tool_poisoning", "data_exfiltration", "secret_leak", "ssrf"];
+
+// Same rules as normalize_category in llm/ember/findings.py ("cwe 089" -> "CWE-89",
+// "Tool Poisoning" -> "tool_poisoning"). Unknown categories are kept as written, for display.
+export function normalizeCategory(raw: unknown): string {
+  const c = String(raw ?? "").trim();
+  const cwe = /^cwe[-_ ]?([0-9]{1,4})$/i.exec(c);
+  if (cwe && Number(cwe[1]) > 0) return `CWE-${Number(cwe[1])}`;
+  const snake = c.toLowerCase().replace(/[-\s]+/g, "_");
+  return AGENT_CATEGORIES.includes(snake) ? snake : c;
 }
 
 function matchObjectEnd(text: string, start: number): number {
