@@ -33,4 +33,4 @@ The models built on an NVIDIA GPU (Ember, Ember Pro, Ember Max) carry their trai
 | File | What it checks |
 |---|---|
 | `2026-12-20_corpus-vs-test-13gram-leakscan.json` | Whether any 13-word sequence of a test example appears in the pre-training corpus (496 test examples of that date): 0 overlaps |
-| `2026-12-21_corpus-vs-test-v5-13gram-leakscan.json` | The same check for the 335 examples of `test.baseline-v5` against the corpus rebuilt on 2026-12-21 (email addresses in advisory text replaced): 0 overlaps |
+| `2026-12-21_corpus-vs-test-v6-13gram-leakscan.json` | The same check for the 333 examples of `test.baseline-v6` against the corpus rebuilt on 2026-12-21 (email addresses in advisory text replaced): 0 overlaps |

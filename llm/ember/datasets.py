@@ -14,7 +14,7 @@ import re
 import sys
 from pathlib import Path
 
-from .comments import scan, strip_comments_except_headers, strip_hint_comments
+from .comments import code_tokens, scan, strip_comments_except_headers, strip_hint_comments
 from .comments import is_hint as _is_hint
 from .findings import normalize_category
 
@@ -33,7 +33,8 @@ SEVERITY = {"critical": "high", "high": "high", "medium": "medium", "moderate": 
 #   in an escaped row takes its literal line break with it.
 # 4 (2026-12-21): SecureCodePairs inputs lose every comment except file-name headers; the scanner reads
 #   regex literals, raw/verbatim strings, heredocs and Ruby %-literals, and every removed span is checked.
-CONVERTER_VERSIONS = {"securecodepairs": 4, "gandalf": 1, "mcp_tools": 1, "zenodo_clean": 4}
+# 5 (2026-12-21): a SecureCodePairs pair is dropped whole when either side has no code left after that.
+CONVERTER_VERSIONS = {"securecodepairs": 5, "gandalf": 1, "mcp_tools": 1, "zenodo_clean": 4}
 
 
 def strip_label_comments(code: str, language: str | None = None) -> str:
@@ -70,12 +71,16 @@ def securecodepairs_rows(row: dict) -> list[dict]:
         "evidence": (row.get("root_cause") or row.get("title") or "")[:300],
         "fix": (row.get("fix") or row.get("guideline") or "")[:300],
     }
-    return [
+    pair = [
         {"job": "code", "input": _code_input(row, row["vulnerable_code"]),
          "label": {"verdict": "unsafe", "findings": [finding]}, "source": src},
         {"job": "code", "input": _code_input(row, row["secure_code"]),
          "label": {"verdict": "safe", "findings": []}, "source": src},
     ]
+    # a side that was only comments has no code left to review: drop the whole pair (keeps the balance)
+    if any(not code_tokens(ex["input"].split("\n", 1)[1], row.get("language") or "") for ex in pair):
+        return []
+    return pair
 
 
 def convert_securecodepairs(raw_dir: Path, out_dir: Path) -> dict[str, int]:

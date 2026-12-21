@@ -240,3 +240,12 @@ def test_every_removed_span_is_checked_independently():
     with pytest.raises(ValueError, match=r"\?>"):
         comments.check_span("// a ?> b", 0, 9, "line", "PHP")
     comments.check_span("// fine", 0, 7, "line", "C")
+
+
+def test_a_pair_with_a_side_that_was_only_comments_is_dropped_whole():
+    row = {"id": "X2", "language": "TypeScript", "framework": "NestJS", "cwe": "CWE-798", "severity": "high",
+           "vulnerable_code": "const key = 'abc';", "secure_code": "// Clients never sign tokens\n// secret manager",
+           "root_cause": "hardcoded", "fix": "env"}
+    assert securecodepairs_rows(row) == []
+    assert securecodepairs_rows({**row, "secure_code": "# settings.py"}) == []  # a header alone is no code
+    assert len(securecodepairs_rows({**row, "secure_code": "const key = process.env.KEY;"})) == 2

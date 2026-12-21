@@ -221,7 +221,7 @@ SOURCES: dict[str, dict] = {
 LABELLED = ("securecodepairs", "gandalf", "mcp_tools", "zenodo_clean")
 # The combined held-out test file. The older test.baseline*.jsonl files stay on the computer that
 # scored with them; they hold test inputs from older converters, so they are not published.
-BASELINE = "test.baseline-v5.jsonl"
+BASELINE = "test.baseline-v6.jsonl"
 
 # (asset name, sources, member paths relative to data/ or a folder ending in "/")
 ASSETS: list[tuple[str, tuple[str, ...], list[str]]] = [
@@ -259,7 +259,7 @@ def not_included(data: Path) -> list[dict]:
                 "repositories without a permissive license, SecureCodePairs agent trajectories. Only processed, "
                 "checked files are published.",
          "rebuild": "python -m ember.fetch_data splits; python -m ember.fetch_data corpus"},
-        {"what": "data/splits/test.baseline.jsonl and test.baseline-v2/v3/v4.jsonl",
+        {"what": "data/splits/test.baseline.jsonl and test.baseline-v2 to v5.jsonl",
          "why": f"Older combined test files, kept for the history of earlier scores; they hold code inputs with "
                 f"comments that give the answer away or a stray line break. {BASELINE} replaces them.",
          "rebuild": "not needed"},

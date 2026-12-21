@@ -46,9 +46,9 @@ def make_data(root: Path) -> Path:
     tests = [json.loads(line) for s in ("securecodepairs", "gandalf", "mcp_tools", "zenodo_clean")
              for line in (d / "splits" / f"test.{s}.jsonl").read_text().splitlines()]
     jl(d / "splits" / "test.baseline.jsonl", tests[:3])  # older combined file: stays local
-    jl(d / "splits" / "test.baseline-v5.jsonl", tests)
+    jl(d / "splits" / "test.baseline-v6.jsonl", tests)
     (d / "splits" / "converter_versions.json").write_text(json.dumps(
-        {"securecodepairs": 4, "gandalf": 1, "mcp_tools": 1, "zenodo_clean": 4}), encoding="utf-8")
+        {"securecodepairs": 5, "gandalf": 1, "mcp_tools": 1, "zenodo_clean": 4}), encoding="utf-8")
     for s in ("cwe", "capec", "attack", "ghsa", "nvd"):
         (d / "pretrain" / s).mkdir(parents=True)
         (d / "pretrain" / s / "NOTICE.md").write_text(f"# {s} notice\n", encoding="utf-8")
@@ -104,7 +104,7 @@ def test_prepare_packs_cleared_sources_with_their_licenses(tmp_path):
         everything.update(got)
     # raw downloads (with the model-output column), held-out pairs and sft never leave the computer
     assert not any(p.startswith(("raw/", "held/", "sft")) for p in everything)
-    assert "splits/test.baseline.jsonl" not in everything and "splits/test.baseline-v5.jsonl" in everything
+    assert "splits/test.baseline.jsonl" not in everything and "splits/test.baseline-v6.jsonl" in everything
     assert "splits/converter_versions.json" in members_of(out / "splits-gandalf.tar.gz")
     assert not any(b"MODEL OUTPUT" in body for body in everything.values())
     # each labelled archive carries its sources' license files and the full notice
@@ -379,7 +379,7 @@ def test_fetch_records_converter_versions_only_for_matching_split_files(tmp_path
     out = tmp_path / "out"
     m = dr.prepare(d, out, tag="ember-data-20261221", log=lambda s: None)
     assert {f["file"]: f.get("converter_versions") for f in m["files"]}["splits-securecodepairs.tar.gz"] == \
-        {"securecodepairs": 4}
+        {"securecodepairs": 5}
     rel, download, _ = fake_release(out)
     api = lambda url: rel  # noqa: E731
     laptop = tmp_path / "laptop" / "data"
@@ -395,7 +395,7 @@ def test_fetch_records_converter_versions_only_for_matching_split_files(tmp_path
     assert v["gandalf"] == 1 and v["securecodepairs"] == 2 and v["zenodo_clean"] == 2
     dr.fetch("ember-data-20261221", laptop, only=["splits-securecodepairs"], force=True, api=api, download=download,
              log=lambda s: None)
-    assert split_versions(laptop / "splits")["securecodepairs"] == 4
+    assert split_versions(laptop / "splits")["securecodepairs"] == 5
     rep = dr.fetch("ember-data-20261221", laptop, only=["splits-securecodepairs"], api=api, download=download,
                    log=lambda s: None)
     assert rep["splits-securecodepairs"] == "present"
