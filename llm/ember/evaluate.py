@@ -17,6 +17,7 @@ Usage (from llm/):
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import sys
 import time
@@ -108,6 +109,41 @@ def score(examples: list[dict], ask: Callable[[str, str], str]) -> dict:
     return out
 
 
+def cache_key(model: str, job: str, text: str) -> str:
+    return hashlib.sha256(json.dumps([model, job, text], ensure_ascii=False).encode("utf-8")).hexdigest()
+
+
+def cached_asker(path: Path, model: str, ask: Callable[[str, str], str], counter: dict) -> Callable[[str, str], str]:
+    """Wrap ask so each reply is appended to path as it arrives and reused on a later run.
+    Replies are asked at temperature 0, so a reused reply is the one the model would give again."""
+    seen: dict[str, str] = {}
+    if path.exists():
+        raw = path.read_text(encoding="utf-8")
+        for line in raw.splitlines():
+            try:
+                row = json.loads(line)
+                seen[row["key"]] = row["reply"]
+            except (ValueError, KeyError, TypeError):
+                continue  # a line cut short by a stop is skipped and asked again
+        if raw and not raw.endswith("\n"):
+            with path.open("a", encoding="utf-8") as f:
+                f.write("\n")  # so the next reply starts on its own line after a cut-short one
+    path.parent.mkdir(parents=True, exist_ok=True)
+
+    def wrapped(job: str, text: str) -> str:
+        key = cache_key(model, job, text)
+        if key in seen:
+            counter["hits"] = counter.get("hits", 0) + 1
+            return seen[key]
+        reply = ask(job, text)
+        with path.open("a", encoding="utf-8") as f:
+            f.write(json.dumps({"key": key, "reply": reply}, ensure_ascii=False) + "\n")
+        seen[key] = reply
+        return reply
+
+    return wrapped
+
+
 def main(argv: list[str] | None = None) -> int:
     from . import ollama_client as oc
 
@@ -116,14 +152,22 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--model", default=oc.CHAT_MODEL)
     p.add_argument("--limit", type=int, default=0)
     p.add_argument("--out", default="")
+    p.add_argument("--cache", default="",
+                   help="JSONL file that keeps every reply as it arrives; a run stopped part-way and started "
+                        "again with the same file reuses those replies instead of asking the model again")
     a = p.parse_args(argv)
     examples = load_examples(Path(a.test_file))
     if a.limit:
         examples = examples[: a.limit]
 
-    def ask(job: str, text: str) -> str:
+    def ask_model(job: str, text: str) -> str:
         return oc.chat([{"role": "user", "content": build_prompt(job, text)}], model=a.model,
                        options={"temperature": 0})
+
+    cached = {"hits": 0}
+    ask = ask_model
+    if a.cache:
+        ask = cached_asker(Path(a.cache), a.model, ask_model, cached)
 
     t0 = time.time()
     try:
@@ -132,6 +176,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: {e}", file=sys.stderr)
         return 1
     result["_meta"] = {"model": a.model, "examples": len(examples), "seconds": round(time.time() - t0, 1)}
+    if a.cache:
+        result["_meta"]["cached_replies"] = cached["hits"]  # "seconds" then covers only this run
     text = json.dumps(result, indent=2)
     print(text)
     if a.out:
