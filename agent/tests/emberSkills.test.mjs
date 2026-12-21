@@ -76,10 +76,12 @@ test("prompts match the terminal's /check and /review prompts", () => {
 });
 
 test("every skill folder carries the same helper", () => {
-  const read = (skill) => readFileSync(new URL(`../../skills/${skill}/ember-check.mjs`, import.meta.url), "utf8");
+  // A Windows checkout may turn LF into CRLF: compare and match on LF.
+  const lf = (s) => s.replace(/\r\n/g, "\n");
+  const read = (skill) => lf(readFileSync(new URL(`../../skills/${skill}/ember-check.mjs`, import.meta.url), "utf8"));
   for (const skill of SKILLS.slice(1)) assert.equal(read(skill), read(SKILLS[0]), `${skill}/ember-check.mjs differs`);
   for (const skill of SKILLS) {
-    const md = readFileSync(new URL(`../../skills/${skill}/SKILL.md`, import.meta.url), "utf8");
+    const md = lf(readFileSync(new URL(`../../skills/${skill}/SKILL.md`, import.meta.url), "utf8"));
     assert.match(md, new RegExp(`^---\nname: ${skill}\ndescription: .{80,}\n`), `${skill}/SKILL.md frontmatter`);
   }
 });
