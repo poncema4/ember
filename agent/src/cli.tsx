@@ -25,7 +25,14 @@ import {
   type LastResult,
   type ResultRow,
 } from "./report.js";
-import { describeSkipped, detectSecurityRoute, parsePathArg, resolveUserPath, selectScanFiles } from "./reviewTargets.js";
+import {
+  describeSkipped,
+  detectSecurityRoute,
+  MAX_SCAN_FILES,
+  parsePathArg,
+  resolveUserPath,
+  selectScanFiles,
+} from "./reviewTargets.js";
 
 type StartReplOptions = {
   provider: ProviderName;
@@ -301,6 +308,7 @@ type ReplProps = {
 };
 
 type BatchItem = { label: string; progress: string; job: "agent" | "code"; load: () => Promise<string> };
+type BatchControl = { cancelled: boolean; stopped: Promise<void> };
 
 /** The interactive REPL. Exported for tests, which drive it with a fake agent and fake stdin. */
 export function Repl({ agent, options, onExit, interactive = Boolean(process.stdin.isTTY) }: ReplProps) {
@@ -395,10 +403,15 @@ export function Repl({ agent, options, onExit, interactive = Boolean(process.std
     [agent, push, say],
   );
 
-  // Resolve a typed path; anything outside the workspace needs a yes first. Null when refused.
+  // Resolve a typed path; anything outside the workspace needs a yes first, and the question comes
+  // before any file system access to that path. UNC and device paths are refused. Null when refused.
   const reachable = useCallback(
-    async (typed: string, what: string): Promise<{ fullPath: string; isDir: boolean } | null> => {
+    async (typed: string, question: string): Promise<{ fullPath: string; isDir: boolean } | null> => {
       const { fullPath, outside } = resolveUserPath(options.cwd, typed);
+      if (outside) {
+        const ok = await askConfirm(question, fullPath, `reading ${fullPath}`);
+        if (!ok) return null;
+      }
       let isDir: boolean;
       try {
         const info = statSync(fullPath);
@@ -408,36 +421,43 @@ export function Repl({ agent, options, onExit, interactive = Boolean(process.std
         if (error instanceof Error && error.message.startsWith("Not a file")) throw error;
         throw new Error(`No such file or folder: ${fullPath}`);
       }
-      if (outside) {
-        const title = isDir ? "Scan a folder outside the workspace?" : `Read a ${what} outside the workspace?`;
-        const ok = await askConfirm(title, fullPath, `${isDir ? "scanning" : "reading"} ${fullPath}`);
-        if (!ok) return null;
-      }
       return { fullPath, isDir };
     },
     [askConfirm, options.cwd],
   );
 
+  // A /scan or /check-config run: busy (so nothing else can be submitted) and cancellable with Esc
+  // from its first moment, including the folder walk.
+  const startBatch = useCallback((): BatchControl => {
+    const control = { cancelled: false, stopped: Promise.resolve() };
+    control.stopped = new Promise<void>((resolve) => {
+      cancelBatch.current = () => {
+        control.cancelled = true;
+        resolve();
+      };
+    });
+    setIsBusy(true);
+    return control;
+  }, []);
+
+  const endBatch = useCallback(() => {
+    cancelBatch.current = null;
+    setProgress(null);
+    setIsBusy(false);
+  }, []);
+
   // Run one tools-free check per item, one at a time, then show one summary table. Esc stops it.
   const runBatch = useCallback(
-    async (kind: TableResult["kind"], title: string, items: BatchItem[], note: string) => {
+    async (control: BatchControl, kind: TableResult["kind"], title: string, items: BatchItem[], note: string) => {
       const rows: ResultRow[] = [];
-      let cancelled = false;
-      let wake: () => void = () => {};
-      const stopped = new Promise<void>((resolve) => (wake = resolve));
-      cancelBatch.current = () => {
-        cancelled = true;
-        wake();
-      };
-      setIsBusy(true);
       try {
         for (const [i, item] of items.entries()) {
-          if (cancelled) break;
+          if (control.cancelled) break;
           setProgress(`${item.progress} ${i + 1}/${items.length} ${item.label}`);
           try {
             const prompt = buildSecurityPrompt(item.job, await item.load());
-            const reply = await Promise.race([agent.check(prompt), stopped.then(() => null)]);
-            if (cancelled || !reply) break;
+            const reply = await Promise.race([agent.check(prompt), control.stopped.then(() => null)]);
+            if (control.cancelled || !reply) break;
             const verdict = parseVerdict(reply.text);
             rows.push(verdict ? { label: item.label, verdict } : { label: item.label, verdict: null, error: "no verdict in the reply" });
           } catch (error) {
@@ -445,10 +465,9 @@ export function Repl({ agent, options, onExit, interactive = Boolean(process.std
           }
         }
       } finally {
-        cancelBatch.current = null;
-        setProgress(null);
-        setIsBusy(false);
+        endBatch();
       }
+      const cancelled = control.cancelled;
       const notes = [note, cancelled ? `Cancelled after ${rows.length} of ${items.length}.` : ""].filter(Boolean).join(" ");
       if (rows.length === 0) {
         say(cancelled ? `Cancelled before the first result.` : "Nothing was checked.");
@@ -458,14 +477,28 @@ export function Repl({ agent, options, onExit, interactive = Boolean(process.std
       lastResult.current = result;
       push({ role: "table", result });
     },
-    [agent, push, say],
+    [agent, endBatch, push, say],
   );
 
   const scanFolder = useCallback(
     async (fullPath: string) => {
-      const selection = await selectScanFiles(fullPath);
-      const skipped = describeSkipped(selection.skipped);
+      const control = startBatch();
+      let selection;
+      try {
+        setProgress("scanning folder…");
+        selection = await selectScanFiles(fullPath, { isCancelled: () => control.cancelled });
+      } catch (error) {
+        endBatch();
+        throw error;
+      }
+      if (control.cancelled) {
+        endBatch();
+        say("Scan cancelled.");
+        return;
+      }
+      const skipped = describeSkipped(selection.skipped, selection.stoppedEarly);
       if (selection.files.length === 0) {
+        endBatch();
         say(`No code files to scan in ${fullPath}.${skipped ? ` ${skipped}` : ""}`);
         return;
       }
@@ -475,14 +508,14 @@ export function Repl({ agent, options, onExit, interactive = Boolean(process.std
         job: "code",
         load: () => readReviewFile(path.join(fullPath, rel)),
       }));
-      await runBatch("scan", `Scan of ${fullPath}`, items, skipped);
+      await runBatch(control, "scan", `Scan of ${fullPath}`, items, skipped);
     },
-    [runBatch, say],
+    [endBatch, runBatch, say, startBatch],
   );
 
   const reviewPath = useCallback(
     async (typed: string) => {
-      const target = await reachable(typed, "file");
+      const target = await reachable(typed, "Read a file outside the workspace?");
       if (!target) return;
       if (target.isDir) {
         await scanFolder(target.fullPath);
@@ -496,11 +529,22 @@ export function Repl({ agent, options, onExit, interactive = Boolean(process.std
 
   const checkConfig = useCallback(
     async (typed: string) => {
-      const target = await reachable(typed, "config file");
+      const target = await reachable(typed, "Read a config file outside the workspace?");
       if (!target) return;
       if (target.isDir) throw new Error(`${target.fullPath} is a folder. /check-config needs a JSON file.`);
       const all = parseToolsConfig(await readReviewFile(target.fullPath));
-      const items: BatchItem[] = all.slice(0, MAX_CONFIG_ITEMS).map((item) => ({
+      const chosen = all.slice(0, MAX_CONFIG_ITEMS);
+      // Show exactly what is sent for each server entry: its launch line with credentials redacted.
+      const servers = chosen.filter((item) => item.kind === "server");
+      if (servers.length) {
+        push(
+          ...servers.map((item): ChatEntry => ({
+            role: "note",
+            text: `sending ${item.text.split("\n").slice(1).join("; ") || item.name} (server ${item.name})`,
+          })),
+        );
+      }
+      const items: BatchItem[] = chosen.map((item) => ({
         label: item.kind === "server" ? `${item.name} (server)` : item.name,
         progress: "checking",
         job: "agent",
@@ -508,9 +552,9 @@ export function Repl({ agent, options, onExit, interactive = Boolean(process.std
       }));
       const extra = all.length - items.length;
       const note = extra > 0 ? `Skipped ${extra} more over the ${MAX_CONFIG_ITEMS}-item limit.` : "";
-      await runBatch("config", `Tools in ${target.fullPath}`, items, note);
+      await runBatch(startBatch(), "config", `Tools in ${target.fullPath}`, items, note);
     },
-    [reachable, runBatch],
+    [push, reachable, runBatch, startBatch],
   );
 
   const save = useCallback(
@@ -523,8 +567,12 @@ export function Repl({ agent, options, onExit, interactive = Boolean(process.std
       const name = parsePathArg(arg) || defaultReportName();
       let fullPath: string;
       try {
+        // resolveUserPath refuses UNC/device paths and answers "outside" from the text alone, so an
+        // outside path is never touched; only an inside one is then checked for links.
+        if (resolveUserPath(options.cwd, name).outside) throw new Error("outside");
         fullPath = resolveWithinCwd(options.cwd, name);
-      } catch {
+      } catch (error) {
+        if (error instanceof Error && error.message.startsWith("UNC")) throw error;
         throw new Error(`Reports are saved inside the workspace; ${name} is outside it.`);
       }
       const exists = existsSync(fullPath);
@@ -599,7 +647,7 @@ export function Repl({ agent, options, onExit, interactive = Boolean(process.std
             if (command === "/check-config") await checkConfig(typed);
             else if (command === "/review") await reviewPath(typed);
             else {
-              const target = await reachable(typed, "folder");
+              const target = await reachable(typed, "Scan a folder outside the workspace?");
               if (!target) return;
               if (!target.isDir) throw new Error(`${target.fullPath} is a file. Use /review for one file.`);
               await scanFolder(target.fullPath);
@@ -633,7 +681,13 @@ export function Repl({ agent, options, onExit, interactive = Boolean(process.std
           push({ role: "user", text: line });
           const route = detectSecurityRoute(line, options.cwd);
           if (route) {
-            push({ role: "note", text: `${route.kind === "scan" ? "scanning" : "reviewing"} ${route.fullPath} for security` });
+            push({
+              role: "note",
+              text:
+                route.kind === "scan"
+                  ? `scanning ${route.fullPath} for security (up to ${MAX_SCAN_FILES} files)`
+                  : `reviewing ${route.fullPath} for security`,
+            });
             try {
               await reviewPath(route.typed);
             } catch (error) {

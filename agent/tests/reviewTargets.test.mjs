@@ -112,7 +112,7 @@ test("smart routing: security questions about a real code file or folder become 
   assert.equal(route("Is src/db.py vulnerable to SQL injection?")?.kind, "review");
   assert.equal(route("any vulnerabilities in src/ ?")?.kind, "scan");
   assert.equal(route("can someone exploit src/db.py")?.kind, "review");
-  assert.equal(route("how secure is app.py")?.kind, "review");
+  assert.equal(route("how secure is app.py?")?.kind, "review");
   if (win) {
     assert.equal(route("is C:\\Users\\Owner\\Desktop\\app.py safe")?.typed, "C:\\Users\\Owner\\Desktop\\app.py");
     assert.equal(route('is "C:\\My Files\\run.js" secure?')?.typed, "C:\\My Files\\run.js");

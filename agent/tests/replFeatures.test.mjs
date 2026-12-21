@@ -230,3 +230,41 @@ test("Up recalls the previous input; /explain without notes says how to build th
     rmSync(ws, { recursive: true, force: true });
   }
 });
+
+test("UNC paths are refused with no y/N and no check; /check-config shows and sends only redacted server lines", async () => {
+  const ws = mkdtempSync(path.join(os.tmpdir(), "ember-fix-"));
+  writeFileSync(
+    path.join(ws, "mcp.json"),
+    JSON.stringify({ mcpServers: { pg: { command: "npx", args: ["server-postgres", "postgresql://admin:Hunter2Pass@db/prod"] } } }),
+  );
+  const agent = fakeAgent();
+  const r = start(agent, ws);
+  try {
+    await sleep(100);
+    await r.type(String.raw`/review \\attacker\share\a.py`);
+    await r.enter();
+    assert.match(r.last(), /UNC and device paths .* local paths only/);
+    assert.doesNotMatch(r.last(), /\[y\/N\]/);
+    assert.equal(agent.checks.length, 0);
+
+    await r.type("/check-config mcp.json");
+    await r.enter();
+    await sleep(150);
+    assert.match(r.last(), /sending Command: npx server-postgres postgresql:\/\/\[redacted\]@db\/prod \(server pg\)/);
+    assert.ok(!r.all().includes("Hunter2Pass"), "the password never reaches the screen");
+    assert.equal(agent.checks.length, 1);
+    assert.ok(!agent.checks[0].includes("Hunter2Pass"), "nor the model");
+    assert.match(r.last(), /pg \(server\)\s+UNSAFE/);
+
+    // /save refuses a UNC target too, and a path outside the workspace.
+    await r.type(String.raw`/save \\attacker\share\r.md`);
+    await r.enter();
+    assert.match(r.last(), /UNC and device paths/);
+    await r.type("/save ../elsewhere.md");
+    await r.enter();
+    assert.match(r.last(), /Reports are saved inside the workspace/);
+  } finally {
+    r.app.unmount();
+    rmSync(ws, { recursive: true, force: true });
+  }
+});

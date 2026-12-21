@@ -7,7 +7,7 @@ import { open, readdir, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
-import { MAX_REVIEW_FILE_BYTES } from "./securityPrompts.js";
+import { hasUtf16Bom, MAX_REVIEW_FILE_BYTES } from "./securityPrompts.js";
 import { resolveWithinCwd } from "./tools.js";
 
 /**
@@ -26,10 +26,34 @@ export function parsePathArg(arg: string): string {
 
 export type ResolvedPath = { fullPath: string; outside: boolean };
 
-/** Resolve a typed path against the workspace and say whether it lies outside it (links included). */
+/**
+ * A UNC or device path: \\host\share, //host/share, \\?\..., \\.\... Touching one (even a stat) can
+ * make Windows connect to that host over SMB and send the user's NTLM hash, so they are refused.
+ */
+export function isUncOrDevicePath(p: string): boolean {
+  return /^[\\/]{2}/.test(p.trim());
+}
+
+export const UNC_REFUSED = "UNC and device paths (\\\\host\\share, \\\\?\\, \\\\.\\) are not supported: local paths only.";
+
+/** True when `target` is inside `root` by the strings alone (no file system access). */
+export function lexicallyInside(root: string, target: string): boolean {
+  const norm = (s: string) => (process.platform === "win32" ? s.toLowerCase() : s);
+  const rel = path.relative(norm(path.resolve(root)), norm(path.resolve(target)));
+  return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+}
+
+/**
+ * Resolve a typed path against the workspace and say whether it lies outside it. A path that is
+ * outside by its text is reported without touching the file system, so the y/N comes before any
+ * access; a path inside by its text is then checked for links that lead outside. UNC and device
+ * paths throw.
+ */
 export function resolveUserPath(cwd: string, typed: string): ResolvedPath {
   if (!typed) throw new Error("No path given.");
   const fullPath = path.resolve(cwd, typed);
+  if (isUncOrDevicePath(typed) || isUncOrDevicePath(fullPath)) throw new Error(UNC_REFUSED);
+  if (!lexicallyInside(cwd, fullPath)) return { fullPath, outside: true };
   let outside = false;
   try {
     resolveWithinCwd(cwd, typed);
@@ -60,13 +84,14 @@ export function isCodeFile(name: string): boolean {
   return CODE_EXTENSIONS.has(path.extname(name).toLowerCase());
 }
 
-/** True when the first 8 KB hold a NUL byte: a binary file, not text. */
+/** True when the first 8 KB hold a NUL byte and no UTF-16 byte-order mark: a binary file, not text. */
 export async function looksBinary(fullPath: string): Promise<boolean> {
   const handle = await open(fullPath, "r");
   try {
     const buf = Buffer.alloc(8192);
     const { bytesRead } = await handle.read(buf, 0, buf.length, 0);
-    return buf.subarray(0, bytesRead).includes(0);
+    const head = buf.subarray(0, bytesRead);
+    return !hasUtf16Bom(head) && head.includes(0);
   } finally {
     await handle.close();
   }
@@ -75,23 +100,38 @@ export async function looksBinary(fullPath: string): Promise<boolean> {
 export type ScanSelection = {
   /** Paths relative to the scanned folder, with forward slashes, in a stable order. */
   files: string[];
+  /** overCap counts code files past the limit that were never opened. */
   skipped: { tooLarge: number; binary: number; overCap: number };
+  /** True when the listing stopped early (too many entries, or cancelled). */
+  stoppedEarly: boolean;
 };
+
+/** Folder entries a scan lists at most before it stops walking. */
+export const MAX_SCAN_ENTRIES = 20_000;
 
 /**
  * Pick the code files under `root` for /scan: recursive, sorted, links never followed, skipping
- * SKIP_DIRS, non-code extensions, binary files and files over the /review size limit, and keeping
- * at most `maxFiles` (the rest are counted as overCap).
+ * SKIP_DIRS and non-code extensions. The walk only lists names; files are opened (size and binary
+ * check) one by one only until `maxFiles` are picked, and the code files left after that are
+ * counted as overCap without being opened. `isCancelled` stops the walk.
  */
 export async function selectScanFiles(
   root: string,
-  opts: { maxFiles?: number; maxBytes?: number } = {},
+  opts: { maxFiles?: number; maxBytes?: number; maxEntries?: number; isCancelled?: () => boolean } = {},
 ): Promise<ScanSelection> {
   const maxFiles = opts.maxFiles ?? MAX_SCAN_FILES;
   const maxBytes = opts.maxBytes ?? MAX_REVIEW_FILE_BYTES;
-  const files: string[] = [];
-  const skipped = { tooLarge: 0, binary: 0, overCap: 0 };
+  const maxEntries = opts.maxEntries ?? MAX_SCAN_ENTRIES;
+  const cancelled = opts.isCancelled ?? (() => false);
+  const candidates: string[] = [];
+  let seen = 0;
+  let stoppedEarly = false;
   const walk = async (dir: string, rel: string): Promise<void> => {
+    if (stoppedEarly) return;
+    if (cancelled()) {
+      stoppedEarly = true;
+      return;
+    }
     let entries;
     try {
       entries = await readdir(dir, { withFileTypes: true });
@@ -100,44 +140,62 @@ export async function selectScanFiles(
     }
     entries.sort((a, b) => a.name.localeCompare(b.name));
     for (const e of entries) {
+      if (++seen > maxEntries) {
+        stoppedEarly = true;
+        return;
+      }
       if (e.isSymbolicLink()) continue;
-      const full = path.join(dir, e.name);
       const relPath = rel ? `${rel}/${e.name}` : e.name;
       if (e.isDirectory()) {
-        if (!SKIP_DIRS.has(e.name.toLowerCase())) await walk(full, relPath);
+        if (!SKIP_DIRS.has(e.name.toLowerCase())) await walk(path.join(dir, e.name), relPath);
+        if (stoppedEarly) return;
         continue;
       }
-      if (!e.isFile() || !isCodeFile(e.name)) continue;
-      let size: number;
-      try {
-        size = (await stat(full)).size;
-      } catch {
-        continue;
-      }
-      if (size > maxBytes) {
-        skipped.tooLarge++;
-        continue;
-      }
-      if (await looksBinary(full).catch(() => true)) {
-        skipped.binary++;
-        continue;
-      }
-      if (files.length >= maxFiles) skipped.overCap++;
-      else files.push(relPath);
+      if (e.isFile() && isCodeFile(e.name)) candidates.push(relPath);
     }
   };
   await walk(root, "");
-  return { files, skipped };
+
+  const files: string[] = [];
+  const skipped = { tooLarge: 0, binary: 0, overCap: 0 };
+  let i = 0;
+  for (; i < candidates.length && files.length < maxFiles; i++) {
+    if (cancelled()) {
+      stoppedEarly = true;
+      break;
+    }
+    const relPath = candidates[i]!;
+    const full = path.join(root, ...relPath.split("/"));
+    let size: number;
+    try {
+      size = (await stat(full)).size;
+    } catch {
+      continue;
+    }
+    if (size > maxBytes) {
+      skipped.tooLarge++;
+      continue;
+    }
+    if (await looksBinary(full).catch(() => true)) {
+      skipped.binary++;
+      continue;
+    }
+    files.push(relPath);
+  }
+  skipped.overCap = candidates.length - i;
+  return { files, skipped, stoppedEarly };
 }
 
 /** One line saying what a scan left out, or "" when nothing was skipped. */
-export function describeSkipped(s: ScanSelection["skipped"]): string {
+export function describeSkipped(s: ScanSelection["skipped"], stoppedEarly = false): string {
   const parts: string[] = [];
   if (s.overCap) parts.push(`${s.overCap} over the ${MAX_SCAN_FILES}-file limit`);
   if (s.tooLarge) parts.push(`${s.tooLarge} too large`);
   if (s.binary) parts.push(`${s.binary} binary`);
   const total = s.overCap + s.tooLarge + s.binary;
-  return total ? `Skipped ${total} file${total === 1 ? "" : "s"}: ${parts.join(", ")}.` : "";
+  const line = total ? `Skipped ${total} file${total === 1 ? "" : "s"}: ${parts.join(", ")}.` : "";
+  const early = stoppedEarly ? `The folder listing stopped after ${MAX_SCAN_ENTRIES} entries.` : "";
+  return [line, early].filter(Boolean).join(" ");
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -147,10 +205,14 @@ export function describeSkipped(s: ScanSelection["skipped"]): string {
 const SECURITY_WORDS =
   /\b(safe|unsafe|secure|insecure|security|vulnerable|vulnerabilit(?:y|ies)|exploit(?:s|able)?|injections?|cwe-?\d*)\b/i;
 
-// "Is it safe to delete x.py?" asks about a file operation, not about the code.
-const NOT_A_REVIEW = /\bsafe to (?:delete|remove|rename|move|commit|push|ignore|edit|change)\b/i;
+// The message has to be a question about the file: it starts like one, or ends with "?".
+const QUESTION_START = /^(?:(?:can|could|would) you\s+|please\s+)?(?:is|are|does|do|can|could|check|review|scan)\b/i;
 
-export type Route ={ kind: "review" | "scan"; typed: string; fullPath: string };
+// Any other task in the message means it is not a plain "is this file secure?" question.
+const OTHER_TASK =
+  /\b(?:write|explain|commit|share|run|open|deploy|upload|install|delete|rename|move|edit|refactor|fix|add|create|use|remove|push|copy|send|change|ignore)\b/i;
+
+export type Route = { kind: "review" | "scan"; typed: string; fullPath: string };
 
 type PathKind = "file" | "dir" | null;
 
@@ -183,22 +245,42 @@ function looksLikePath(token: string): boolean {
   return /[\\/]/.test(token) || isCodeFile(token);
 }
 
+/** A folder too broad to scan from a chat message: a drive root, the home folder or above it. */
+export function isTooBroadFolder(fullPath: string, home: string = os.homedir()): boolean {
+  return path.resolve(fullPath) === path.parse(path.resolve(fullPath)).root || lexicallyInside(fullPath, home);
+}
+
 /**
- * A plain chat message that names an existing code file (or a folder, written with a slash) AND asks
- * about security is sent to /review (or /scan) instead of chat. Anything else returns null, so normal
- * chat is unchanged. Conservative on purpose: the security word and a real path are both required.
+ * A plain chat message that asks whether an existing code file (or a folder, written with a slash)
+ * is secure is sent to /review (or /scan) instead of chat. It must read as a question (starts with
+ * is/are/does/can/check/review/scan, or ends with "?"), use a security word, and ask for nothing
+ * else (no write, explain, commit, share, run, use ...). UNC and device paths are never touched,
+ * and a drive root or the home folder is never scanned this way. Anything else returns null.
  */
-export function detectSecurityRoute(line: string, cwd: string, kindOf: (p: string) => PathKind = defaultKindOf): Route | null {
+export function detectSecurityRoute(
+  line: string,
+  cwd: string,
+  kindOf: (p: string) => PathKind = defaultKindOf,
+  home: string = os.homedir(),
+): Route | null {
   const text = line.trim();
   if (!text || (text.startsWith("/") && !/^\/[^\s]*[\\/]/.test(text))) return null; // a command
-  if (!SECURITY_WORDS.test(text) || NOT_A_REVIEW.test(text)) return null;
+  // The words of the message without its paths, so a file named run.js is not read as "run".
+  const words = text
+    .replace(/"[^"]*"|'[^']*'|`[^`]*`/g, " ")
+    .split(/\s+/)
+    .filter((w) => !looksLikePath(w.replace(/^[(<\[]+/, "").replace(/[?!,;:)>\].]+$/, "")))
+    .join(" ");
+  if (!SECURITY_WORDS.test(words) || OTHER_TASK.test(words)) return null;
+  if (!QUESTION_START.test(text) && !text.endsWith("?")) return null;
   for (const token of pathCandidates(text)) {
-    if (!looksLikePath(token)) continue;
+    if (!looksLikePath(token) || isUncOrDevicePath(token)) continue;
     const typed = parsePathArg(token);
     const fullPath = path.resolve(cwd, typed);
+    if (isUncOrDevicePath(typed) || isUncOrDevicePath(fullPath)) continue;
     const kind = kindOf(fullPath);
     if (kind === "file" && isCodeFile(fullPath)) return { kind: "review", typed, fullPath };
-    if (kind === "dir" && path.resolve(fullPath) !== path.parse(fullPath).root) return { kind: "scan", typed, fullPath };
+    if (kind === "dir" && !isTooBroadFolder(fullPath, home)) return { kind: "scan", typed, fullPath };
   }
   return null;
 }

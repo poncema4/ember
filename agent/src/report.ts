@@ -1,5 +1,6 @@
 // Results the REPL can show as a summary table and /save can write as a Markdown report.
 
+import { stripControl } from "./sanitize.js";
 import type { Finding, Verdict } from "./securityPrompts.js";
 
 export type ResultRow = { label: string; verdict: Verdict | null; error?: string };
@@ -46,22 +47,26 @@ export function defaultReportName(now: Date = new Date()): string {
   return `ember-report-${now.getFullYear()}${p(now.getMonth() + 1)}${p(now.getDate())}-${p(now.getHours())}${p(now.getMinutes())}.md`;
 }
 
-const cell = (s: string) => s.replace(/\r?\n/g, " ").replace(/\|/g, "\\|").trim() || "-";
+// Model output and file names go into the file as plain single lines: terminal control
+// sequences removed, line breaks collapsed, so a reply cannot add headings or break the layout.
+const line = (s: string) => stripControl(String(s ?? "")).replace(/\s*[\r\n]+\s*/g, " ").trim();
+const cell = (s: string) => line(s).replace(/\|/g, "\\|") || "-";
 
 function verdictMarkdown(v: Verdict): string[] {
-  const out = [`**Verdict:** ${v.verdict.toUpperCase()} (${v.findings.length} finding${v.findings.length === 1 ? "" : "s"})`, ""];
+  const n = v.findings.length;
+  const out = [`**Verdict:** ${line(v.verdict).toUpperCase()} (${n} finding${n === 1 ? "" : "s"})`, ""];
   v.findings.forEach((f, i) => {
-    out.push(`### ${i + 1}. ${f.category} (${f.severity})`, "");
-    if (f.evidence) out.push(`- Evidence: ${f.evidence.replace(/\r?\n/g, " ")}`);
-    if (f.fix) out.push(`- Fix: ${f.fix.replace(/\r?\n/g, " ")}`);
+    out.push(`### ${i + 1}. ${line(f.category)} (${line(f.severity)})`, "");
+    if (f.evidence) out.push(`- Evidence: ${line(f.evidence)}`);
+    if (f.fix) out.push(`- Fix: ${line(f.fix)}`);
     out.push("");
   });
   return out;
 }
 
-/** The whole report as Markdown. */
+/** The whole report as Markdown. Every field from the model or a file name is sanitized first. */
 export function reportMarkdown(r: LastResult, now: Date = new Date()): string {
-  const out = [`# Ember security report`, "", `${r.title}`, "", `Generated ${now.toISOString()} by the Ember agent.`, ""];
+  const out = [`# Ember security report`, "", line(r.title), "", `Generated ${now.toISOString()} by the Ember agent.`, ""];
   if (r.kind === "verdict") {
     out.push(...verdictMarkdown(r.verdict));
   } else {
@@ -72,9 +77,9 @@ export function reportMarkdown(r: LastResult, now: Date = new Date()): string {
         r.kind === "scan" ? findingLabel(row) : row.error ? row.error : (row.verdict && topFinding(row.verdict)?.category) || "-";
       out.push(`| ${cell(row.label)} | ${cell(verdictLabel(row))} | ${cell(third)} |`);
     }
-    if (r.note) out.push("", r.note);
+    if (r.note) out.push("", line(r.note));
     for (const row of r.rows) {
-      if (row.verdict && row.verdict.findings.length) out.push("", `## ${row.label}`, "", ...verdictMarkdown(row.verdict));
+      if (row.verdict && row.verdict.findings.length) out.push("", `## ${line(row.label)}`, "", ...verdictMarkdown(row.verdict));
     }
   }
   return `${out.join("\n").replace(/\n{3,}/g, "\n\n").trimEnd()}\n`;

@@ -33,9 +33,28 @@ export async function readReviewFile(fullPath: string): Promise<string> {
       `File is too large to review (${info.size} bytes; the limit is ${MAX_CHECK_CHARS} characters, about ${MAX_REVIEW_FILE_BYTES} bytes at most).`,
     );
   }
-  const bytes = await readFile(fullPath);
-  if (bytes.includes(0)) throw new Error("That looks like a binary file, not text: only text files can be reviewed.");
-  return bytes.toString("utf8");
+  return decodeText(await readFile(fullPath));
+}
+
+/**
+ * Bytes to text: a UTF-8, UTF-16 LE or UTF-16 BE byte-order mark picks the encoding (UTF-8 without
+ * one). A NUL character left after decoding means a binary file, which is refused.
+ */
+export function decodeText(bytes: Buffer): string {
+  let text: string;
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) text = bytes.subarray(2).toString("utf16le");
+  else if (bytes[0] === 0xfe && bytes[1] === 0xff) {
+    const body = Buffer.from(bytes.subarray(2, 2 + ((bytes.length - 2) & ~1)));
+    text = body.swap16().toString("utf16le");
+  } else if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) text = bytes.subarray(3).toString("utf8");
+  else text = bytes.toString("utf8");
+  if (text.includes("\u0000")) throw new Error("That looks like a binary file, not text: only text files can be reviewed.");
+  return text;
+}
+
+/** True when the bytes start with a UTF-16 byte-order mark (text, even though it holds NUL bytes). */
+export function hasUtf16Bom(bytes: Uint8Array): boolean {
+  return (bytes[0] === 0xff && bytes[1] === 0xfe) || (bytes[0] === 0xfe && bytes[1] === 0xff);
 }
 
 export function buildSecurityPrompt(job: SecurityJob, text: string): string {

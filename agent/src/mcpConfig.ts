@@ -1,6 +1,8 @@
 // /check-config: turn an MCP config or a tools JSON file into one /check input per tool (or per
 // server), so every tool description gets its own agent-security verdict.
 
+import { redactArgs, redactText } from "./redact.js";
+
 export type ConfigItem = { kind: "tool" | "server"; name: string; text: string };
 
 export const MAX_CONFIG_ITEMS = 25;
@@ -36,8 +38,9 @@ function toolList(list: unknown, where: string): ConfigItem[] {
   return list.map((t, i) => toolItem(t, `${where}[${i}]`));
 }
 
-// A server entry is checked as its launch line plus the names (never the values) of its
-// environment variables, so a key in the config is not sent to the model.
+// A server entry is checked as its launch line, with credentials in the arguments and URL
+// redacted, plus the names (never the values) of its environment variables, so a key in the
+// config is not sent to the model.
 function serverItems(servers: unknown, key: string): ConfigItem[] {
   if (!isObj(servers)) throw new Error(`"${key}" is not an object of servers.`);
   const items: ConfigItem[] = [];
@@ -50,9 +53,9 @@ function serverItems(servers: unknown, key: string): ConfigItem[] {
       if (!Array.isArray(args) || !args.every((a) => typeof a === "string")) {
         throw new Error(`Server "${name}" has "args" that are not a list of strings.`);
       }
-      parts.push(`Command: ${[spec.command, ...args].join(" ")}`);
+      parts.push(`Command: ${[redactText(spec.command), ...redactArgs(args)].join(" ")}`);
     }
-    if (typeof spec.url === "string") parts.push(`URL: ${spec.url}`);
+    if (typeof spec.url === "string") parts.push(`URL: ${redactText(spec.url)}`);
     if (spec.command === undefined && typeof spec.url !== "string") {
       throw new Error(`Server "${name}" has neither a "command" nor a "url".`);
     }
