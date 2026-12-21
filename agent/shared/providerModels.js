@@ -70,11 +70,17 @@ export function providerAdditionalModelOptions(provider, env = process.env) {
 }
 
 function parseProviderCustomCatalog(provider, env) {
-  const envKey = `${provider.toUpperCase()}_MODELS`;
+  // OLLAMA_MODELS is Ollama's own "models folder" setting, so Ember uses EMBER_OLLAMA_MODELS
+  // for the list of Ollama model names (otherwise a folder path showed up as a "model").
+  const envKey = provider === "ollama" ? "EMBER_OLLAMA_MODELS" : `${provider.toUpperCase()}_MODELS`;
   return String(env[envKey] ?? "")
     .split(",")
     .map((entry) => entry.trim())
-    .filter((entry) => entry.length > 0);
+    .filter((entry) => entry.length > 0 && !looksLikeFilesystemPath(entry));
+}
+
+function looksLikeFilesystemPath(value) {
+  return /^[A-Za-z]:[\\/]/.test(value) || value.startsWith("/") || value.includes("\\");
 }
 
 function uniqueStrings(values) {

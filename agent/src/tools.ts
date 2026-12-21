@@ -1,9 +1,11 @@
-import { exec } from "node:child_process";
+import { exec, execFile } from "node:child_process";
+import { existsSync, realpathSync } from "node:fs";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 
 const execAsync = promisify(exec);
+const execFileAsync = promisify(execFile);
 
 export type ToolDefinition = {
   name: string;
@@ -22,9 +24,34 @@ export type ToolResult = {
 
 export type ToolHandler = (input: Record<string, unknown>, cwd: string) => Promise<ToolResult>;
 
-function resolveWithinCwd(cwd: string, maybeRelative: string): string {
+/** Resolve symlinks/junctions for the path, or for its nearest existing parent (new files). */
+function realpathOfNearest(p: string): string {
+  let cur = p;
+  const rest: string[] = [];
+  while (!existsSync(cur)) {
+    const parent = path.dirname(cur);
+    if (parent === cur) return p;
+    rest.unshift(path.basename(cur));
+    cur = parent;
+  }
+  return path.join(realpathSync.native(cur), ...rest);
+}
+
+function isInside(root: string, target: string): boolean {
+  const norm = (s: string) => (process.platform === "win32" ? s.toLowerCase() : s);
+  const rel = path.relative(norm(root), norm(target));
+  return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+}
+
+/**
+ * Resolve a user-supplied path and refuse anything outside the workspace. Uses path.relative
+ * (not a string prefix, which let "ws-evil" pass for "ws") and real paths (so a link inside the
+ * workspace cannot point outside it). Case-insensitive on Windows.
+ */
+export function resolveWithinCwd(cwd: string, maybeRelative: string): string {
+  const root = realpathOfNearest(path.resolve(cwd));
   const resolved = path.resolve(cwd, maybeRelative);
-  if (!resolved.startsWith(path.resolve(cwd))) {
+  if (!isInside(path.resolve(cwd), resolved) || !isInside(root, realpathOfNearest(resolved))) {
     throw new Error(`Path escapes working directory: ${maybeRelative}`);
   }
   return resolved;
@@ -70,16 +97,20 @@ async function searchText(input: Record<string, unknown>, cwd: string): Promise<
   }
   const target = typeof input.path === "string" ? input.path : ".";
   const fullPath = resolveWithinCwd(cwd, target);
-  const result = await execAsync(`rg -n --hidden --glob "!node_modules" --glob "!dist" ${JSON.stringify(input.query)} ${JSON.stringify(fullPath)}`, {
-    cwd,
-    windowsHide: true,
-    maxBuffer: 1024 * 1024,
-  }).catch((error: { stdout?: string; stderr?: string }) => ({
-    stdout: error.stdout ?? "",
-    stderr: error.stderr ?? "",
-  }));
-  const content = result.stdout?.trim() || result.stderr?.trim() || "(no matches)";
-  return { content };
+  // execFile with an argument list: no shell, so quotes, &, |, %VAR% in the query are just text.
+  // "--" ends rg's options, so a query like "--pre=x" can't be read as a flag.
+  const args = ["-n", "--hidden", "--glob", "!node_modules", "--glob", "!dist", "--", input.query, fullPath];
+  try {
+    const { stdout } = await execFileAsync("rg", args, { cwd, windowsHide: true, maxBuffer: 1024 * 1024 });
+    return { content: stdout.trim() || "(no matches)" };
+  } catch (error) {
+    const e = error as { code?: number | string; stdout?: string; stderr?: string };
+    if (e.code === 1) return { content: "(no matches)" }; // rg exits 1 when nothing matched
+    if (e.code === "ENOENT") {
+      return { isError: true, content: "ripgrep (rg) is not installed or not on PATH" };
+    }
+    return { isError: true, content: (e.stderr || e.stdout || String(error)).trim() };
+  }
 }
 
 async function runShell(input: Record<string, unknown>, cwd: string): Promise<ToolResult> {
@@ -144,7 +175,8 @@ export const toolDefinitions: ToolDefinition[] = [
   },
   {
     name: "run_shell",
-    description: "Run a PowerShell command in the current workspace and capture stdout and stderr.",
+    description:
+      "Run a PowerShell command in the current workspace and capture stdout and stderr. NOT sandboxed: the command runs with the user's full permissions.",
     input_schema: {
       type: "object",
       properties: {

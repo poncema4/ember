@@ -126,17 +126,22 @@ const server = createServer(async (req, res) => {
     }
 
     if (req.method === "GET" && url.pathname.startsWith("/v1/models/")) {
-      const id = decodeURIComponent(url.pathname.slice("/v1/models/".length));
+      let id: string;
+      try {
+        id = decodeURIComponent(url.pathname.slice("/v1/models/".length));
+      } catch {
+        throw new CompatProxyError("Malformed model id in URL", 400, "invalid_request_error");
+      }
       return sendJson(res, 200, buildModelInfo(id));
     }
 
     if (req.method === "POST" && url.pathname === "/v1/messages/count_tokens") {
-      const body = (await readJson(req)) as AnthropicMessageRequest;
+      const body = asMessageRequest(await readJson(req));
       return sendJson(res, 200, { input_tokens: estimateInputTokens(body) });
     }
 
     if (req.method === "POST" && url.pathname === "/v1/messages") {
-      const body = (await readJson(req)) as AnthropicMessageRequest;
+      const body = asMessageRequest(await readJson(req));
       const result = await handleMessages(body);
       if (body.stream) {
         return sendMessageStream(res, result);
@@ -164,8 +169,12 @@ const server = createServer(async (req, res) => {
   }
 });
 
+// A client that stalls mid-request should not hold a connection open forever.
+server.headersTimeout = 15_000;
+server.requestTimeout = 60_000;
+
 server.listen(PORT, "127.0.0.1", () => {
-  process.stdout.write(`Claw Dev Ollama proxy listening on http://127.0.0.1:${PORT} (ollama:${ACTIVE_MODEL})\n`);
+  process.stdout.write(`Ember Ollama proxy listening on http://127.0.0.1:${PORT} (ollama:${ACTIVE_MODEL})\n`);
 });
 
 async function handleMessages(body: AnthropicMessageRequest) {
@@ -814,14 +823,38 @@ function writeSse(res: ServerResponse, event: string, data: unknown) {
   res.write(`data: ${JSON.stringify(data)}\n\n`);
 }
 
+const MAX_BODY_BYTES = 10 * 1024 * 1024; // 10 MB is far more than any real chat request needs
+
 async function readJson(req: IncomingMessage): Promise<unknown> {
   const chunks: Buffer[] = [];
+  let size = 0;
   for await (const chunk of req) {
-    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    size += buf.length;
+    if (size > MAX_BODY_BYTES) {
+      req.destroy();
+      throw new CompatProxyError("Request body is too large (limit 10 MB)", 413, "request_too_large");
+    }
+    chunks.push(buf);
   }
 
   const text = Buffer.concat(chunks).toString("utf8");
-  return text.length > 0 ? JSON.parse(text) : null;
+  if (text.length === 0) {
+    throw new CompatProxyError("Request body is empty", 400, "invalid_request_error");
+  }
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new CompatProxyError("Request body is not valid JSON", 400, "invalid_request_error");
+  }
+}
+
+/** Reject bodies that are not an object with a messages array, before touching their fields. */
+function asMessageRequest(body: unknown): AnthropicMessageRequest {
+  if (!isRecord(body) || !Array.isArray(body.messages)) {
+    throw new CompatProxyError("Body must be a JSON object with a 'messages' array", 400, "invalid_request_error");
+  }
+  return body as unknown as AnthropicMessageRequest;
 }
 
 function sendJson(res: ServerResponse, statusCode: number, body: unknown) {
