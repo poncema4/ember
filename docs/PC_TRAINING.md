@@ -4,12 +4,11 @@ One double-click builds a complete Ember model on a gaming PC: it downloads the 
 
 ## What you need
 
-- Windows 10 or 11 with an NVIDIA graphics card (6 GB or more for Ember Mini, 8 GB for Ember and Ember Pro, 12 GB for Ember Max; Ember Pro trains with a 4-bit base on a card under 12 GB) and a current NVIDIA driver from https://www.nvidia.com/Download/index.aspx
-- Python 3.12 or 3.13. The 3.12 installer: https://www.python.org/ftp/python/3.12.10/python-3.12.10-amd64.exe (python.org has no newer 3.12 Windows installer), or the latest 3.13 from https://www.python.org/downloads/windows/. In the installer, tick "Add python.exe to PATH".
-- git from https://git-scm.com/download/win (the default options are fine)
-- The GitHub CLI from https://cli.github.com/ and a free GitHub account, signed in. This is required: part of the training data (real MCP tool descriptions) is read through it. The script checks it before anything else and offers to sign in in the browser.
-- Recommended: Ollama from https://ollama.com/download (without it the model is built but not added to Ollama or scored)
-- Free disk space, checked by the script before it starts: 15 GB for Ember Mini, 30 GB for Ember, 60 GB for Ember Pro, 110 GB for Ember Max, plus about 8 GB once for the data and the Python packages
+- Windows 10 or 11 with an NVIDIA graphics card (6 GB or more for Ember Mini, 8 GB for Ember and Ember Pro, 12 GB for Ember Max; Ember Pro trains with a 4-bit base on a card under 12 GB) and a current NVIDIA driver (NVIDIA App, or https://www.nvidia.com/Download/index.aspx). The driver is the one thing the script cannot install for you.
+- A free GitHub account. Part of the training data (real MCP tool descriptions) is read through GitHub, so the script asks you to sign in once in your browser.
+- Free disk space, checked by the script before it starts: 15 GB for Ember Mini, 30 GB for Ember, 60 GB for Ember Pro, 110 GB for Ember Max, plus about 8 GB once for the data and the Python packages.
+
+Everything else is installed by the script itself. On the first run it checks for **Python 3.12, git, the GitHub CLI and Ollama**, lists whatever is missing, asks once ("Install them now? [y/N]") and installs them with **winget**, the installer built into Windows. Later runs, for any size, find them already installed and skip this step. (Without winget, the script prints the download link for each missing tool instead.)
 
 ## Step by step
 
@@ -28,8 +27,11 @@ If Windows shows "Windows protected your PC", click **More info > Run anyway**.
 
 Ember Mini (Qwen3.5 0.8B) has no shortcut file; open the `pc` folder, click the address bar, type `powershell`, press Enter and run `powershell -ExecutionPolicy Bypass -File .\setup-and-run.ps1 -Size mini`.
 
-5. If you are not signed in to GitHub yet, the script asks once at the start (y opens the browser). Then leave it running.
-6. When it finishes, the output folder opens by itself, and the script asks whether to upload the model to GitHub Releases (y or N).
+5. The first time, the script lists the tools it is about to install and asks **Install them now? [y/N]**: answer **y**. Windows may show a few installer windows or ask for permission; allow them.
+6. If you are not signed in to GitHub yet, the script asks once (y opens the browser; sign in and come back). Then leave it running.
+7. When it finishes, the output folder opens by itself, and the script asks whether to upload the model to GitHub Releases (y or N).
+
+One build at a time: the GPU's memory is shared, so run the sizes one after another (for example `Ember.cmd`, then `Ember-Pro.cmd` when it has finished). The tools, the Python packages and the data from the first build are reused by every later build.
 
 ## Quick and full builds
 
