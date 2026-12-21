@@ -120,6 +120,17 @@ Outputs from hosted models are never used as Ember training data.
 
 See [llm/README.md](llm/README.md) for training, datasets and evaluation commands.
 
+## Scores
+
+Every version of Ember is scored on the same held-out test examples, which it never sees in training. A new version replaces the old one only if it scores better. The first row is the starting point: the plain base model, before any Ember training.
+
+| Model (date) | Job | Tests | Valid JSON | Right safe/unsafe call | Catches real problems (recall) | Right when it raises an alarm (precision) | Names the right weakness |
+|---|---|---|---|---|---|---|---|
+| Plain Qwen3.5 2B (2026-12-20) | Code review | 108 | 97% | 55% | 93% | 54% | 4% |
+| Plain Qwen3.5 2B (2026-12-20) | Agent security | 125 | 100% | 57% | 57% | 100% | 99% |
+
+What this shows: on code, the plain model calls almost everything vulnerable, including code that was already fixed, and rarely names the right CWE. On agent inputs it never raises a false alarm but lets 43% of real prompt-injection attacks through. Those are the two things Ember's training targets. (This first agent test set held attacks only; later rounds add safe tool descriptions, so false alarms are measured too.)
+
 ## Roadmap
 
 | Phase | What | Status |
@@ -129,7 +140,7 @@ See [llm/README.md](llm/README.md) for training, datasets and evaluation command
 | 2 | Playground: base model + CLI + agent | done |
 | 3 | Reference library for retrieval | done (957 CWE notes) |
 | 4 | Licensed datasets, converters, splits | in progress |
-| 5 | Baseline score of the plain base model | running |
+| 5 | Baseline score of the plain base model | done (see Scores) |
 | 6 | LoRA fine-tune | planned |
 | 7 | Package as `ollama run ember` | planned |
 | 8 | Evaluate and publish results | planned |

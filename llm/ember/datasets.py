@@ -220,8 +220,208 @@ def convert_mcp_tools(raw_dir: Path, out_dir: Path) -> dict[str, int]:
     return {split: len(rows) for split, rows in out.items()}
 
 
+# --- Zenodo 13870382: "Software vulnerability detection datasets - function/method level" ------
+# (Guo, Khan; MIT; "All data is collected from GitHub"). Real CSV schema (checked 2026-12-20):
+# index, vul_code, is_vulnerable, programming_language, method_name, file_name, repo_url,
+# repo_owner, committer, committer_date, commit_msg, cwe_id, cwe_name, cwe_description, cwe_url,
+# cve_id, patch. Each row holds a vulnerable function AND a "patch" column; there is no commit
+# hash. Code is flattened onto one line (newlines removed).
+#
+# The row's own `patch` is often a DIFFERENT function from the same fix (the column is shifted
+# for most rows), so a pair is rebuilt from the patches of the same repo + CVE: the patched code
+# must define the same function name as the vulnerable code, be the closest such patch by token
+# overlap (at least ZENODO_MIN_OVERLAP), and each patch is used once. Rows that cannot be paired
+# that way are dropped rather than guessed.
+
+ZENODO_LANGS = ("Go", "Java", "JavaScript", "PHP", "Python", "Ruby")
+ZENODO_EXT = {"Go": {"go"}, "Java": {"java"}, "JavaScript": {"js", "mjs", "cjs", "jsx"},
+              "PHP": {"php", "phtml", "inc"}, "Python": {"py"}, "Ruby": {"rb"}}
+# SPDX ids allowed in Ember training data. MPL, GPL family, unknown, NOASSERTION and missing are out.
+PERMISSIVE_LICENSES = {"MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "0BSD",
+                       "Unlicense", "CC0-1.0", "Zlib"}
+ZENODO_MIN_CHARS, ZENODO_MAX_CHARS, ZENODO_MIN_OVERLAP = 40, 6000, 0.5
+_ZENODO_BAD_CWE = {"NVD-CWE-OTHER", "NVD-CWE-NOINFO"}
+# The name a function defines: Python/Ruby `def`, JS/PHP `function`, Go `func (recv) name`,
+# otherwise the first identifier followed by "(" (Java methods, JS shorthand methods).
+_ZENODO_HEADS = [re.compile(p) for p in (
+    r"^\s*(?:async\s+)?def\s+(?:self\.)?([A-Za-z_]\w*[?!=]?)",
+    r"^[^(]*?\bfunction\s*\*?\s*([A-Za-z_$][\w$]*)\s*\(",
+    r"^\s*func\s+(?:\([^)]*\)\s*)?([A-Za-z_]\w*)",
+    r"([A-Za-z_$][\w$]*)\s*\(")]
+_ZENODO_TOKEN = re.compile(r"[A-Za-z_$][\w$]*|\d+|\S")
+# Test files and test functions: their "vulnerable" label is about the test, not a weakness.
+_ZENODO_TEST = re.compile(r"^test_|^test[A-Z]|^Test[A-Z]|_test\.\w+$|\.(?:test|spec)\.\w+$"
+                          r"|_spec\.rb$|[a-z0-9]Tests?\.\w+$")
+_LINE_LEAK_RE = re.compile(_LINE, re.I | re.M)
+
+
+def zenodo_repo(url: str) -> str | None:
+    """'https://github.com/Owner/Repo' -> 'owner/repo' (lowercase), else None."""
+    m = re.match(r"^https?://github\.com/([\w.-]+)/([\w.-]+?)(?:\.git)?/?$", (url or "").strip())
+    return f"{m.group(1)}/{m.group(2)}".lower() if m else None
+
+
+def zenodo_split(repo: str) -> str:
+    """Deterministic ~80/10/10 split from a hash of the repository alone, so one project never
+    lands in two splits."""
+    import hashlib
+    b = int(hashlib.sha256(repo.encode("utf-8")).hexdigest(), 16) % 10
+    return "test" if b == 9 else "val" if b == 8 else "train"
+
+
+def _zenodo_head(code: str) -> str | None:
+    for pattern in _ZENODO_HEADS:
+        if m := pattern.search(code[:300]):
+            return m.group(1)
+    return None
+
+
+def _zenodo_overlap(a: str, b: str) -> float:
+    from collections import Counter
+    ta, tb = Counter(_ZENODO_TOKEN.findall(a)), Counter(_ZENODO_TOKEN.findall(b))
+    total = sum((ta | tb).values())
+    return sum((ta & tb).values()) / total if total else 0.0
+
+
+def _zenodo_clean(code: str) -> str | None:
+    """strip_label_comments, or None when that cannot be done safely: the dataset flattened every
+    function onto one line, so a hint line comment ("# fixed ...") would run to the end of the
+    function and cannot be cut out without guessing where it ended."""
+    if "\n" not in code and _LINE_LEAK_RE.search(code):
+        return None
+    out = strip_label_comments(code)
+    return out if ZENODO_MIN_CHARS <= len(out) <= ZENODO_MAX_CHARS else None
+
+
+def zenodo_pairs(rows: list[dict], language: str) -> list[tuple[dict, str, str]]:
+    """Rows of one language file -> (vulnerable row, cleaned vulnerable code, cleaned patched code).
+
+    Keeps a row only when: its CWE is a real CWE id; the file extension matches the language;
+    it is not a test function; the code starts by defining the function named in method_name; and
+    a patch from the same repo + CVE defines that same function, differs after cleaning, and is
+    the closest one by token overlap (>= ZENODO_MIN_OVERLAP). Each patch is used at most once.
+    """
+    from collections import defaultdict
+    groups: dict[tuple, list[dict]] = defaultdict(list)
+    for row in rows:
+        groups[(zenodo_repo(row.get("repo_url", "")), (row.get("cve_id") or "").strip())].append(row)
+    out = []
+    for (repo, _cve), group in groups.items():
+        if repo is None:
+            continue
+        pool: dict[str, list[str]] = defaultdict(list)  # function name -> cleaned patches
+        for row in group:
+            patch = _zenodo_clean(row.get("patch") or "")
+            if patch and (name := _zenodo_head(patch)) and patch not in pool[name]:
+                pool[name].append(patch)
+        used: set[str] = set()
+        for row in group:
+            cwe_raw = (row.get("cwe_id") or "").strip()
+            if cwe_raw.upper() in _ZENODO_BAD_CWE or normalize_category(cwe_raw) is None:
+                continue
+            fname = row.get("file_name") or ""
+            if fname.rsplit(".", 1)[-1].lower() not in ZENODO_EXT.get(language, set()):
+                continue
+            method = re.split(r"::|\.|#", row.get("method_name") or "")[-1]
+            base = re.split(r"[\\/]", fname)[-1]
+            if not method or method.lower().startswith("test") or _ZENODO_TEST.search(base):
+                continue
+            vul = _zenodo_clean(row.get("vul_code") or "")
+            if vul is None or _zenodo_head(vul) != method:
+                continue
+            best, best_score = None, ZENODO_MIN_OVERLAP
+            for cand in pool.get(method, []):
+                if cand in used or cand == vul:
+                    continue
+                score = _zenodo_overlap(vul, cand)
+                if score >= best_score:
+                    best, best_score = cand, score
+            if best is None:
+                continue
+            used.add(best)
+            out.append((row, vul, best))
+    return out
+
+
+def zenodo_rows(row: dict, vul: str, patch: str, language: str, license_id: str) -> list[dict]:
+    """One rebuilt pair -> an unsafe example (vulnerable function) and a safe one (patched)."""
+    repo = zenodo_repo(row.get("repo_url", ""))
+    cve = (row.get("cve_id") or "").strip() or "no-cve"
+    src = f"zenodo13870382:{language}/{row.get('index', '?')}:{repo}@{cve}:{license_id}"
+    what = (row.get("cwe_name") or "").strip() or normalize_category(row["cwe_id"])
+    finding = {"category": normalize_category(row["cwe_id"]), "severity": "medium",
+               "evidence": f"{what} in {row.get('method_name', '').strip()}"[:300], "fix": ""}
+    header = f"Language: {language}\n"
+    return [
+        {"job": "code", "input": header + vul,
+         "label": {"verdict": "unsafe", "findings": [finding]}, "source": src},
+        {"job": "code", "input": header + patch,
+         "label": {"verdict": "safe", "findings": []}, "source": src},
+    ]
+
+
+def fetch_repo_licenses(raw_dir: Path, repos: list[str], runner=None, pause: float = 0.2) -> dict:
+    """Look up each repo's license SPDX id with `gh api` and cache it in repo_licenses.json.
+    Only repos missing from the cache are asked for. A 404 is cached as "missing"."""
+    import subprocess
+    import time
+    runner = runner or subprocess.run
+    path = Path(raw_dir) / "repo_licenses.json"
+    cache = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    for repo in sorted(set(repos) - set(cache)):
+        p = runner(["gh", "api", f"repos/{repo}/license", "--jq", ".license.spdx_id"],
+                   capture_output=True, text=True)
+        if p.returncode == 0:
+            cache[repo] = p.stdout.strip() or "missing"
+        elif "Not Found" in p.stderr or "404" in p.stderr:
+            cache[repo] = "missing"
+        elif "rate limit" in p.stderr.lower():
+            break
+        path.write_text(json.dumps(cache, indent=1, sort_keys=True), encoding="utf-8")
+        time.sleep(pause)
+    path.write_text(json.dumps(cache, indent=1, sort_keys=True), encoding="utf-8")
+    return cache
+
+
+def _zenodo_read(path: Path) -> list[dict]:
+    import csv
+    csv.field_size_limit(min(sys.maxsize, 2**31 - 1))
+    with open(path, encoding="utf-8", newline="") as f:
+        return list(csv.DictReader(f))
+
+
+def convert_zenodo_vuln_fn(raw_dir: Path, out_dir: Path) -> dict[str, int]:
+    """Zenodo 13870382 CSVs (data_<Language>.csv) -> code-review pairs from permissively licensed
+    repos only (license from repo_licenses.json; a repo not in the cache counts as unknown and is
+    left out). Split by repository hash; a pair is dropped whole when either side was seen."""
+    raw_dir, out_dir = Path(raw_dir), Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    path = raw_dir / "repo_licenses.json"
+    licenses = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    seen: set[str] = set()
+    out: dict[str, list] = {"train": [], "val": [], "test": []}
+    for language in ZENODO_LANGS:
+        csv_path = raw_dir / f"data_{language}.csv"
+        if not csv_path.exists():
+            continue
+        for row, vul, patch in zenodo_pairs(_zenodo_read(csv_path), language):
+            repo = zenodo_repo(row["repo_url"])
+            license_id = licenses.get(repo, "unknown")
+            if license_id not in PERMISSIVE_LICENSES:
+                continue
+            pair = zenodo_rows(row, vul, patch, language, license_id)
+            if any(ex["input"] in seen for ex in pair):
+                continue
+            seen.update(ex["input"] for ex in pair)
+            out[zenodo_split(repo)].extend(pair)
+    for split, rows in out.items():
+        (out_dir / f"{split}.zenodo_vuln_fn.jsonl").write_text(
+            "".join(json.dumps(e, ensure_ascii=False) + "\n" for e in rows), encoding="utf-8")
+    return {split: len(rows) for split, rows in out.items()}
+
+
 CONVERTERS = {"securecodepairs": convert_securecodepairs, "gandalf": convert_gandalf,
-              "mcp_tools": convert_mcp_tools}
+              "mcp_tools": convert_mcp_tools, "zenodo_vuln_fn": convert_zenodo_vuln_fn}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -229,7 +429,13 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("dataset", choices=sorted(CONVERTERS))
     p.add_argument("raw_dir")
     p.add_argument("out_dir")
+    p.add_argument("--fetch-licenses", action="store_true",
+                   help="zenodo_vuln_fn: look up uncached repo licenses with `gh api` first")
     a = p.parse_args(argv)
+    if a.fetch_licenses and a.dataset == "zenodo_vuln_fn":
+        repos = {r for lang in ZENODO_LANGS if (f := Path(a.raw_dir) / f"data_{lang}.csv").exists()
+                 for row in _zenodo_read(f) if (r := zenodo_repo(row.get("repo_url", "")))}
+        fetch_repo_licenses(Path(a.raw_dir), sorted(repos))
     counts = CONVERTERS[a.dataset](Path(a.raw_dir), Path(a.out_dir))
     print(json.dumps(counts))
     return 0
