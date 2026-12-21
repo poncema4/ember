@@ -9,16 +9,19 @@ import type { CodingAgent } from "./agent.js";
 import { describeToolCall, toolDefinitions, resolveWithinCwd } from "./tools.js";
 import type { ProviderName } from "./providers.js";
 import { presetForBaseURL } from "./presets.js";
-import { stripControl as clean } from "./sanitize.js";
+import { redactApiKeys, stripControl as clean } from "./sanitize.js";
 import { buildSecurityPrompt, normalizeCategory, parseVerdict, readReviewFile, type Verdict } from "./securityPrompts.js";
 import { glyph, productName, tagline, theme } from "./theme.js";
 import { displayWidth, fitPathStart, joinFit, padTo, wrapText, type Seg } from "./textLayout.js";
 import { Card, FlameBox, Line, Rich, Within, useColumns, useWidth } from "./ui.js";
-import { COMMAND_DOCS, HELP_FOOTER, HELP_GROUPS, commandDoc, unknownHelpMessage, type CommandDoc } from "./helpGuide.js";
+import { COMMAND_DOCS, GUIDE_FOOTER, HELP_FOOTER, HELP_GROUPS, commandDoc, unknownHelpMessage, type CommandDoc } from "./helpGuide.js";
+import { SPINNER_INTERVAL_MS, formatElapsed, nextVerb, spinnerFrames } from "./thinking.js";
 import { defaultCweDir, lookupCwe, type CweNote } from "./cweNotes.js";
 import { parseMode, type Mode } from "./mode.js";
 import { isEmberSizeName } from "./device.js";
 import { InputHistory } from "./inputHistory.js";
+import type { ModelList } from "./modelList.js";
+import { SelectList } from "./setup.js";
 import { MAX_CONFIG_ITEMS, parseToolsConfig } from "./mcpConfig.js";
 import {
   defaultReportName,
@@ -44,6 +47,11 @@ type StartReplOptions = {
   cwd: string;
   /** The OpenAI-compatible server address, used to name its preset (Kimi, DeepSeek ...) in the header. */
   baseURL?: string;
+  /**
+   * The models /model can switch to with the same key (the provider's live list, or the installed
+   * Ollama models). Without it, /model goes straight to setup.
+   */
+  listModels?: () => Promise<ModelList>;
 };
 
 /** The provider name for the header: the preset's name for a known server, else the client name. */
@@ -60,14 +68,18 @@ type TableResult = Extract<LastResult, { kind: "scan" | "config" }>;
 type ChatEntry =
   | { role: "system" | "user" | "assistant" | "error"; text: string }
   | { role: "note"; text: string }
+  | { role: "done"; text: string }
   | { role: "list"; rows: [string, string][]; notes?: string[] }
-  | { role: "help"; doc?: CommandDoc }
+  | { role: "help"; doc?: CommandDoc; guide?: boolean }
   | { role: "verdict"; text: string; verdict: Verdict }
   | { role: "table"; result: TableResult }
   | { role: "cwe"; note: CweNote };
 
 const KNOWN_COMMANDS = new Set(COMMAND_DOCS.map((d) => d.name));
 const HEADER_COMMANDS = ["/check", "/review", "/scan", "/check-config", "/explain", "/save", "/model", "/help"];
+
+/** The hint in the empty input box. */
+export const INPUT_PLACEHOLDER = "Type a question, or /check <text>, /review <path>, /help";
 const INDENT: Seg[] = [{ text: "  " }];
 
 // MITRE's own name and top mitigation for a CWE finding, when the reference notes are built locally.
@@ -270,12 +282,13 @@ function Indented({ children }: { children: React.ReactNode }) {
 
 const HELP_NAME_WIDTH = Math.max(...COMMAND_DOCS.map((d) => displayWidth(d.syntax))) + 2;
 
-/** /help: every command in its group with a one-line purpose, then how chat and paths work. */
-export function HelpOverview() {
+/** /help: every command the terminal accepts, in its group with a one-line purpose, then how chat and paths work. */
+export function HelpOverview({ guide = false }: { guide?: boolean }) {
   const byName = new Map(COMMAND_DOCS.map((d) => [d.name, d]));
+  const footer = guide ? GUIDE_FOOTER : HELP_FOOTER;
   return (
     <Card borderColor={theme.smoke}>
-      <Rich segs={[{ text: "Ember commands", bold: true, color: theme.glow }]} />
+      <Rich segs={[{ text: guide ? "Ember guides" : "Ember commands", bold: true, color: theme.glow }]} />
       {HELP_GROUPS.map((group) => (
         <Box key={group.title} flexDirection="column" marginTop={1}>
           <Rich segs={[{ text: group.title, bold: true }]} />
@@ -291,16 +304,20 @@ export function HelpOverview() {
         </Box>
       ))}
       <Box flexDirection="column" marginTop={1}>
-        {HELP_FOOTER.map((line, i) => (
-          <Rich key={i} segs={[{ text: line, color: i === HELP_FOOTER.length - 1 ? theme.glow : theme.ash }]} />
+        {footer.map((line, i) => (
+          <Rich key={i} segs={[{ text: line, color: i === footer.length - 1 ? theme.glow : theme.ash }]} />
         ))}
       </Box>
     </Card>
   );
 }
 
-/** /help <command>: what it does, when to use it, syntax, an example, the answer and notes. */
-export function HelpDetail({ doc }: { doc: CommandDoc }) {
+/**
+ * /guide <command>: "In plain words" (what it does, when to use it, syntax, an example, the answer
+ * and notes), then "How it works" (what is read and sent, the prompt format, limits, redaction,
+ * how the answer is read).
+ */
+export function GuideDetail({ doc }: { doc: CommandDoc }) {
   const rows: [string, string][] = [
     ["What it does", doc.what],
     ["When to use", doc.when],
@@ -314,9 +331,75 @@ export function HelpDetail({ doc }: { doc: CommandDoc }) {
     <Card borderColor={theme.smoke}>
       <Rich segs={[{ text: doc.syntax, bold: true, color: theme.glow }, { text: `  ${doc.purpose}`, color: theme.ash }]} />
       <Box marginTop={1} flexDirection="column">
-        <ListBody rows={rows} nameColor={theme.ash} textColor={undefined} />
+        <Rich segs={[{ text: "In plain words", bold: true }]} />
+        <Indented>
+          <ListBody rows={rows} nameColor={theme.ash} textColor={undefined} />
+        </Indented>
+      </Box>
+      <Box marginTop={1} flexDirection="column">
+        <Rich segs={[{ text: "How it works", bold: true }]} />
+        <Indented>
+          {doc.how.map((point, i) => (
+            <Rich key={i} prefix={[{ text: "- ", color: theme.ash }]} segs={[{ text: point }]} />
+          ))}
+        </Indented>
       </Box>
     </Card>
+  );
+}
+
+/** The task's word and when it started; the status line counts from here. */
+export type Task = { word: string; started: number };
+
+/** The glyph on the finished line: the fullest spark of the animation. */
+const doneGlyph = () => {
+  const frames = spinnerFrames();
+  return frames.includes("✻") ? "✻" : "*";
+};
+
+/** The dim line a finished task leaves in the transcript: "✻ Pondering · done in 12s". */
+export function finishedLine(task: Task, end: number, stopped = false): string {
+  return `${doneGlyph()} ${task.word} · ${stopped ? "stopped after" : "done in"} ${formatElapsed(end - task.started)}`;
+}
+
+/**
+ * The status line while the model works: an animated spark, the task's word and its real elapsed
+ * time ("✶ Pondering… 4s"), then what a scan is on and, when Esc stops it, a short hint. Only the
+ * spark moves (a steady 100 ms beat) and the seconds tick; the word stays for the whole task. Its
+ * timer lives here, so only this line redraws, and it stops when the line unmounts.
+ */
+export function ThinkingStatus({
+  task,
+  detail,
+  escHint,
+  now = Date.now,
+  frames = spinnerFrames(),
+}: {
+  task: Task;
+  detail?: string | null;
+  escHint?: boolean;
+  now?: () => number;
+  frames?: readonly string[];
+}) {
+  const [frame, setFrame] = useState(0);
+  const [elapsed, setElapsed] = useState(() => now() - task.started);
+  useEffect(() => {
+    const spin = setInterval(() => {
+      setFrame((f) => (f + 1) % frames.length);
+      setElapsed(now() - task.started);
+    }, SPINNER_INTERVAL_MS);
+    return () => clearInterval(spin);
+  }, [frames.length, now, task.started]);
+  return (
+    <Rich
+      prefix={[{ text: `${frames[frame % frames.length]} `, color: theme.ember }]}
+      segs={[
+        { text: `${task.word}… `, color: theme.glow },
+        { text: formatElapsed(elapsed), color: theme.ash },
+        ...(detail ? [{ text: ` · ${clean(detail)}`, color: theme.ash }] : []),
+        ...(escHint ? [{ text: "  (Esc to stop)", color: theme.ash }] : []),
+      ]}
+    />
   );
 }
 
@@ -345,14 +428,14 @@ export function missingCweMessage(id: string, dir: string = defaultCweDir()): st
     : `No MITRE CWE notes on this computer (looked in ${dir}). ${build}`;
 }
 
-function HeaderText({ options, mode }: { options: StartReplOptions; mode: Mode }) {
+function HeaderText({ options, mode, model }: { options: StartReplOptions; mode: Mode; model: string }) {
   const width = useWidth();
   return (
     <>
       <Rich segs={[{ text: productName, bold: true, color: theme.glow }, { text: ` · ${tagline}`, color: theme.ash }]} />
       <Rich
         segs={[
-          { text: `${clean(headerProviderName(options.provider, options.baseURL))} · ${clean(options.model)} · `, color: theme.ash },
+          { text: `${clean(headerProviderName(options.provider, options.baseURL))} · ${clean(model)} · `, color: theme.ash },
           { text: `${mode} mode`, color: mode === "deep" ? theme.glow : theme.ash },
         ]}
       />
@@ -367,11 +450,11 @@ function HeaderText({ options, mode }: { options: StartReplOptions; mode: Mode }
   );
 }
 
-function Header({ options, mode }: { options: StartReplOptions; mode: Mode }) {
+function Header({ options, mode, model }: { options: StartReplOptions; mode: Mode; model: string }) {
   return (
     <Card borderColor={theme.smoke}>
       <FlameBox>
-        <HeaderText options={options} mode={mode} />
+        <HeaderText options={options} mode={mode} model={model} />
       </FlameBox>
     </Card>
   );
@@ -384,7 +467,7 @@ export function Entry({ entry }: { entry: ChatEntry }) {
   if (entry.role === "verdict") return <VerdictCard verdict={entry.verdict} />;
   if (entry.role === "table") return <ResultTable result={entry.result} />;
   if (entry.role === "cwe") return <CweCard note={entry.note} />;
-  if (entry.role === "help") return entry.doc ? <HelpDetail doc={entry.doc} /> : <HelpOverview />;
+  if (entry.role === "help") return entry.doc ? <GuideDetail doc={entry.doc} /> : <HelpOverview guide={Boolean(entry.guide)} />;
   if (entry.role === "list") {
     return (
       <Box>
@@ -402,6 +485,8 @@ export function Entry({ entry }: { entry: ChatEntry }) {
   switch (entry.role) {
     case "note":
       return <Rich prefix={INDENT} segs={[{ text, color: theme.ash }]} />;
+    case "done":
+      return <Rich segs={[{ text, color: theme.ash }]} />;
     case "user":
       return <Rich prefix={prefixOf(glyph.user, theme.user)} segs={[{ text, color: theme.user }]} />;
     case "assistant":
@@ -411,6 +496,27 @@ export function Entry({ entry }: { entry: ChatEntry }) {
     default:
       return <Rich prefix={prefixOf(glyph.system, theme.ash)} segs={[{ text, color: theme.ash }]} />;
   }
+}
+
+/** The entry with every API key Ember knows about replaced by [redacted]. */
+export function redactEntry(entry: ChatEntry): ChatEntry {
+  if ("text" in entry && entry.role !== "verdict") return { ...entry, text: redactApiKeys(entry.text) };
+  if (entry.role === "verdict") {
+    return {
+      ...entry,
+      text: redactApiKeys(entry.text),
+      verdict: {
+        ...entry.verdict,
+        findings: entry.verdict.findings.map((f) => ({
+          ...f,
+          category: redactApiKeys(f.category),
+          evidence: redactApiKeys(f.evidence),
+          fix: redactApiKeys(f.fix),
+        })),
+      },
+    };
+  }
+  return entry;
 }
 
 /** Shown once, after the first plain chat message, when the model is an Ember size. */
@@ -457,6 +563,52 @@ export function ToolConfirm({ pending }: { pending: PendingTool }) {
 
 export type ReplExit = "exit" | "setup";
 
+/** The label of the last /model menu entry. */
+export const CHANGE_PROVIDER = "Change provider (rerun setup)";
+
+type PendingMenu = { list: ModelList; current: string; provider: string };
+
+/**
+ * /model: switch to another model of the same provider (same key, conversation kept), or rerun
+ * setup to change provider. The current model is marked and the cursor starts on it.
+ */
+export function ModelMenu({
+  menu,
+  onPick,
+  onCancel,
+}: {
+  menu: PendingMenu;
+  onPick: (model: string | null) => void;
+  onCancel: () => void;
+}) {
+  useInput((_value, key) => {
+    if (key.escape) onCancel();
+  });
+  const { list, current, provider } = menu;
+  const items = [
+    ...list.models.map((m) => {
+      const marks = [m === current ? "current" : "", m === list.recommended ? "recommended" : ""].filter(Boolean);
+      return { label: m, ...(marks.length ? { note: marks.join(", ") } : {}) };
+    }),
+    { label: CHANGE_PROVIDER },
+  ];
+  return (
+    <Card borderColor={theme.ember} marginBottom={1}>
+      <Rich segs={[{ text: `Switch model (same provider: ${clean(provider)})`, bold: true, color: theme.glow }]} />
+      <Rich segs={[{ text: clean(list.note), color: theme.ash }]} />
+      <SelectList
+        items={items}
+        maxVisible={10}
+        initial={Math.max(0, list.models.indexOf(current))}
+        onSelect={(i) => onPick(list.models[i] ?? null)}
+      />
+      <Box marginTop={1}>
+        <Rich segs={[{ text: "↑/↓ or a number, then Enter · Esc keeps the current model", color: theme.ash }]} />
+      </Box>
+    </Card>
+  );
+}
+
 type ReplProps = {
   agent: CodingAgent;
   options: StartReplOptions;
@@ -472,7 +624,7 @@ type BatchControl = { cancelled: boolean; stopped: Promise<void> };
 export function Repl({ agent, options, onExit, interactive = Boolean(process.stdin.isTTY) }: ReplProps) {
   const { exit } = useApp();
   const [entries, setEntries] = useState<ChatEntry[]>([
-    { role: "system", text: "Ready. Ask anything, or try /check and /review. /help lists commands." },
+    { role: "system", text: "Ready. Type a question, or try /check and /review. /help lists every command." },
   ]);
   const [input, setInput] = useState("");
   const [inputKey, setInputKey] = useState(0);
@@ -481,23 +633,50 @@ export function Repl({ agent, options, onExit, interactive = Boolean(process.std
   const [progress, setProgress] = useState<string | null>(null);
   const [mode, setMode] = useState<Mode>(agent.mode);
   const [hinted, setHinted] = useState(false);
+  const [model, setModel] = useState(options.model);
+  const [menu, setMenu] = useState<PendingMenu | null>(null);
+  // The running task (its word and start) and the previous task's word, so the next one differs.
+  const [task, setTask] = useState<Task | null>(null);
+  const taskRef = useRef<Task | null>(null);
+  const lastVerb = useRef<string | null>(null);
   const lastResult = useRef<LastResult | null>(null);
   const history = useRef(new InputHistory());
-  // Set while a /scan or /check-config runs; calling it stops the run.
+  // Set while a check, /review, /scan or /check-config runs; calling it (Esc) stops it.
   const cancelBatch = useRef<(() => void) | null>(null);
+  const [cancellable, setCancellable] = useState(false);
 
   const columns = useColumns();
-  const push = useCallback((...more: ChatEntry[]) => setEntries((current) => [...current, ...more]), []);
+  // Nothing on screen shows an API key: your own line, the model's reply and its findings included.
+  const push = useCallback((...more: ChatEntry[]) => setEntries((current) => [...current, ...more.map(redactEntry)]), []);
   const say = useCallback((text: string) => push({ role: "system", text }), [push]);
-  // Errors get their own marker and color, so they do not read like a normal reply.
-  const sayError = useCallback((text: string) => push({ role: "error", text }), [push]);
+  // Errors get their own marker and color, so they do not read like a normal reply. No API key is
+  // ever shown: any key from the environment or agent/.env in the text is replaced first.
+  const sayError = useCallback((text: string) => push({ role: "error", text: redactApiKeys(text) }), [push]);
+
+  // A task (a question, a check, a review, a scan) gets one word for its whole run.
+  const beginTask = useCallback(() => {
+    const t: Task = { word: nextVerb(lastVerb.current), started: Date.now() };
+    lastVerb.current = t.word;
+    taskRef.current = t;
+    setTask(t);
+  }, []);
+  // When it ends, the live line goes and a dim finished line stays: "✻ Pondering · done in 12s".
+  const endTask = useCallback(
+    (stopped = false, leaveLine = true) => {
+      const t = taskRef.current;
+      taskRef.current = null;
+      setTask(null);
+      if (t && leaveLine) push({ role: "done", text: finishedLine(t, Date.now(), stopped) });
+    },
+    [push],
+  );
 
   useInput((value, key) => {
     if (key.ctrl && value === "c") {
       exit();
       return;
     }
-    if (confirm) return; // the y/N box owns the keys (Esc there means "no", not "quit")
+    if (confirm || menu) return; // the y/N box or the /model menu owns the keys (Esc there is not "quit")
     if (key.escape) {
       if (cancelBatch.current) cancelBatch.current();
       else if (!isBusy) exit();
@@ -546,8 +725,29 @@ export function Repl({ agent, options, onExit, interactive = Boolean(process.std
   const ask = useCallback(
     async (prompt: string, security: boolean, title = "") => {
       setIsBusy(true);
+      beginTask();
+      let ended = false;
+      const end = (stopped = false) => {
+        if (!ended) endTask(stopped);
+        ended = true;
+      };
+      // A check is one stateless request, so Esc can stop waiting for it. A chat turn can still call
+      // tools and add to the conversation, so it runs to the end.
+      let stop: Promise<null> = new Promise(() => {});
+      if (security) {
+        stop = new Promise<null>((resolve) => {
+          cancelBatch.current = () => resolve(null);
+        });
+        setCancellable(true);
+      }
       try {
-        const result = security ? await agent.check(prompt) : await agent.runTurn(prompt);
+        const result = security ? await Promise.race([agent.check(prompt), stop]) : await agent.runTurn(prompt);
+        if (!result) {
+          end(true);
+          say("Stopped. The answer to that check will not be shown.");
+          return;
+        }
+        end();
         const verdict = security ? parseVerdict(result.text) : null;
         if (verdict) lastResult.current = { kind: "verdict", title, verdict };
         push(
@@ -556,12 +756,18 @@ export function Repl({ agent, options, onExit, interactive = Boolean(process.std
             : { role: "assistant", text: result.text || "(empty response)" },
         );
       } catch (error) {
+        end();
         sayError(error instanceof Error ? error.message : String(error));
       } finally {
+        end();
+        if (security) {
+          cancelBatch.current = null;
+          setCancellable(false);
+        }
         setIsBusy(false);
       }
     },
-    [agent, push, sayError],
+    [agent, beginTask, endTask, push, say, sayError],
   );
 
   // Resolve a typed path; anything outside the workspace needs a yes first, and the question comes
@@ -598,14 +804,21 @@ export function Repl({ agent, options, onExit, interactive = Boolean(process.std
       };
     });
     setIsBusy(true);
+    setCancellable(true);
+    beginTask();
     return control;
-  }, []);
+  }, [beginTask]);
 
-  const endBatch = useCallback(() => {
-    cancelBatch.current = null;
-    setProgress(null);
-    setIsBusy(false);
-  }, []);
+  const endBatch = useCallback(
+    (stopped = false) => {
+      cancelBatch.current = null;
+      setCancellable(false);
+      setProgress(null);
+      endTask(stopped);
+      setIsBusy(false);
+    },
+    [endTask],
+  );
 
   // Run one tools-free check per item, one at a time, then show one summary table. Esc stops it.
   const runBatch = useCallback(
@@ -626,7 +839,7 @@ export function Repl({ agent, options, onExit, interactive = Boolean(process.std
           }
         }
       } finally {
-        endBatch();
+        endBatch(control.cancelled);
       }
       const cancelled = control.cancelled;
       const notes = [note, cancelled ? `Cancelled after ${rows.length} of ${items.length}.` : ""].filter(Boolean).join(" ");
@@ -653,7 +866,7 @@ export function Repl({ agent, options, onExit, interactive = Boolean(process.std
         throw error;
       }
       if (control.cancelled) {
-        endBatch();
+        endBatch(true);
         say("Scan cancelled.");
         return;
       }
@@ -743,16 +956,32 @@ export function Repl({ agent, options, onExit, interactive = Boolean(process.std
         if (!ok) return;
       }
       await mkdir(path.dirname(fullPath), { recursive: true });
-      await writeFile(fullPath, reportMarkdown(result), { encoding: "utf8", flag: exists ? "w" : "wx" });
+      // A report is meant to be shared: no API key goes into it, even one pasted into /check.
+      await writeFile(fullPath, redactApiKeys(reportMarkdown(result)), { encoding: "utf8", flag: exists ? "w" : "wx" });
       say(`Saved the report to ${fullPath}.`);
     },
     [askConfirm, options.cwd, say],
   );
 
+  // Same provider, same key: only the model name in each request changes. The conversation stays.
+  const switchModel = useCallback(
+    (name: string) => {
+      try {
+        agent.setModel(name);
+      } catch (error) {
+        sayError(error instanceof Error ? error.message : String(error));
+        return;
+      }
+      setModel(name);
+      say(`Switched to ${name} for this session. The conversation continues; /clear starts fresh.`);
+    },
+    [agent, say, sayError],
+  );
+
   const submit = useCallback(
     async (value: string) => {
       const line = value.trim();
-      if (!line || isBusy || confirm) return;
+      if (!line || isBusy || confirm || menu) return;
       setInput("");
       history.current.push(line);
       const [command = ""] = line.split(/\s+/);
@@ -763,10 +992,40 @@ export function Repl({ agent, options, onExit, interactive = Boolean(process.std
         case "/exit":
           exit();
           return;
-        case "/model":
-          onExit("setup");
-          exit();
+        case "/model": {
+          if (!options.listModels) {
+            onExit("setup");
+            exit();
+            return;
+          }
+          push({ role: "user", text: line });
+          setIsBusy(true);
+          beginTask();
+          setProgress("loading the model list");
+          let list: ModelList;
+          try {
+            list = await options.listModels();
+          } catch (error) {
+            fail(error);
+            return;
+          } finally {
+            setProgress(null);
+            endTask(false, false); // loading a list leaves no finished line
+            setIsBusy(false);
+          }
+          const wanted = parsePathArg(arg);
+          if (!wanted) {
+            setMenu({ list, current: agent.model ?? model, provider: headerProviderName(options.provider, options.baseURL) });
+            return;
+          }
+          // /model <name>: switch straight to it, when the provider lists it (or no list could be loaded).
+          if (list.source === "live" && !list.models.includes(wanted)) {
+            sayError(`${wanted} is not in the list of models for this provider. /model shows the list.`);
+            return;
+          }
+          switchModel(wanted);
           return;
+        }
         case "/mode": {
           const r = modeCommand(arg, agent.mode);
           agent.setMode(r.mode);
@@ -778,10 +1037,13 @@ export function Repl({ agent, options, onExit, interactive = Boolean(process.std
           agent.clear();
           setEntries([{ role: "system", text: "Conversation cleared." }]);
           return;
-        case "/help": {
+        case "/help":
+        case "/guide": {
           push({ role: "user", text: line });
+          // /help alone lists every command. /guide <command> is one command's guide; /help <command>
+          // still works the same way, so the old habit keeps working.
           if (!arg) {
-            push({ role: "help" });
+            push(command === "/help" ? { role: "help" } : { role: "help", guide: true });
             return;
           }
           const doc = commandDoc(arg.split(/\s+/)[0]!);
@@ -870,21 +1132,21 @@ export function Repl({ agent, options, onExit, interactive = Boolean(process.std
             return;
           }
           await ask(line, false);
-          if (!hinted && isEmberSizeName(options.model)) {
+          if (!hinted && isEmberSizeName(model)) {
             setHinted(true);
             say(SPECIALIST_HINT);
           }
         }
       }
     },
-    [agent, ask, checkConfig, confirm, exit, hinted, isBusy, onExit, options.cwd, options.model, push, reachable, reviewPath, save, say, sayError, scanFolder],
+    [agent, ask, checkConfig, confirm, exit, hinted, isBusy, model, onExit, options, push, reachable, reviewPath, save, say, sayError, scanFolder, switchModel],
   );
 
   const width = Math.max(1, columns - 2); // inside the one-column padding on each side
   return (
     <Box flexDirection="column" paddingX={1}>
       <Within width={width}>
-        <Header options={options} mode={mode} />
+        <Header options={options} mode={mode} model={model} />
         <Box flexDirection="column" marginTop={1}>
           {entries.slice(-12).map((entry, index) => (
             <Box key={`${entry.role}-${index}`} marginBottom={1}>
@@ -893,15 +1155,26 @@ export function Repl({ agent, options, onExit, interactive = Boolean(process.std
           ))}
         </Box>
         {confirm ? <ConfirmPrompt pending={confirm} /> : null}
+        {menu ? (
+          <ModelMenu
+            menu={menu}
+            onCancel={() => {
+              setMenu(null);
+              say(`Kept ${model}.`);
+            }}
+            onPick={(picked) => {
+              setMenu(null);
+              if (picked === null) {
+                onExit("setup");
+                exit();
+              } else if (picked === model) say(`Kept ${model}.`);
+              else switchModel(picked);
+            }}
+          />
+        ) : null}
         {isBusy && !confirm ? (
           <Box marginBottom={1}>
-            <Rich
-              prefix={prefixOf(glyph.assistant, theme.glow)}
-              segs={[
-                { text: progress ? clean(progress) : "working…", color: theme.glow },
-                ...(progress ? [{ text: "  (Esc to stop)", color: theme.ash }] : []),
-              ]}
-            />
+            {task ? <ThinkingStatus task={task} detail={progress} escHint={cancellable} /> : null}
           </Box>
         ) : null}
         <Box borderStyle="round" borderColor={isBusy ? theme.smoke : theme.ember} paddingX={1} width={width}>
@@ -911,8 +1184,8 @@ export function Repl({ agent, options, onExit, interactive = Boolean(process.std
             value={input}
             onChange={setInput}
             onSubmit={submit}
-            focus={!confirm}
-            placeholder="ask, /check <text>, /review <path>, /scan <folder>"
+            focus={!confirm && !menu}
+            placeholder={INPUT_PLACEHOLDER}
           />
         </Box>
         {joinFit(["Esc to quit", "Up/Down for earlier inputs"], " · ", width).map((line) => (
@@ -928,7 +1201,9 @@ export function Repl({ agent, options, onExit, interactive = Boolean(process.std
 /** Run the REPL. Resolves "setup" when the user asked for /model, else "exit". */
 export async function startRepl(agent: CodingAgent, options: StartReplOptions): Promise<ReplExit> {
   let reason: ReplExit = "exit";
-  const instance = render(<Repl agent={agent} options={options} onExit={(r) => (reason = r)} />);
+  // Incremental rendering rewrites only the lines that changed, so the moving status line does not
+  // redraw (or flicker) the rest of the screen.
+  const instance = render(<Repl agent={agent} options={options} onExit={(r) => (reason = r)} />, { incrementalRendering: true });
   await instance.waitUntilExit();
   // Ink leaves the cursor at the end of its last frame ("Esc to quit"). Without a line break the
   // next screen (setup after /model, or the shell prompt) starts drawing on that same line.

@@ -5,6 +5,7 @@ import { parseArgs, toolsPreApproved } from "./args.js";
 import { loadConfig } from "./config.js";
 import { detectDevice } from "./device.js";
 import { resolveMode } from "./mode.js";
+import { listModelsFor } from "./modelList.js";
 import { stripControl } from "./sanitize.js";
 import {
   applySetupResult,
@@ -133,6 +134,8 @@ async function main(): Promise<void> {
       model: config.model,
       cwd,
       ...(config.baseURL ? { baseURL: config.baseURL } : {}),
+      // /model lists this provider's models with the same key (or the installed Ollama models).
+      listModels: () => listModelsFor(config),
     });
     mode = agent.mode; // a /mode switch carries over to the next model
     // /model inside the REPL: rerun setup, then start a fresh REPL on the new choice

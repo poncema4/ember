@@ -97,7 +97,10 @@ async function repl(columns, agent, cwd, lines) {
     await sleep(80);
     for (const line of lines) {
       stdin.write(line);
-      await sleep(50);
+      // Enter once the text is in the input box: a busy machine can be slow to draw it.
+      const start = Date.now();
+      while (!lastScreen(stdout).some((l) => l.includes(`│ › ${line.slice(0, 12)}`)) && Date.now() - start < 3000) await sleep(20);
+      await sleep(60);
       stdin.write("\r");
       await sleep(250);
     }
@@ -202,7 +205,7 @@ test("REPL at 60, 80 and 120 columns: cards close, flame straight, wrapped text 
   }
 });
 
-test("/help is a grouped guide; /help <command> is a detail card; an unknown name lists the commands", async () => {
+test("/help is the grouped list; /help <command> (alias of /guide) is a detail card; an unknown name lists the commands", async () => {
   const { COMMAND_DOCS, HELP_GROUPS, commandDoc } = await import("../src/helpGuide.ts");
   // Every command is in exactly one group, and every group entry has a doc.
   const grouped = HELP_GROUPS.flatMap((g) => g.commands).sort();
@@ -221,8 +224,8 @@ test("/help is a grouped guide; /help <command> is a detail card; an unknown nam
       assertBoxesClosed(overview, columns, `${label} /help`);
       const text = overview.join("\n");
       for (const g of HELP_GROUPS) assert.match(text, new RegExp(`│ ${g.title} `), `${label}: group ${g.title}`);
-      assert.match(text, /Type \/help <command> for details/);
-      assert.match(text, /Plain chat/);
+      assert.match(text, /Type \/guide <command> for the in-depth guide/);
+      assert.match(text.replace(/[│\s]+/g, " "), /Anything that does not start with \/ is a question/);
       // The purpose column starts in the same column for every command in every group.
       const starts = overview.filter((l) => /│ {3}\/[a-z-]+/.test(l)).map((l) => l.search(/ {2}[a-z]/));
       if (columns >= 80) assert.equal(new Set(starts).size, 1, `${label}: purposes aligned: ${starts}`);
@@ -230,7 +233,7 @@ test("/help is a grouped guide; /help <command> is a detail card; an unknown nam
       const detail = await repl(columns, agent, ws, ["/help review"]);
       assertBoxesClosed(detail, columns, `${label} /help review`);
       const d = detail.map((l) => l.replace(/[│╭╮╰╯─]/g, " ")).join(" ").replace(/\s+/g, " ");
-      for (const part of ["What it does", "When to use", "Syntax", "Example", "Answer", "Notes", "/review src/login.py", "answer y"]) {
+      for (const part of ["In plain words", "What it does", "When to use", "Syntax", "Example", "Answer", "Notes", "How it works", "/review src/login.py", "answer y"]) {
         assert.ok(d.includes(part), `${label}: /help review shows ${part}`);
       }
       const unknown = await repl(columns, agent, ws, ["/help frob"]);

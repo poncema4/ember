@@ -4,6 +4,8 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 
+import { redactApiKeys } from "./sanitize.js";
+
 const execFileAsync = promisify(execFile);
 
 export type ToolDefinition = {
@@ -311,10 +313,14 @@ export async function executeTool(
     }
     if (!allowed) return { isError: true, content: DENIED_MESSAGE };
   }
+  // A tool result goes to the model (and so to its provider). An API key from the environment or
+  // agent/.env that shows up in it (a read of .env, a search hit, a command's output) is replaced
+  // with [redacted] first, so no key is ever sent to a model.
   try {
-    return await handler(input, cwd);
+    const result = await handler(input, cwd);
+    return { ...result, content: redactApiKeys(result.content) };
   } catch (error) {
-    return { isError: true, content: error instanceof Error ? error.message : String(error) };
+    return { isError: true, content: redactApiKeys(error instanceof Error ? error.message : String(error)) };
   }
 }
 

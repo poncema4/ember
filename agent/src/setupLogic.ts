@@ -3,8 +3,10 @@
 // Ollama checks and the model download. Nothing is downloaded or saved unless the caller
 // passes an explicit yes.
 
+import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
 import { parse as parseDotenv } from "dotenv";
@@ -14,7 +16,7 @@ import { defaultEnvPath } from "./envPath.js";
 import type { ProviderName } from "./providers.js";
 import { PROVIDER_CHOICES, choiceById, presetForBaseURL, providerChoice, type ChoiceId, type ProviderChoice } from "./presets.js";
 import { isNewerRelease, type EmberRelease } from "./releases.js";
-import { redactSecret } from "./sanitize.js";
+import { redactSecret, stripControl } from "./sanitize.js";
 
 export { defaultEnvPath };
 
@@ -219,10 +221,13 @@ export function writeFileAtomic(
   filePath: string,
   text: string,
   fsImpl: AtomicWriteFs = { writeFileSync, renameSync, rmSync },
+  /** Runs on the temporary file before it replaces the old one (restrictToCurrentUser). */
+  beforeRename?: (tmpPath: string) => void,
 ): void {
   const tmp = path.join(path.dirname(filePath), `.${path.basename(filePath)}.${randomBytes(6).toString("hex")}.tmp`);
   try {
     fsImpl.writeFileSync(tmp, text, { encoding: "utf8", mode: 0o600, flag: "wx" });
+    beforeRename?.(tmp);
     fsImpl.renameSync(tmp, filePath);
   } catch (error) {
     try {
@@ -234,10 +239,69 @@ export function writeFileAtomic(
   }
 }
 
-/** Update (or create) a .env file with only the given keys changed. */
-export function writeEnvUpdates(filePath: string, updates: Record<string, string>, fsImpl?: AtomicWriteFs): void {
+export type ExecFileSyncLike = (file: string, args: readonly string[], options: { stdio: "ignore"; windowsHide: true }) => unknown;
+
+export type RestrictOptions = {
+  platform?: NodeJS.Platform;
+  /** Runs icacls on Windows; tests pass a fake. */
+  execFileSyncImpl?: ExecFileSyncLike;
+  chmodSyncImpl?: (file: string, mode: number) => void;
+  /** The account to grant access to on Windows. Defaults to the signed-in user. */
+  username?: string;
+};
+
+/**
+ * Limit a file to the current user, because it can hold API keys.
+ * Windows: icacls <file> /inheritance:r /grant:r <user>:F (inherited access removed, full
+ * control for the user only), run with execFile and an argument list, so no shell reads the
+ * path. macOS and Linux: chmod 600. Throws when that is not possible.
+ */
+export function restrictToCurrentUser(filePath: string, opts: RestrictOptions = {}): void {
+  const platform = opts.platform ?? process.platform;
+  if (platform === "win32") {
+    const user = opts.username ?? (process.env.USERNAME?.trim() || os.userInfo().username);
+    const exec = opts.execFileSyncImpl ?? execFileSync;
+    try {
+      exec("icacls", [filePath, "/inheritance:r", "/grant:r", `${user}:F`], { stdio: "ignore", windowsHide: true });
+    } catch {
+      throw new Error(`Could not limit ${filePath} to your user account (icacls failed), so nothing was saved.`);
+    }
+    return;
+  }
+  try {
+    (opts.chmodSyncImpl ?? chmodSync)(filePath, 0o600);
+  } catch {
+    throw new Error(`Could not limit ${filePath} to your user account (chmod 600 failed), so nothing was saved.`);
+  }
+}
+
+/**
+ * Update (or create) a .env file with only the given keys changed. The new file is limited to
+ * the current user before it replaces the old one (it can hold API keys); when that fails,
+ * nothing is written. `restrict` is replaced in tests.
+ */
+export function writeEnvUpdates(
+  filePath: string,
+  updates: Record<string, string>,
+  fsImpl?: AtomicWriteFs,
+  restrict: (file: string) => void = restrictToCurrentUser,
+): void {
   const before = existsSync(filePath) ? readFileSync(filePath, "utf8") : "";
-  writeFileAtomic(filePath, mergeEnvText(before, updates), fsImpl);
+  writeFileAtomic(filePath, mergeEnvText(before, updates), fsImpl, restrict);
+}
+
+/**
+ * Where an already-set key comes from: "file" when the settings file holds that same value,
+ * "environment" when it was set outside Ember (nothing of it is on disk because of Ember).
+ */
+export function keySource(envPath: string, keyVar: string, value: string, read: (p: string) => Record<string, string> = readEnvFile): "file" | "environment" {
+  let saved = "";
+  try {
+    saved = read(envPath)[keyVar]?.trim() ?? "";
+  } catch {
+    saved = "";
+  }
+  return saved && saved === value.trim() ? "file" : "environment";
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -322,6 +386,64 @@ export function keyCheckRequest(
   return { url: `${base}/v1beta/models?pageSize=1`, headers: { "x-goog-api-key": apiKey } };
 }
 
+/** The server a key check talks to, for "Key accepted by api.openai.com". */
+export function keyCheckHost(provider: Exclude<ProviderName, "local">, baseURL?: string): string {
+  try {
+    return new URL(keyCheckRequest(provider, "", baseURL).url).host;
+  } catch {
+    return "the server";
+  }
+}
+
+const MAX_REASON_BYTES = 8 * 1024;
+const MAX_REASON_CHARS = 240;
+
+/**
+ * The provider's own words for a refused request: error.message from the JSON body that OpenAI,
+ * Anthropic, Gemini, OpenRouter and the other compatible servers send, or a short plain-text body.
+ * Only the first 8 KB is read. Control characters are removed, the key is replaced with
+ * [redacted], and the text is cut to one short line. Empty when there is nothing useful.
+ */
+export async function providerReason(res: Response, apiKey: string): Promise<string> {
+  let text = "";
+  try {
+    const reader = res.body?.getReader();
+    if (reader) {
+      const decoder = new TextDecoder();
+      let bytes = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        bytes += value.length;
+        text += decoder.decode(value, { stream: true });
+        if (bytes >= MAX_REASON_BYTES) break;
+      }
+      await reader.cancel().catch(() => {});
+    }
+  } catch {
+    return "";
+  }
+  let reason = "";
+  try {
+    const body = JSON.parse(text) as unknown;
+    const pick = (v: unknown): string => {
+      if (typeof v === "string") return v;
+      if (v && typeof v === "object") {
+        const o = v as Record<string, unknown>;
+        return pick(o.message) || pick(o.error) || pick(o.detail) || "";
+      }
+      return "";
+    };
+    reason = pick(Array.isArray(body) ? body[0] : body);
+  } catch {
+    // Not JSON: a short plain-text body is shown, an HTML page is not.
+    reason = /^\s*</.test(text) ? "" : text;
+  }
+  reason = redactSecret(stripControl(reason), apiKey).replace(/\s+/g, " ").trim();
+  if (reason.length > MAX_REASON_CHARS) reason = `${reason.slice(0, MAX_REASON_CHARS - 1).trimEnd()}…`;
+  return reason;
+}
+
 export async function validateApiKey(
   provider: Exclude<ProviderName, "local">,
   apiKey: string,
@@ -355,14 +477,17 @@ export async function validateApiKey(
     await res.body?.cancel().catch(() => {});
     return { ok: true };
   }
-  await res.body?.cancel().catch(() => {});
+  // The provider's own reason, word for word (minus the key), after Ember's plain summary.
+  const reason = await providerReason(res, key);
+  const host = new URL(url).host;
+  const said = reason ? ` ${host} said: "${reason}"` : "";
   if (res.status === 401 || res.status === 403 || (provider === "gemini" && res.status === 400)) {
-    return { ok: false, message: `That key was not accepted (HTTP ${res.status}). Check it and try again.` };
+    return { ok: false, message: `That key was not accepted (HTTP ${res.status}).${said} Paste it again, or press Esc to go back.` };
   }
   if (res.status === 429) {
-    return { ok: false, message: "The key works but the account is out of quota or rate limited (HTTP 429)." };
+    return { ok: false, message: `The key works but the account is out of quota or rate limited (HTTP 429).${said}` };
   }
-  return { ok: false, message: `The server answered HTTP ${res.status}. Try again in a moment.` };
+  return { ok: false, message: `${host} answered HTTP ${res.status}.${said} Try again in a moment.` };
 }
 
 // ---------------------------------------------------------------------------------------------

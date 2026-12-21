@@ -207,7 +207,7 @@ test("wizard, hosted: bad key is re-asked, good key masked, then model and save 
   await waitFor(stdout, "not accepted (HTTP 401)");
   await press(stdin, "sk-ant-good-key-9876");
   await press(stdin, "\r");
-  await waitFor(stdout, "Key accepted.");
+  await waitFor(stdout, "Key accepted by api.anthropic.com.");
   await press(stdin, "\r"); // default model
   await waitFor(stdout, "Save the key?");
   assert.match(stdout.all, /9876/);
@@ -222,8 +222,9 @@ test("wizard, hosted: bad key is re-asked, good key masked, then model and save 
     saveChoice: true,
     saveKey: true,
   });
-  assert.equal(calls.length, 2);
+  assert.equal(calls.length, 3, "two key checks, then the model list");
   assert.ok(calls.every((c) => c.url.startsWith("https://api.anthropic.com/v1/models")));
+  assert.equal(calls[2].key, "sk-ant-good-key-9876", "the list is asked with the accepted key");
   assert.ok(!stdout.all.includes("sk-ant-good"), "the key is never shown in full");
   assert.ok(!stdout.all.includes("sk-ant-wrong"), "not even a wrong one");
 });
@@ -289,14 +290,15 @@ test("wizard, other server: a bad address shows an error; a local server needs n
   await press(stdin, "\r");
   await waitFor(stdout, "a key is optional");
   // The saved OpenAI key is not offered for a different server.
-  assert.ok(!stdout.fresh.includes("already saved"), "saved key not offered for another server");
+  assert.ok(!stdout.fresh.includes("Press Enter to use the key"), "saved key not offered for another server");
   await press(stdin, "\r");
   await waitFor(stdout, "No key needed for a local server.");
   assert.ok(!stdout.fresh.includes("Key accepted."));
   stdin.write("\u0003");
   assert.equal(await done, null);
-  assert.equal(calls.length, 1);
-  assert.equal(calls[0].auth, undefined, "the saved key was never sent to the other server");
+  // The key check and the model list: both keyless.
+  assert.equal(calls.length, 2);
+  assert.ok(calls.every((c) => c.auth === undefined), "the saved key was never sent to the other server");
 });
 
 test("wizard, hosted: a pasted key with a line break is refused and never shown", async () => {
@@ -378,10 +380,10 @@ test("wizard, Kimi preset: no URL to type, its own key variable, Moonshot's addr
   await press(stdin, "6");
   await waitFor(stdout, "Paste your Kimi (Moonshot AI) API key");
   assert.match(stdout.fresh, /Ember reads it from MOONSHOT_API_KEY\./);
-  assert.ok(!stdout.fresh.includes("already saved"));
+  assert.ok(!stdout.fresh.includes("Press Enter to use the key"));
   await press(stdin, "sk-moonshot-test-key-4242");
   await press(stdin, "\r");
-  await waitFor(stdout, "Key accepted.");
+  await waitFor(stdout, "Key accepted by ");
   assert.match(stdout.fresh, /kimi-k3\.1-pro/);
   await press(stdin, "\r"); // the default model
   await waitFor(stdout, "Save the key?");
@@ -398,7 +400,9 @@ test("wizard, Kimi preset: no URL to type, its own key variable, Moonshot's addr
     saveChoice: true,
     saveKey: false,
   });
-  assert.deepEqual(calls, [{ url: "https://api.moonshot.ai/v1/models", auth: "Bearer sk-moonshot-test-key-4242" }]);
+  // The key check, then the model list, both on Moonshot's own server with the Kimi key.
+  const call = { url: "https://api.moonshot.ai/v1/models", auth: "Bearer sk-moonshot-test-key-4242" };
+  assert.deepEqual(calls, [call, call]);
 });
 
 test("wizard, provider list: Local first, cloud presets alphabetical, Other last", async () => {

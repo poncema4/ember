@@ -31,6 +31,34 @@ export function stripControl(text: string): string {
     .replace(INVISIBLE, (c) => `⟨U+${c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}⟩`);
 }
 
+/**
+ * The API keys Ember knows about: the value of every *_API_KEY variable in the environment
+ * (agent/.env is loaded into it at startup). Short values (under 8 characters) and the
+ * placeholders copied from an example file are not keys.
+ */
+export function apiKeyValues(env: NodeJS.ProcessEnv = process.env): string[] {
+  const out = new Set<string>();
+  for (const [name, value] of Object.entries(env)) {
+    if (!/_API_KEY$/i.test(name)) continue;
+    const v = value?.trim() ?? "";
+    if (v.length >= 8 && !/^your_.*_here$/i.test(v)) out.add(v);
+  }
+  // Longest first, so a key that contains a shorter one is replaced whole.
+  return [...out].sort((a, b) => b.length - a.length);
+}
+
+/**
+ * Replace every API key from the environment (see apiKeyValues), and any `extra` key of 8 or more
+ * characters, with [redacted]. Used on errors, tool results and saved reports.
+ */
+export function redactApiKeys(text: string, env: NodeJS.ProcessEnv = process.env, extra: (string | undefined)[] = []): string {
+  if (!text) return text;
+  const keys = [...extra.map((k) => k?.trim() ?? "").filter((k) => k.length >= 8), ...apiKeyValues(env)];
+  let out = text;
+  for (const key of keys.sort((a, b) => b.length - a.length)) out = out.split(key).join("[redacted]");
+  return out;
+}
+
 /** Replace every occurrence of a secret (4+ characters) with [redacted]. */
 export function redactSecret(text: string, secret: string | undefined): string {
   const s = secret?.trim() ?? "";

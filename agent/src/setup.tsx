@@ -28,6 +28,8 @@ import {
   emberModelOf,
   isLocalUrl,
   isModelInstalled,
+  keyCheckHost,
+  keySource,
   keyVarOf,
   normalizeModelName,
   knownModelSize,
@@ -54,6 +56,7 @@ import {
   type PullProgress,
   type SetupResult,
 } from "./setupLogic.js";
+import { listProviderModels, type ModelList } from "./modelList.js";
 import { stripControl as clean } from "./sanitize.js";
 import { glyph, productName, theme } from "./theme.js";
 import { joinFit } from "./textLayout.js";
@@ -108,7 +111,8 @@ type Screen =
   // choice: the entry picked on the first screen; baseURL: the address typed for "Other".
   | { name: "key"; choice: Hosted; baseURL?: string; error?: string }
   | { name: "checkingKey"; choice: Hosted; baseURL?: string; key: string; typed: boolean }
-  | { name: "hostedModel"; choice: Hosted; baseURL?: string; key: string; typed: boolean }
+  // list: the provider's own model list (or Ember's suggestions when it could not be loaded).
+  | { name: "hostedModel"; choice: Hosted; baseURL?: string; key: string; typed: boolean; list?: ModelList }
   | { name: "typeModel"; next: (model: string) => void; back: Screen; prompt: string }
   | { name: "saveKey"; result: SetupResult }
   | { name: "saveChoice"; result: SetupResult }
@@ -162,7 +166,18 @@ function ErrorLine({ text }: { text?: string | undefined }) {
 
 type Item = { label: string; note?: string };
 
-function SelectList({ items, onSelect, initial = 0 }: { items: Item[]; onSelect: (i: number) => void; initial?: number }) {
+export function SelectList({
+  items,
+  onSelect,
+  initial = 0,
+  maxVisible,
+}: {
+  items: Item[];
+  onSelect: (i: number) => void;
+  initial?: number;
+  /** Show at most this many entries at a time; the window follows the cursor. */
+  maxVisible?: number;
+}) {
   const [index, setIndex] = useState(initial);
   useInput((value, key) => {
     if (key.upArrow) setIndex((i) => (i - 1 + items.length) % items.length);
@@ -172,9 +187,12 @@ function SelectList({ items, onSelect, initial = 0 }: { items: Item[]; onSelect:
     else if (value === "0" && items.length >= 10) onSelect(9);
   });
   const width = String(items.length).length;
+  const { start, end } = listWindow(items.length, index, maxVisible);
   return (
     <Box flexDirection="column" marginTop={1}>
-      {items.map((item, i) => {
+      {start > 0 ? <Say text={`  ↑ ${start} more`} /> : null}
+      {items.slice(start, end).map((item, k) => {
+        const i = start + k;
         const on = i === index;
         // The cursor and number are a prefix: a wrapped note lines up under the label, not the number.
         return (
@@ -192,8 +210,16 @@ function SelectList({ items, onSelect, initial = 0 }: { items: Item[]; onSelect:
           />
         );
       })}
+      {end < items.length ? <Say text={`  ↓ ${items.length - end} more`} /> : null}
     </Box>
   );
+}
+
+/** Which entries of a long list to show: `max` of them around the cursor (all when max is unset). */
+export function listWindow(count: number, cursor: number, max?: number): { start: number; end: number } {
+  if (!max || count <= max) return { start: 0, end: count };
+  const start = Math.max(0, Math.min(cursor - Math.floor(max / 2), count - max));
+  return { start, end: start + max };
 }
 
 /**
@@ -341,10 +367,17 @@ function Wizard({ options, onDone }: { options: SetupOptions; onDone: (r: SetupR
       const { choice, key, baseURL } = screen;
       const c = choiceById(choice);
       const server = baseURL ?? c.baseURL;
-      void validateApiKey(c.provider as Exclude<ProviderName, "local">, key, { ...fetchOpt, ...(server ? { baseURL: server } : {}) }).then((r) => {
+      const provider = c.provider as Exclude<ProviderName, "local">;
+      const opts = { ...fetchOpt, ...(server ? { baseURL: server } : {}) };
+      void validateApiKey(provider, key, opts).then(async (r) => {
         if (cancelled) return;
-        if (r.ok) go({ name: "hostedModel", choice, key, typed: screen.typed, ...(baseURL ? { baseURL } : {}) });
-        else go({ name: "key", choice, error: r.message, ...(baseURL ? { baseURL } : {}) });
+        if (!r.ok) {
+          go({ name: "key", choice, error: r.message, ...(baseURL ? { baseURL } : {}) });
+          return;
+        }
+        // The key works: ask the provider for its full model list with it (never throws).
+        const list = await listProviderModels(provider, key, { ...opts, choice: c });
+        if (!cancelled) go({ name: "hostedModel", choice, key, typed: screen.typed, list, ...(baseURL ? { baseURL } : {}) });
       });
     }
     if (screen.name === "ollamaCheck") {
@@ -534,9 +567,20 @@ function Wizard({ options, onDone }: { options: SetupOptions; onDone: (r: SetupR
           <Title text={c.id === "custom" ? `Paste the API key for ${clean(server ?? "")}` : `Paste your ${c.label} API key`} />
           {c.keyHelpUrl && !keyOptional ? <Say text={`Get one at ${c.keyHelpUrl}`} /> : null}
           {keyVar && !keyOptional ? <Say text={`Ember reads it from ${keyVar}.`} /> : null}
-          {saved ? <Say text={`Press Enter to use the key already saved (${maskKey(saved)}).`} /> : null}
+          {saved && keyVar ? (
+            <Say
+              text={
+                keySource(options.envPath, keyVar, saved) === "file"
+                  ? `Press Enter to use the key saved in ${options.envPath} (${maskKey(saved)}).`
+                  : `Press Enter to use the key from the environment variable ${keyVar} (${maskKey(saved)}). Nothing is written to disk.`
+              }
+            />
+          ) : null}
           {keyOptional ? <Say text="This server is on your computer, so a key is optional. Press Enter to skip." /> : null}
-          <Say text="The key is hidden while you type and is not saved unless you say so." />
+          <Say text="The key is hidden while you type, checked with the provider, and saved only if you say y." />
+          {keyVar && !keyOptional && !saved ? (
+            <Say text={`Safer: set ${keyVar} as an environment variable before you start Ember; then no key is written to disk.`} />
+          ) : null}
           <ErrorLine text={screen.error} />
           <Prompt
             value={text}
@@ -564,7 +608,7 @@ function Wizard({ options, onDone }: { options: SetupOptions; onDone: (r: SetupR
       footer = "";
       body = (
         <Text color={theme.glow}>
-          {glyph.assistant} Checking the key{screen.key ? ` (${maskKey(screen.key)})` : ""}…
+          {glyph.assistant} Checking the key{screen.key ? ` (${maskKey(screen.key)})` : ""} and loading the model list…
         </Text>
       );
       break;
@@ -577,19 +621,32 @@ function Wizard({ options, onDone }: { options: SetupOptions; onDone: (r: SetupR
         c.provider !== "openai" ||
         (options.env.OPENAI_BASE_URL?.trim() || DEFAULT_BASE_URLS.openai).replace(/\/+$/, "") === server;
       const current = sameServer ? options.env[c.modelVar]?.trim() : undefined;
-      const suggestions = [...c.models];
+      const suggestions = [...(screen.list?.models ?? c.models)];
       if (current && !suggestions.includes(current)) suggestions.unshift(current);
+      const recommended = screen.list?.recommended ?? c.defaultModel;
       const s = screen;
       body = (
         <>
-          <Say color={theme.safe} text={screen.key ? "Key accepted." : "No key needed for a local server."} />
+          <Say
+            color={theme.safe}
+            text={
+              screen.key
+                ? `Key accepted by ${keyCheckHost(c.provider as Exclude<ProviderName, "local">, server)}.`
+                : "No key needed for a local server."
+            }
+          />
           <Title text="Which model?" />
+          {screen.list ? <Say text={clean(screen.list.note)} /> : null}
           <SelectList
+            maxVisible={12}
             items={[
-              ...suggestions.map((m) => ({ label: m, ...(m === c.defaultModel ? { note: "default" } : {}) })),
+              ...suggestions.map((m) => ({
+                label: m,
+                ...(m === recommended ? { note: "recommended" } : m === current ? { note: "current" } : {}),
+              })),
               { label: "Type a different model name" },
             ]}
-            initial={Math.max(0, suggestions.indexOf(current || c.defaultModel))}
+            initial={Math.max(0, suggestions.indexOf(current || recommended))}
             onSelect={(i) => {
               const m = suggestions[i];
               if (m) pickHosted(s, m);
@@ -625,8 +682,9 @@ function Wizard({ options, onDone }: { options: SetupOptions; onDone: (r: SetupR
         <>
           <Title text="Save your key for next time?" />
           <Say
-            text={`It would go in ${options.envPath} as ${keyVar} (${maskKey(r.apiKey ?? "")}). That file stays on this computer and is never committed to git. Say no to be asked again next time.`}
+            text={`It would go in ${options.envPath} as ${keyVar} (${maskKey(r.apiKey ?? "")}). Ember limits that file to your user account, and git ignores it. To remove the key later, delete the ${keyVar} line from that file.`}
           />
+          <Say text={`Say no to use the key for this run only. To skip this question for good, set ${keyVar} as an environment variable instead.`} />
           {ask("Save the key?", (yes) => go({ name: "saveChoice", result: { ...r, saveKey: yes } }))}
         </>
       );

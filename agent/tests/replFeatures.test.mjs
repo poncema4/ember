@@ -80,11 +80,24 @@ function start(agent, cwd) {
   );
   const type = async (text) => {
     stdin.write(text); // one chunk, like a paste: the input takes it whole
+    // Wait for the text to show in the input box (a busy machine can be slow to draw it), so
+    // the Enter that follows submits the text and not an empty box.
+    const start = Date.now();
+    const shown = `│ › ${text.slice(0, 20)}`; // the input box, not an earlier line in the transcript
+    while (text.length > 1 && !last().includes(shown) && Date.now() - start < 3000) await sleep(20);
+    if (text.length > 1) typed = shown;
     await sleep(60);
   };
+  let typed = "";
   const enter = async () => {
     stdin.write("\r");
     await sleep(150);
+    // Then wait until the submit has been drawn (the input box no longer holds the text), so a
+    // key sent next reaches the y/N box and not the input.
+    const start = Date.now();
+    while (typed && last().includes(typed) && Date.now() - start < 3000) await sleep(20);
+    typed = "";
+    await sleep(60);
   };
   // In debug mode every write is a whole frame; the last non-empty one is the screen now.
   const last = () => stripAnsi(stdout.frames.filter((f) => f.trim()).at(-1) ?? "");
@@ -199,7 +212,7 @@ test("/scan shows progress and one summary table; Esc stops it cleanly", async (
     agent.checks.length = 0;
     await r.type("is src/ vulnerable?");
     await r.enter();
-    await sleep(1100);
+    for (const start = Date.now(); !/c\.py\s+UNSAFE/.test(r.last()) && Date.now() - start < 5000; ) await sleep(50);
     assert.match(r.all(), /scanning .*src for security/);
     assert.equal(agent.checks.length, 3);
     assert.match(r.last(), /c\.py\s+UNSAFE/);

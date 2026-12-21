@@ -38,6 +38,8 @@ export interface LlmProvider {
   // models otherwise wander into tool calls instead of giving the verdict.
   check(prompt: string): Promise<AgentTurnResult>;
   clear(): void;
+  /** The model each request names. /model can change it; the conversation stays. */
+  model: string;
   /** Quick (thinking off, short answers) or Deep (thinking on, more room). */
   mode: Mode;
   /** Asked before every side-effecting tool call (write_file, run_shell). Unset means deny. */
@@ -105,7 +107,8 @@ export class AnthropicProvider implements LlmProvider {
   confirmTool: ConfirmTool | undefined;
   mode: Mode;
   private readonly client: Anthropic;
-  private readonly model: string;
+  // Not readonly: /model switches it within the provider, keeping the conversation.
+  model: string;
   private readonly cwd: string;
   private readonly baseURL: string;
   private readonly local: boolean;
@@ -251,7 +254,8 @@ export class GeminiProvider implements LlmProvider {
   // Kept for the header; Gemini requests are the same in both modes.
   mode: Mode = "quick";
   private readonly client: GoogleGenAI;
-  private readonly model: string;
+  // Not readonly: /model switches it within the provider, keeping the conversation.
+  model: string;
   private readonly cwd: string;
   private readonly contents: GeminiContent[] = [];
 
@@ -393,7 +397,8 @@ export class OpenAIProvider implements LlmProvider {
   confirmTool: ConfirmTool | undefined;
   mode: Mode;
   private readonly apiKey: string;
-  private readonly model: string;
+  // Not readonly: /model switches it within the provider, keeping the conversation.
+  model: string;
   private readonly cwd: string;
   private readonly baseURL: string;
   private readonly timeoutMs: number;
