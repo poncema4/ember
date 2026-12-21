@@ -1,0 +1,596 @@
+// Ember's first-run setup: pick a provider and model, give a key or download a local model.
+// The screens live here; the logic (checks, downloads, .env writes) is in setupLogic.ts.
+// Nothing is downloaded or saved without an explicit yes.
+
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { Box, render, Text, useApp, useInput } from "ink";
+import TextInput from "ink-text-input";
+
+import type { ProviderName } from "./providers.js";
+import {
+  DEFAULT_BASE_URLS,
+  HOSTED_MODEL_SUGGESTIONS,
+  OLLAMA_DOWNLOAD_URL,
+  PROVIDER_CHOICES,
+  checkOllama,
+  isLocalUrl,
+  isModelInstalled,
+  knownModelSize,
+  listOllamaModels,
+  localModelOptions,
+  maskKey,
+  progressBar,
+  providerChoice,
+  pullOllamaModel,
+  pullPercent,
+  formatBytes,
+  validateApiKey,
+  type FetchLike,
+  type LocalModelOption,
+  type PullProgress,
+  type SetupResult,
+} from "./setupLogic.js";
+import { flame, glyph, productName, theme } from "./theme.js";
+
+type Hosted = Exclude<ProviderName, "local">;
+
+export type SetupOptions = {
+  env: NodeJS.ProcessEnv;
+  envPath: string;
+  fetchImpl?: FetchLike;
+  /** Terminal streams; tests pass fakes. Defaults to the process's own. */
+  stdin?: NodeJS.ReadStream;
+  stdout?: NodeJS.WriteStream;
+};
+
+type Screen =
+  | { name: "provider" }
+  | { name: "baseURL"; provider: "openai" }
+  | { name: "key"; provider: Hosted; baseURL?: string; error?: string }
+  | { name: "checkingKey"; provider: Hosted; baseURL?: string; key: string; typed: boolean }
+  | { name: "hostedModel"; provider: Hosted; baseURL?: string; key: string; typed: boolean }
+  | { name: "typeModel"; next: (model: string) => void; back: Screen; prompt: string }
+  | { name: "saveKey"; result: SetupResult }
+  | { name: "saveChoice"; result: SetupResult }
+  | { name: "ollamaCheck" }
+  | { name: "ollamaDown"; message: string }
+  | { name: "localModels"; options: LocalModelOption[]; notice?: string; error?: string }
+  | { name: "confirmDownload"; model: string; options: LocalModelOption[] }
+  | { name: "pulling"; model: string; options: LocalModelOption[] };
+
+// A placeholder such as "your_openai_api_key_here" copied from .env.example is not a key.
+function existingKey(env: NodeJS.ProcessEnv, provider: Hosted): string {
+  const v = env[providerChoice(provider).keyVar ?? ""]?.trim() ?? "";
+  return /^your_.*_here$/i.test(v) ? "" : v;
+}
+
+// --- small building blocks -----------------------------------------------------------------
+
+function Banner() {
+  return (
+    <Box borderStyle="round" borderColor={theme.smoke} paddingX={1} marginBottom={1}>
+      <Box marginRight={2}>
+        <Text color={theme.ember}>{flame}</Text>
+      </Box>
+      <Box flexDirection="column" justifyContent="center">
+        <Text bold color={theme.glow}>
+          {productName} setup
+        </Text>
+        <Text color={theme.ash}>Pick the model Ember runs on. You can change it later with --setup or /model.</Text>
+      </Box>
+    </Box>
+  );
+}
+
+function Title({ children }: { children: React.ReactNode }) {
+  return (
+    <Text bold color={theme.glow}>
+      {children}
+    </Text>
+  );
+}
+
+function Hint({ children }: { children: React.ReactNode }) {
+  return <Text color={theme.smoke}>{children}</Text>;
+}
+
+function ErrorLine({ text }: { text?: string | undefined }) {
+  return text ? <Text color={theme.unsafe}>{text}</Text> : null;
+}
+
+type Item = { label: string; note?: string };
+
+function SelectList({ items, onSelect, initial = 0 }: { items: Item[]; onSelect: (i: number) => void; initial?: number }) {
+  const [index, setIndex] = useState(initial);
+  useInput((value, key) => {
+    if (key.upArrow) setIndex((i) => (i - 1 + items.length) % items.length);
+    else if (key.downArrow) setIndex((i) => (i + 1) % items.length);
+    else if (key.return) onSelect(index);
+    else if (/^[1-9]$/.test(value) && Number(value) <= items.length) onSelect(Number(value) - 1);
+  });
+  return (
+    <Box flexDirection="column" marginTop={1}>
+      {items.map((item, i) => (
+        <Text key={`${item.label}-${i}`}>
+          <Text color={i === index ? theme.ember : theme.smoke}>{i === index ? glyph.prompt : "  "}</Text>
+          <Text color={i === index ? theme.assistant : theme.ash} bold={i === index}>
+            {i + 1}. {item.label}
+          </Text>
+          {item.note ? <Text color={theme.ash}> · {item.note}</Text> : null}
+        </Text>
+      ))}
+    </Box>
+  );
+}
+
+/** A y/N question: only y answers yes. n, Enter or anything else answers no. */
+function YesNo({ question, onAnswer }: { question: string; onAnswer: (yes: boolean) => void }) {
+  useInput((value, key) => {
+    if (value.toLowerCase() === "y") onAnswer(true);
+    else if (value.toLowerCase() === "n" || key.return) onAnswer(false);
+  });
+  return (
+    <Text>
+      <Text color={theme.assistant}>{question}</Text>
+      <Text color={theme.glow}> [y/N]</Text>
+    </Text>
+  );
+}
+
+function Prompt({
+  value,
+  onChange,
+  onSubmit,
+  mask,
+  placeholder,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  onSubmit: (v: string) => void;
+  mask?: string;
+  placeholder?: string;
+}) {
+  return (
+    <Box borderStyle="round" borderColor={theme.ember} paddingX={1} marginTop={1}>
+      <Text color={theme.ember}>{glyph.prompt}</Text>
+      <TextInput
+        value={value}
+        onChange={onChange}
+        onSubmit={onSubmit}
+        {...(mask ? { mask } : {})}
+        {...(placeholder ? { placeholder } : {})}
+      />
+    </Box>
+  );
+}
+
+// --- the wizard ------------------------------------------------------------------------------
+
+function Wizard({ options, onDone }: { options: SetupOptions; onDone: (r: SetupResult | null) => void }) {
+  const { exit } = useApp();
+  const [screen, setScreen] = useState<Screen>({ name: "provider" });
+  const [text, setText] = useState("");
+  const [progress, setProgress] = useState<PullProgress | null>(null);
+  const pullAbort = useRef<AbortController | null>(null);
+  const ollamaBase = (options.env.OLLAMA_BASE_URL?.trim() || DEFAULT_BASE_URLS.local).replace(/\/+$/, "");
+  const fetchOpt = options.fetchImpl ? { fetchImpl: options.fetchImpl } : {};
+
+  const finish = useCallback(
+    (r: SetupResult | null) => {
+      onDone(r);
+      exit();
+    },
+    [exit, onDone],
+  );
+
+  const go = (s: Screen) => {
+    setText("");
+    setScreen(s);
+  };
+
+  useInput((value, key) => {
+    if (key.ctrl && value === "c") {
+      if (screen.name === "pulling") {
+        pullAbort.current?.abort();
+        return;
+      }
+      finish(null);
+      return;
+    }
+    if (!key.escape) return;
+    if (screen.name === "pulling") pullAbort.current?.abort();
+    else if (screen.name === "provider") finish(null);
+    else if (screen.name === "typeModel") go(screen.back);
+    else go({ name: "provider" });
+  });
+
+  // Side effects for screens that do work rather than ask.
+  useEffect(() => {
+    let cancelled = false;
+    if (screen.name === "checkingKey") {
+      const { provider, key, baseURL } = screen;
+      void validateApiKey(provider, key, { ...fetchOpt, ...(baseURL ? { baseURL } : {}) }).then((r) => {
+        if (cancelled) return;
+        if (r.ok) go({ name: "hostedModel", provider, key, typed: screen.typed, ...(baseURL ? { baseURL } : {}) });
+        else go({ name: "key", provider, error: r.message, ...(baseURL ? { baseURL } : {}) });
+      });
+    }
+    if (screen.name === "ollamaCheck") {
+      void (async () => {
+        const status = await checkOllama(ollamaBase, fetchOpt);
+        if (cancelled) return;
+        if (!status.ok) {
+          go({ name: "ollamaDown", message: status.message });
+          return;
+        }
+        try {
+          const installed = await listOllamaModels(ollamaBase, fetchOpt);
+          if (!cancelled) go({ name: "localModels", options: localModelOptions(installed) });
+        } catch (error) {
+          if (!cancelled) go({ name: "ollamaDown", message: error instanceof Error ? error.message : String(error) });
+        }
+      })();
+    }
+    if (screen.name === "pulling") {
+      const controller = new AbortController();
+      pullAbort.current = controller;
+      setProgress(null);
+      const { model } = screen;
+      void pullOllamaModel(ollamaBase, model, (p) => !cancelled && setProgress(p), {
+        ...fetchOpt,
+        signal: controller.signal,
+      })
+        .then(() => {
+          if (!cancelled) chooseLocal(model);
+        })
+        .catch(async (error) => {
+          if (cancelled) return;
+          const aborted = controller.signal.aborted;
+          const installed = await listOllamaModels(ollamaBase, fetchOpt).catch(() => null);
+          const opts = installed ? localModelOptions(installed) : screen.options;
+          go(
+            aborted
+              ? { name: "localModels", options: opts, notice: `Download of ${model} cancelled.` }
+              : {
+                  name: "localModels",
+                  options: opts,
+                  error: `Download failed: ${error instanceof Error ? error.message : String(error)}`,
+                },
+          );
+        })
+        .finally(() => {
+          pullAbort.current = null;
+        });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [screen]);
+
+  function chooseLocal(model: string) {
+    const result: SetupResult = { provider: "local", model, saveChoice: false, saveKey: false };
+    go({ name: "saveChoice", result });
+  }
+
+  function pickLocal(model: string, opts: LocalModelOption[]) {
+    const m = model.trim();
+    if (!m) return;
+    const installed = opts.filter((o) => o.installed).map((o) => ({ name: o.name }));
+    if (isModelInstalled(m, installed)) chooseLocal(m);
+    else go({ name: "confirmDownload", model: m, options: opts });
+  }
+
+  function pickHosted(s: Extract<Screen, { name: "hostedModel" }>, model: string) {
+    const m = model.trim();
+    if (!m) return;
+    const result: SetupResult = { provider: s.provider, model: m, saveChoice: false, saveKey: false };
+    if (s.key) result.apiKey = s.key;
+    if (s.baseURL) result.baseURL = s.baseURL;
+    // Ask about saving the key only when one was just typed (not when reusing a saved key).
+    go(s.typed && s.key ? { name: "saveKey", result } : { name: "saveChoice", result });
+  }
+
+  // --- screens -------------------------------------------------------------------------------
+
+  let body: React.ReactNode = null;
+  let footer = "Esc goes back · Ctrl+C quits setup";
+
+  switch (screen.name) {
+    case "provider":
+      footer = "↑/↓ or 1-4, then Enter · Esc quits";
+      body = (
+        <>
+          <Title>Which model do you want Ember to use?</Title>
+          <SelectList
+            items={PROVIDER_CHOICES.map((c, i) => ({ label: c.label, note: i === 0 ? `${c.hint} (default)` : c.hint }))}
+            onSelect={(i) => {
+              const id = PROVIDER_CHOICES[i]?.id ?? "local";
+              if (id === "local") go({ name: "ollamaCheck" });
+              else if (id === "openai") go({ name: "baseURL", provider: "openai" });
+              else go({ name: "key", provider: id });
+            }}
+          />
+        </>
+      );
+      break;
+
+    case "baseURL": {
+      const current = options.env.OPENAI_BASE_URL?.trim() || DEFAULT_BASE_URLS.openai;
+      body = (
+        <>
+          <Title>Which server?</Title>
+          <Text color={theme.ash}>Press Enter for OpenAI ({current}).</Text>
+          <Text color={theme.ash}>
+            Using another OpenAI-compatible server (OpenRouter, Groq, LM Studio...)? Type its address.
+          </Text>
+          <Prompt
+            value={text}
+            onChange={setText}
+            placeholder={current}
+            onSubmit={(v) => {
+              const url = v.trim() || current;
+              try {
+                const u = new URL(url);
+                if (u.protocol !== "http:" && u.protocol !== "https:") throw new Error("bad protocol");
+              } catch {
+                setText("");
+                return;
+              }
+              go({ name: "key", provider: "openai", baseURL: url.replace(/\/+$/, "") });
+            }}
+          />
+        </>
+      );
+      break;
+    }
+
+    case "key": {
+      const c = providerChoice(screen.provider);
+      const saved = existingKey(options.env, screen.provider);
+      const keyOptional = screen.provider === "openai" && isLocalUrl(screen.baseURL ?? "");
+      body = (
+        <>
+          <Title>Paste your {c.label} API key</Title>
+          {c.keyHelpUrl && !keyOptional ? <Text color={theme.ash}>Get one at {c.keyHelpUrl}</Text> : null}
+          {saved ? <Text color={theme.ash}>Press Enter to use the key already saved ({maskKey(saved)}).</Text> : null}
+          {keyOptional ? <Text color={theme.ash}>This server is on your computer, so a key is optional. Press Enter to skip.</Text> : null}
+          <Text color={theme.ash}>The key is hidden while you type and is not saved unless you say so.</Text>
+          <ErrorLine text={screen.error} />
+          <Prompt
+            value={text}
+            onChange={setText}
+            mask="•"
+            onSubmit={(v) => {
+              const typed = v.trim();
+              const key = typed || saved;
+              if (!key && !keyOptional) return;
+              go({
+                name: "checkingKey",
+                provider: screen.provider,
+                key,
+                typed: Boolean(typed),
+                ...(screen.baseURL ? { baseURL: screen.baseURL } : {}),
+              });
+            }}
+          />
+        </>
+      );
+      break;
+    }
+
+    case "checkingKey":
+      footer = "";
+      body = (
+        <Text color={theme.glow}>
+          {glyph.assistant} Checking the key{screen.key ? ` (${maskKey(screen.key)})` : ""}…
+        </Text>
+      );
+      break;
+
+    case "hostedModel": {
+      const c = providerChoice(screen.provider);
+      const current = options.env[c.modelVar]?.trim();
+      const suggestions = [...HOSTED_MODEL_SUGGESTIONS[screen.provider]];
+      if (current && !suggestions.includes(current)) suggestions.unshift(current);
+      const s = screen;
+      body = (
+        <>
+          <Text color={theme.safe}>Key accepted.</Text>
+          <Title>Which model?</Title>
+          <SelectList
+            items={[
+              ...suggestions.map((m) => ({ label: m, ...(m === c.defaultModel ? { note: "default" } : {}) })),
+              { label: "Type a different model name" },
+            ]}
+            initial={Math.max(0, suggestions.indexOf(current || c.defaultModel))}
+            onSelect={(i) => {
+              const m = suggestions[i];
+              if (m) pickHosted(s, m);
+              else
+                go({
+                  name: "typeModel",
+                  prompt: `Type the ${c.label} model name`,
+                  back: s,
+                  next: (model) => pickHosted(s, model),
+                });
+            }}
+          />
+        </>
+      );
+      break;
+    }
+
+    case "typeModel": {
+      const s = screen;
+      body = (
+        <>
+          <Title>{s.prompt}</Title>
+          <Prompt value={text} onChange={setText} onSubmit={(v) => v.trim() && s.next(v.trim())} />
+        </>
+      );
+      break;
+    }
+
+    case "saveKey": {
+      const r = screen.result;
+      const c = providerChoice(r.provider);
+      body = (
+        <>
+          <Title>Save your key for next time?</Title>
+          <Text color={theme.ash}>
+            It would go in {options.envPath} as {c.keyVar} ({maskKey(r.apiKey ?? "")}). That file stays on this
+            computer and is never committed to git. Say no to be asked again next time.
+          </Text>
+          <YesNo question="Save the key?" onAnswer={(yes) => go({ name: "saveChoice", result: { ...r, saveKey: yes } })} />
+        </>
+      );
+      break;
+    }
+
+    case "saveChoice": {
+      const r = screen.result;
+      body = (
+        <>
+          <Title>
+            Ready: {providerChoice(r.provider).label} · {r.model}
+          </Title>
+          <Text color={theme.ash}>
+            Remember this choice in {options.envPath} so Ember starts with it next time? Say no to use it for this run only.
+          </Text>
+          <YesNo question="Remember this choice?" onAnswer={(yes) => finish({ ...r, saveChoice: yes })} />
+        </>
+      );
+      break;
+    }
+
+    case "ollamaCheck":
+      footer = "";
+      body = (
+        <Text color={theme.glow}>
+          {glyph.assistant} Looking for Ollama at {ollamaBase}…
+        </Text>
+      );
+      break;
+
+    case "ollamaDown":
+      footer = "r retries · Esc goes back · Ctrl+C quits setup";
+      body = (
+        <>
+          <Title>Ollama is not running on this computer</Title>
+          <Text color={theme.ash}>Local models run through Ollama, a free app. To get it going:</Text>
+          <Text color={theme.assistant}>  1. Install it from {OLLAMA_DOWNLOAD_URL}</Text>
+          <Text color={theme.assistant}>  2. Start it (open the Ollama app, or run `ollama serve`)</Text>
+          <Text color={theme.assistant}>  3. Come back here and press r</Text>
+          <Hint>
+            Tried {ollamaBase} ({screen.message}). Set OLLAMA_BASE_URL in agent/.env if Ollama runs elsewhere.
+          </Hint>
+          <RetryKey onRetry={() => go({ name: "ollamaCheck" })} />
+        </>
+      );
+      break;
+
+    case "localModels": {
+      const s = screen;
+      body = (
+        <>
+          <Title>Which local model?</Title>
+          <Text color={theme.ash}>Installed models start right away. Others need a download first (you will be asked).</Text>
+          {s.notice ? <Text color={theme.glow}>{s.notice}</Text> : null}
+          <ErrorLine text={s.error} />
+          <SelectList
+            items={[
+              ...s.options.map((o) => ({
+                label: o.name,
+                note: o.installed ? o.note : [o.note, `not downloaded, ${knownModelSize(o.name)}`].filter(Boolean).join(", "),
+              })),
+              { label: "Type another model name (for example qwen3:4b)" },
+            ]}
+            onSelect={(i) => {
+              const o = s.options[i];
+              if (o) pickLocal(o.name, s.options);
+              else
+                go({
+                  name: "typeModel",
+                  prompt: "Type an Ollama model name (see https://ollama.com/library)",
+                  back: s,
+                  next: (model) => pickLocal(model, s.options),
+                });
+            }}
+          />
+        </>
+      );
+      break;
+    }
+
+    case "confirmDownload": {
+      const s = screen;
+      body = (
+        <>
+          <Title>{s.model} is not on this computer yet</Title>
+          <YesNo
+            question={`Download ${s.model} (${knownModelSize(s.model)})?`}
+            onAnswer={(yes) =>
+              yes
+                ? go({ name: "pulling", model: s.model, options: s.options })
+                : go({ name: "localModels", options: s.options, notice: `Not downloaded. Pick another model.` })
+            }
+          />
+        </>
+      );
+      break;
+    }
+
+    case "pulling": {
+      footer = "Ctrl+C or Esc cancels the download";
+      const pct = progress ? pullPercent(progress) : null;
+      body = (
+        <>
+          <Title>Downloading {screen.model}</Title>
+          <Text color={theme.ash}>{progress?.status || "starting…"}</Text>
+          {pct !== null && progress ? (
+            <Text>
+              <Text color={theme.ember}>{progressBar(pct)}</Text>
+              <Text color={theme.glow}> {pct}%</Text>
+              <Text color={theme.ash}>
+                {"  "}
+                {formatBytes(progress.completed ?? 0)} / {formatBytes(progress.total ?? 0)}
+              </Text>
+            </Text>
+          ) : null}
+        </>
+      );
+      break;
+    }
+  }
+
+  return (
+    <Box flexDirection="column" paddingX={1}>
+      <Banner />
+      {body}
+      {footer ? (
+        <Box marginTop={1}>
+          <Hint>{footer}</Hint>
+        </Box>
+      ) : null}
+    </Box>
+  );
+}
+
+function RetryKey({ onRetry }: { onRetry: () => void }) {
+  useInput((value) => {
+    if (value.toLowerCase() === "r") onRetry();
+  });
+  return null;
+}
+
+/** Show the setup screens. Resolves with the choice, or null when the user quits. */
+export async function runSetupWizard(options: SetupOptions): Promise<SetupResult | null> {
+  let result: SetupResult | null = null;
+  const instance = render(<Wizard options={options} onDone={(r) => (result = r)} />, {
+    exitOnCtrlC: false,
+    ...(options.stdin ? { stdin: options.stdin } : {}),
+    ...(options.stdout ? { stdout: options.stdout } : {}),
+  });
+  await instance.waitUntilExit();
+  return result;
+}

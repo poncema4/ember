@@ -23,6 +23,7 @@ const HELP = [
   "/check <text>    check a prompt, tool description or tool output (agent security)",
   "/review <file>   review a code file for vulnerabilities (secure code review)",
   "/tools           list the local tools the agent can use",
+  "/model           pick a different provider or model (reruns setup)",
   "/clear           start a new conversation",
   "/exit            quit (or press Esc)",
 ].join("\n");
@@ -67,7 +68,7 @@ function Header({ options }: { options: StartReplOptions }) {
           {options.provider} · {options.model}
         </Text>
         <Text color={theme.ash}>{options.cwd}</Text>
-        <Text color={theme.smoke}>/check · /review · /help</Text>
+        <Text color={theme.smoke}>/check · /review · /model · /help</Text>
       </Box>
     </Box>
   );
@@ -97,7 +98,17 @@ function Entry({ entry }: { entry: ChatEntry }) {
   );
 }
 
-function App({ agent, options }: { agent: CodingAgent; options: StartReplOptions }) {
+export type ReplExit = "exit" | "setup";
+
+function App({
+  agent,
+  options,
+  onExit,
+}: {
+  agent: CodingAgent;
+  options: StartReplOptions;
+  onExit: (reason: ReplExit) => void;
+}) {
   const { exit } = useApp();
   const [entries, setEntries] = useState<ChatEntry[]>([
     { role: "system", text: "Ready. Ask anything, or try /check and /review. /help lists commands." },
@@ -143,6 +154,10 @@ function App({ agent, options }: { agent: CodingAgent; options: StartReplOptions
         case "/exit":
           exit();
           return;
+        case "/model":
+          onExit("setup");
+          exit();
+          return;
         case "/clear":
           agent.clear();
           setEntries([{ role: "system", text: "Conversation cleared." }]);
@@ -176,7 +191,7 @@ function App({ agent, options }: { agent: CodingAgent; options: StartReplOptions
           await ask(line, false);
       }
     },
-    [agent, ask, exit, isBusy, options.cwd],
+    [agent, ask, exit, isBusy, onExit, options.cwd],
   );
 
   return (
@@ -199,7 +214,10 @@ function App({ agent, options }: { agent: CodingAgent; options: StartReplOptions
   );
 }
 
-export async function startRepl(agent: CodingAgent, options: StartReplOptions): Promise<void> {
-  const instance = render(<App agent={agent} options={options} />);
+/** Run the REPL. Resolves "setup" when the user asked for /model, else "exit". */
+export async function startRepl(agent: CodingAgent, options: StartReplOptions): Promise<ReplExit> {
+  let reason: ReplExit = "exit";
+  const instance = render(<App agent={agent} options={options} onExit={(r) => (reason = r)} />);
   await instance.waitUntilExit();
+  return reason;
 }
