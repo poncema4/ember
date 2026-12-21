@@ -43,7 +43,9 @@ function Test-BuildRunning {
 $Models = Join-Path $Repo 'models'
 $Output = Join-Path $Repo 'output'
 $Data = Join-Path $Repo 'data'
-$Venv = Join-Path $Repo '.venv-pc'
+# Python and Node packages Ember installed: the PC build's environment, the laptop's training environment
+# (llm\.venv) and the terminal agent's packages (agent\node_modules, reinstalled by Ember-Terminal.cmd).
+$Venvs = @((Join-Path $Repo '.venv-pc'), (Join-Path $Repo 'llm\.venv'), (Join-Path $Repo 'agent\node_modules'))
 $PipCache = Join-Path $env:LOCALAPPDATA 'pip\Cache'
 $EmberLocal = Join-Path $env:LOCALAPPDATA 'ember'
 $HfHub = Join-Path $env:USERPROFILE '.cache\huggingface\hub'
@@ -67,7 +69,8 @@ if (Test-BuildRunning) {
 
 $sizeModels = (Size-Bytes $Models) + (Size-Bytes $Output)
 $sizeData = Size-Bytes $Data
-$sizeVenv = Size-Bytes $Venv
+$sizeVenv = [double]0
+foreach ($v in $Venvs) { $sizeVenv += Size-Bytes $v }
 $sizeCache = [double](Size-Bytes $PipCache)
 foreach ($d in $HfEntries) { $sizeCache += Size-Bytes $d.FullName }
 Say ('  Models and training files:  {0}' -f (GB $sizeModels))
@@ -131,7 +134,7 @@ if (-not (Ask-YesNo ('Free about {0} now?' -f (GB $total)))) { Say 'Nothing remo
 Remove-Folder $Models
 Remove-Folder $Output
 Remove-Folder $Data
-Remove-Folder $Venv
+foreach ($v in $Venvs) { Remove-Folder $v }
 Remove-Folder $PipCache
 Remove-Folder $EmberLocal
 foreach ($d in $HfEntries) { Remove-Folder $d.FullName }

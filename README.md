@@ -45,12 +45,12 @@ No GPU is needed to run Ember.
 **Windows, one double-click:**
 
 1. Download this repository (on GitHub: **Code > Download ZIP**, then extract it) or clone it with git. If you downloaded the ZIP, right-click it, choose **Properties**, tick **Unblock** and click OK before extracting.
-2. Double-click **`Ember-Terminal.cmd`** in the main folder. If Windows shows "Windows protected your PC", click **More info > Run anyway**.
+2. Open the **`scripts`** folder and double-click **`Ember-Terminal.cmd`**. If Windows shows "Windows protected your PC", click **More info > Run anyway**.
 3. Follow the setup: pick a local model (Ember downloads it from GitHub into Ollama) or paste an API key for a cloud provider.
 
-`Ember-Terminal.cmd` checks for Node.js 22 or newer and for [Ollama](https://ollama.com/download), which is only needed for local models. A missing one can be installed with winget, the installer built into Windows: it asks `[y/N]` first, needs no admin rights, and installs nothing without a `y`. If Ollama is installed but not running, it is started in the background. The agent's packages are installed the first time, and again only when `agent/package-lock.json` changes. Ember then starts in the same window. Flags go to the agent, for example `Ember-Terminal.cmd --setup` to choose the model again.
+`scripts\Ember-Terminal.cmd` checks for Node.js 22 or newer and for [Ollama](https://ollama.com/download), which is only needed for local models. A missing one can be installed with winget, the installer built into Windows: it asks `[y/N]` first, needs no admin rights, and installs nothing without a `y`. If Ollama is installed but not running, it is started in the background. The agent's packages are installed the first time, and again only when `agent/package-lock.json` changes. Ember then starts in the same window. Flags go to the agent, for example `scripts\Ember-Terminal.cmd --setup` to choose the model again.
 
-**macOS and Linux:** run `./ember-terminal.sh` from the main folder. It makes the same checks and prints the install command for anything missing (for example `brew install node`) instead of installing it.
+**macOS and Linux:** run `scripts/ember-terminal.sh` from the main folder. It makes the same checks and prints the install command for anything missing (for example `brew install node`) instead of installing it.
 
 **By hand (any system):** with Node.js 22 or newer installed,
 
@@ -80,7 +80,7 @@ Ember works on the files of its workspace, the `agent` folder; start it with `--
 | OpenRouter | an OpenRouter API key (one key for Kimi, Qwen, DeepSeek, Llama and more) | `moonshotai/kimi-k3.1-pro` |
 | Qwen (Alibaba Cloud Model Studio) | a Model Studio API key for the international region | `qwen3.7-plus` |
 
-At the end Ember asks whether to remember the choice, and separately whether to save the API key. Both default to no; the answer you gave stays visible on the next screen (`Save the key? answered n`). A yes writes them to `agent/.env`, which stays on your computer and is never committed. Run `Ember-Terminal.cmd --setup` (or `npm run dev -- --setup`), or type `/model` in the agent, to choose again.
+At the end Ember asks whether to remember the choice, and separately whether to save the API key. Both default to no; the answer you gave stays visible on the next screen (`Save the key? answered n`). A yes writes them to `agent/.env`, which stays on your computer and is never committed. Run `scripts\Ember-Terminal.cmd --setup` (or `npm run dev -- --setup`), or type `/model` in the agent, to choose again.
 
 Inside the agent:
 
@@ -172,8 +172,7 @@ agent/   TypeScript terminal agent (setup, /check, /review, /scan, providers, to
 llm/     Python: data converters, corpus, pre-training, fine-tuning, packaging, scoring, retrieval, a tiny GPT
 docs/    models, training, evaluation, data register, PC build guide
 pc/      one-click Windows build scripts (NVIDIA GPU)
-scripts/ the script behind Ember-Terminal.cmd
-Ember-Terminal.cmd, ember-terminal.sh   start the terminal agent (Windows, macOS/Linux)
+scripts/ start the terminal agent: Ember-Terminal.cmd (Windows, one double-click), ember-terminal.sh (macOS/Linux)
 ```
 
 ## License

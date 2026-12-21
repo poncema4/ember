@@ -20,7 +20,8 @@ def _sandbox(tmp_path: Path) -> dict:
     for f in ("Clean-Up.ps1", "Clean-Up.cmd"):
         shutil.copy(PC / f, repo / "pc" / f)
     files = ["repo/models/build/x/a.bin", "repo/output/ember/ember.q8_0.gguf", "repo/output/pro/ember-pro.Q4_K_M.gguf",
-             "repo/data/raw/d.json", "repo/.venv-pc/Lib/p.py", "lad/pip/Cache/c", "lad/ember/one-build-at-a-time.lock",
+             "repo/data/raw/d.json", "repo/.venv-pc/Lib/p.py", "repo/llm/.venv/Lib/q.py", "repo/agent/node_modules/m/i.js",
+             "repo/llm/ember/keep.py", "lad/pip/Cache/c", "lad/ember/one-build-at-a-time.lock",
              "home/.cache/huggingface/hub/models--Qwen--Qwen3.5-2B/w",
              "home/.cache/huggingface/hub/kernels--kernels-community--fla/k",
              "home/.cache/huggingface/hub/models--someone--else/w"]
@@ -52,12 +53,14 @@ def test_one_answer_removes_everything_but_unrelated_caches(tmp_path):
     out = _run(sb, "y\ny\nn\n\n")  # remove the not-uploaded pro anyway, free it all, keep the scripts folder
     assert "ember       built, on GitHub Releases" in out
     assert "ember-pro   built, NOT on GitHub Releases yet" in out
-    for gone in ("repo/models", "repo/output", "repo/data", "repo/.venv-pc", "lad/pip/Cache", "lad/ember",
+    for gone in ("repo/models", "repo/output", "repo/data", "repo/.venv-pc", "repo/llm/.venv", "repo/agent/node_modules",
+                 "lad/pip/Cache", "lad/ember",
                  "home/.cache/huggingface/hub/models--Qwen--Qwen3.5-2B",
                  "home/.cache/huggingface/hub/kernels--kernels-community--fla"):
         assert not (tmp_path / gone).exists(), gone
     assert (tmp_path / "home/.cache/huggingface/hub/models--someone--else/w").exists()
     assert (sb["repo"] / "pc" / "Clean-Up.ps1").exists()
+    assert (sb["repo"] / "llm" / "ember" / "keep.py").exists(), "source code is never removed"
     calls = sb["log"].read_text()
     assert "ollama rm ember-pro" in calls and "qwen" not in calls.split("ollama list", 1)[1]
 

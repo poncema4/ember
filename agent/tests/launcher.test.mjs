@@ -1,4 +1,4 @@
-// Ember-Terminal.cmd's script (scripts/Ember-Terminal.ps1) and ember-terminal.sh in a sandbox: a copied repo
+// scripts/Ember-Terminal.cmd's script (scripts/Ember-Terminal.ps1) and scripts/ember-terminal.sh in a sandbox: a copied repo
 // folder and FAKE node, npm, ollama and winget passed by full path (never found through PATH), so a test can
 // never install anything, reach the real Ollama models or run the real agent.
 
@@ -89,7 +89,7 @@ const win = { skip: isWin ? false : "Windows PowerShell only" };
 test("PowerShell 5.1 parses the launcher without errors, and it is ASCII only", win, () => {
   const file = path.join(ROOT, "scripts", "Ember-Terminal.ps1");
   assert.ok(/^[\x00-\x7f]*$/.test(fs.readFileSync(file, "latin1")), "non-ASCII character in the .ps1");
-  assert.ok(/^[\x00-\x7f]*$/.test(fs.readFileSync(path.join(ROOT, "Ember-Terminal.cmd"), "latin1")));
+  assert.ok(/^[\x00-\x7f]*$/.test(fs.readFileSync(path.join(ROOT, "scripts", "Ember-Terminal.cmd"), "latin1")));
   const ps =
     "$t=$null;$e=$null;[void][System.Management.Automation.Language.Parser]::ParseFile($env:EMBER_PS1,[ref]$t,[ref]$e);" +
     "if($e.Count){$e|ForEach-Object{Write-Output $_.Message};exit 1};Write-Output $PSVersionTable.PSVersion.Major";
@@ -194,7 +194,8 @@ function shSandbox({ node = "v24.1.0", ollama = true } = {}) {
   const tmp = mkSandbox("ember-launch-sh-");
   const repo = path.join(tmp, "repo");
   fs.mkdirSync(path.join(repo, "agent"), { recursive: true });
-  fs.copyFileSync(path.join(ROOT, "ember-terminal.sh"), path.join(repo, "ember-terminal.sh"));
+  fs.mkdirSync(path.join(repo, "scripts"), { recursive: true });
+  fs.copyFileSync(path.join(ROOT, "scripts", "ember-terminal.sh"), path.join(repo, "scripts", "ember-terminal.sh"));
   fs.writeFileSync(path.join(repo, "agent", "package.json"), '{"name":"x","engines":{"node":">=22"}}');
   fs.writeFileSync(path.join(repo, "agent", "package-lock.json"), '{"lockfileVersion":3}');
   const bin = path.join(tmp, "bin");
@@ -220,7 +221,7 @@ function shSandbox({ node = "v24.1.0", ollama = true } = {}) {
 }
 
 function runSh(sb, ...args) {
-  const r = spawnSync(SH, [toSh(path.join(sb.repo, "ember-terminal.sh")), ...args], {
+  const r = spawnSync(SH, [toSh(path.join(sb.repo, "scripts", "ember-terminal.sh")), ...args], {
     encoding: "utf8", cwd: sb.tmp, env: sb.env, timeout: 60_000,
   });
   const calls = fs.existsSync(sb.log) ? fs.readFileSync(sb.log, "utf8") : "";
