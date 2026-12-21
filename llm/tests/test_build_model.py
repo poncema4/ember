@@ -264,3 +264,50 @@ def test_plain_failure_hides_the_traceback_but_logs_it(tmp_path):
         msg = bm.plain_failure(e, log)
     assert "network problem" in msg and "Run the same script again" in msg and "Traceback" not in msg
     assert "Traceback" in log.read_text(encoding="utf-8")
+
+
+def test_build_lock_allows_one_build_at_a_time(tmp_path):
+    import subprocess
+    import sys
+    from ember.build_model import BuildLock
+
+    path = tmp_path / "one.lock"
+    first = BuildLock(path)
+    assert first.acquire()
+    # Same process, second handle: refused.
+    assert not BuildLock(path).acquire()
+    # Another process: refused too (this is the real case, two build windows).
+    code = ("import sys; from pathlib import Path; from ember.build_model import BuildLock; "
+            "sys.exit(0 if BuildLock(Path(sys.argv[1])).acquire() else 7)")
+    assert subprocess.run([sys.executable, "-c", code, str(path)], cwd=Path(__file__).resolve().parents[1]).returncode == 7
+    first.release()
+    second = BuildLock(path)
+    assert second.acquire()
+    second.release()
+
+
+def test_build_lock_is_released_when_the_process_dies(tmp_path):
+    import subprocess
+    import sys
+    from ember.build_model import BuildLock
+
+    path = tmp_path / "one.lock"
+    # A process takes the lock and exits without releasing it (like a closed window).
+    code = "import sys; from pathlib import Path; from ember.build_model import BuildLock; BuildLock(Path(sys.argv[1])).acquire(); sys.exit(0)"
+    subprocess.run([sys.executable, "-c", code, str(path)], cwd=Path(__file__).resolve().parents[1], check=True)
+    lock = BuildLock(path)
+    assert lock.acquire()
+    lock.release()
+
+
+def test_second_build_exits_with_a_clear_message(tmp_path, monkeypatch, capsys):
+    from ember import build_model
+
+    monkeypatch.setattr(build_model, "build_lock_path", lambda: tmp_path / "one.lock")
+    held = build_model.BuildLock(tmp_path / "one.lock")
+    assert held.acquire()
+    try:
+        assert build_model.main(["--size", "mini", "--output", str(tmp_path / "out")]) == 3
+        assert "Another Ember build is already running" in capsys.readouterr().err
+    finally:
+        held.release()
