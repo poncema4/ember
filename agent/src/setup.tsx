@@ -55,7 +55,9 @@ import {
   type SetupResult,
 } from "./setupLogic.js";
 import { stripControl as clean } from "./sanitize.js";
-import { flame, glyph, productName, theme } from "./theme.js";
+import { glyph, productName, theme } from "./theme.js";
+import { joinFit } from "./textLayout.js";
+import { Card, FlameBox, Rich, Within, useColumns, useWidth } from "./ui.js";
 
 type Hosted = Exclude<ChoiceId, "local">;
 
@@ -121,34 +123,41 @@ type Screen =
 
 function Banner() {
   return (
-    <Box borderStyle="round" borderColor={theme.smoke} paddingX={1} marginBottom={1}>
-      <Box marginRight={2}>
-        <Text color={theme.ember}>{flame}</Text>
-      </Box>
-      <Box flexDirection="column" justifyContent="center">
-        <Text bold color={theme.glow}>
-          {productName} setup
-        </Text>
-        <Text color={theme.ash}>Pick the model Ember runs on. You can change it later with --setup or /model.</Text>
-      </Box>
-    </Box>
+    <Card borderColor={theme.smoke} marginBottom={1}>
+      <FlameBox>
+        <Rich segs={[{ text: `${productName} setup`, bold: true, color: theme.glow }]} />
+        <Rich segs={[{ text: "Pick the model Ember runs on. You can change it later with --setup or /model.", color: theme.ash }]} />
+      </FlameBox>
+    </Card>
   );
 }
 
-function Title({ children }: { children: React.ReactNode }) {
+// Every line of text on these screens wraps itself to the width it has (see ui.tsx), so a long
+// path, URL or model note never runs past the edge or loses its color on the second line.
+function Title({ text }: { text: string }) {
+  return <Rich segs={[{ text, bold: true, color: theme.glow }]} />;
+}
+
+function Say({ text, color = theme.ash }: { text: string; color?: string }) {
+  return <Rich segs={[{ text, color }]} />;
+}
+
+function Hint({ text }: { text: string }) {
+  const width = useWidth();
+  // Footers like "Esc goes back · Ctrl+C quits setup" break between their parts, never inside one.
   return (
-    <Text bold color={theme.glow}>
-      {children}
-    </Text>
+    <>
+      {joinFit(text.split(" · "), " · ", width).map((line) => (
+        <Text key={line} color={theme.ash}>
+          {line}
+        </Text>
+      ))}
+    </>
   );
-}
-
-function Hint({ children }: { children: React.ReactNode }) {
-  return <Text color={theme.smoke}>{children}</Text>;
 }
 
 function ErrorLine({ text }: { text?: string | undefined }) {
-  return text ? <Text color={theme.unsafe}>{clean(text)}</Text> : null;
+  return text ? <Rich prefix={[{ text: `${glyph.error} `, color: theme.unsafe, bold: true }]} segs={[{ text: clean(text), color: theme.unsafe }]} /> : null;
 }
 
 type Item = { label: string; note?: string };
@@ -165,15 +174,24 @@ function SelectList({ items, onSelect, initial = 0 }: { items: Item[]; onSelect:
   const width = String(items.length).length;
   return (
     <Box flexDirection="column" marginTop={1}>
-      {items.map((item, i) => (
-        <Text key={`${item.label}-${i}`}>
-          <Text color={i === index ? theme.ember : theme.smoke}>{i === index ? glyph.prompt : "  "}</Text>
-          <Text color={i === index ? theme.assistant : theme.ash} bold={i === index}>
-            {String(i + 1).padStart(width)}. {clean(item.label)}
-          </Text>
-          {item.note ? <Text color={theme.ash}> · {clean(item.note)}</Text> : null}
-        </Text>
-      ))}
+      {items.map((item, i) => {
+        const on = i === index;
+        // The cursor and number are a prefix: a wrapped note lines up under the label, not the number.
+        return (
+          <Rich
+            key={`${item.label}-${i}`}
+            prefix={[
+              { text: on ? glyph.prompt : "  ", color: theme.ember, bold: on },
+              { text: `${String(i + 1).padStart(width)}. `, color: on ? undefined : theme.ash, bold: on },
+            ]}
+            segs={[
+              // The selected entry uses the terminal's own text color, readable on any background.
+              { text: clean(item.label), color: on ? undefined : theme.ash, bold: on },
+              ...(item.note ? [{ text: ` · ${clean(item.note)}`, color: theme.ash }] : []),
+            ]}
+          />
+        );
+      })}
     </Box>
   );
 }
@@ -201,12 +219,14 @@ function YesNo({ question, onAnswer }: { question: string; onAnswer: (yes: boole
   });
   return (
     <Box marginTop={1}>
-      <Text>
-        <Text color={theme.assistant}>{question}</Text>
-        <Text color={theme.glow}> [y/N]</Text>
-        {typed ? <Text color={theme.ember}> {clean(typed)}</Text> : null}
-        <Text color={theme.ember}>▌</Text>
-      </Text>
+      <Rich
+        segs={[
+          { text: question },
+          { text: " [y/N] ", bold: true, color: theme.glow },
+          ...(typed ? [{ text: clean(typed), bold: true, color: theme.ember }] : []),
+          { text: "▌", color: theme.ember },
+        ]}
+      />
     </Box>
   );
 }
@@ -247,6 +267,7 @@ function Wizard({ options, onDone }: { options: SetupOptions; onDone: (r: SetupR
   const [progress, setProgress] = useState<PullProgress | null>(null);
   // The last y/N answer, shown dimmed on the screen that follows it ("Save the key? answered y").
   const [answered, setAnswered] = useState<string | null>(null);
+  const columns = useColumns();
   const pullAbort = useRef<AbortController | null>(null);
   const advice = useRef<DeviceAdvice | null>(null);
   const published = useRef<PublishedEmber | null>(null);
@@ -452,7 +473,7 @@ function Wizard({ options, onDone }: { options: SetupOptions; onDone: (r: SetupR
       footer = `↑/↓ or a number${PROVIDER_CHOICES.length >= 10 ? " (0 picks 10)" : ""}, then Enter · Esc quits`;
       body = (
         <>
-          <Title>Which model do you want Ember to use?</Title>
+          <Title text="Which model do you want Ember to use?" />
           <SelectList
             items={PROVIDER_CHOICES.map((c, i) => ({ label: c.label, note: i === 0 ? `${c.hint} (default)` : c.hint }))}
             onSelect={(i) => {
@@ -470,8 +491,8 @@ function Wizard({ options, onDone }: { options: SetupOptions; onDone: (r: SetupR
       const example = "http://localhost:1234/v1";
       body = (
         <>
-          <Title>Which server?</Title>
-          <Text color={theme.ash}>Type the address of the OpenAI-compatible server, for example {example} (LM Studio).</Text>
+          <Title text="Which server?" />
+          <Say text={`Type the address of the OpenAI-compatible server, for example ${example} (LM Studio).`} />
           <ErrorLine text={screen.error} />
           <Prompt
             value={text}
@@ -510,12 +531,12 @@ function Wizard({ options, onDone }: { options: SetupOptions; onDone: (r: SetupR
       const keyVar = keyVarOf({ provider, preset: screen.choice, ...(server ? { baseURL: server } : {}) });
       body = (
         <>
-          <Title>{c.id === "custom" ? `Paste the API key for ${clean(server ?? "")}` : `Paste your ${c.label} API key`}</Title>
-          {c.keyHelpUrl && !keyOptional ? <Text color={theme.ash}>Get one at {c.keyHelpUrl}</Text> : null}
-          {keyVar && !keyOptional ? <Text color={theme.ash}>Ember reads it from {keyVar}.</Text> : null}
-          {saved ? <Text color={theme.ash}>Press Enter to use the key already saved ({maskKey(saved)}).</Text> : null}
-          {keyOptional ? <Text color={theme.ash}>This server is on your computer, so a key is optional. Press Enter to skip.</Text> : null}
-          <Text color={theme.ash}>The key is hidden while you type and is not saved unless you say so.</Text>
+          <Title text={c.id === "custom" ? `Paste the API key for ${clean(server ?? "")}` : `Paste your ${c.label} API key`} />
+          {c.keyHelpUrl && !keyOptional ? <Say text={`Get one at ${c.keyHelpUrl}`} /> : null}
+          {keyVar && !keyOptional ? <Say text={`Ember reads it from ${keyVar}.`} /> : null}
+          {saved ? <Say text={`Press Enter to use the key already saved (${maskKey(saved)}).`} /> : null}
+          {keyOptional ? <Say text="This server is on your computer, so a key is optional. Press Enter to skip." /> : null}
+          <Say text="The key is hidden while you type and is not saved unless you say so." />
           <ErrorLine text={screen.error} />
           <Prompt
             value={text}
@@ -561,8 +582,8 @@ function Wizard({ options, onDone }: { options: SetupOptions; onDone: (r: SetupR
       const s = screen;
       body = (
         <>
-          <Text color={theme.safe}>{screen.key ? "Key accepted." : "No key needed for a local server."}</Text>
-          <Title>Which model?</Title>
+          <Say color={theme.safe} text={screen.key ? "Key accepted." : "No key needed for a local server."} />
+          <Title text="Which model?" />
           <SelectList
             items={[
               ...suggestions.map((m) => ({ label: m, ...(m === c.defaultModel ? { note: "default" } : {}) })),
@@ -590,7 +611,7 @@ function Wizard({ options, onDone }: { options: SetupOptions; onDone: (r: SetupR
       const s = screen;
       body = (
         <>
-          <Title>{s.prompt}</Title>
+          <Title text={s.prompt} />
           <Prompt value={text} onChange={setText} onSubmit={(v) => v.trim() && s.next(v.trim())} />
         </>
       );
@@ -602,11 +623,10 @@ function Wizard({ options, onDone }: { options: SetupOptions; onDone: (r: SetupR
       const keyVar = keyVarOf(r);
       body = (
         <>
-          <Title>Save your key for next time?</Title>
-          <Text color={theme.ash}>
-            It would go in {options.envPath} as {keyVar} ({maskKey(r.apiKey ?? "")}). That file stays on this
-            computer and is never committed to git. Say no to be asked again next time.
-          </Text>
+          <Title text="Save your key for next time?" />
+          <Say
+            text={`It would go in ${options.envPath} as ${keyVar} (${maskKey(r.apiKey ?? "")}). That file stays on this computer and is never committed to git. Say no to be asked again next time.`}
+          />
           {ask("Save the key?", (yes) => go({ name: "saveChoice", result: { ...r, saveKey: yes } }))}
         </>
       );
@@ -617,12 +637,8 @@ function Wizard({ options, onDone }: { options: SetupOptions; onDone: (r: SetupR
       const r = screen.result;
       body = (
         <>
-          <Title>
-            Ready: {choiceOf(r).id === "custom" ? clean(r.baseURL ?? "") : choiceOf(r).label} · {clean(r.model)}
-          </Title>
-          <Text color={theme.ash}>
-            Remember this choice in {options.envPath} so Ember starts with it next time? Say no to use it for this run only.
-          </Text>
+          <Title text={`Ready: ${choiceOf(r).id === "custom" ? clean(r.baseURL ?? "") : choiceOf(r).label} · ${clean(r.model)}`} />
+          <Say text={`Remember this choice in ${options.envPath} so Ember starts with it next time? Say no to use it for this run only.`} />
           {ask("Remember this choice?", (yes) => finish({ ...r, saveChoice: yes }))}
         </>
       );
@@ -642,14 +658,12 @@ function Wizard({ options, onDone }: { options: SetupOptions; onDone: (r: SetupR
       footer = "r retries · Esc goes back · Ctrl+C quits setup";
       body = (
         <>
-          <Title>Ollama is not running on this computer</Title>
-          <Text color={theme.ash}>Local models run through Ollama, a free app. To get it going:</Text>
-          <Text color={theme.assistant}>  1. Install it from {OLLAMA_DOWNLOAD_URL}</Text>
-          <Text color={theme.assistant}>  2. Start it (open the Ollama app, or run `ollama serve`)</Text>
-          <Text color={theme.assistant}>  3. Come back here and press r</Text>
-          <Hint>
-            Tried {clean(ollamaBase)} ({clean(screen.message)}). Set OLLAMA_BASE_URL in agent/.env if Ollama runs elsewhere.
-          </Hint>
+          <Title text="Ollama is not running on this computer" />
+          <Say text="Local models run through Ollama, a free app. To get it going:" />
+          <Rich prefix={[{ text: "  1. " }]} segs={`Install it from ${OLLAMA_DOWNLOAD_URL}`} />
+          <Rich prefix={[{ text: "  2. " }]} segs="Start it (open the Ollama app, or run `ollama serve`)" />
+          <Rich prefix={[{ text: "  3. " }]} segs="Come back here and press r" />
+          <Say text={`Tried ${clean(ollamaBase)} (${clean(screen.message)}). Set OLLAMA_BASE_URL in agent/.env if Ollama runs elsewhere.`} />
           <RetryKey onRetry={() => go({ name: "ollamaCheck" })} />
         </>
       );
@@ -659,16 +673,14 @@ function Wizard({ options, onDone }: { options: SetupOptions; onDone: (r: SetupR
       const s = screen;
       body = (
         <>
-          <Title>Which local model?</Title>
-          {advice.current ? <Text color={theme.glow}>{clean(advice.current.summary)}</Text> : null}
-          {advice.current?.hint ? <Text color={theme.ash}>{clean(advice.current.hint)}</Text> : null}
+          <Title text="Which local model?" />
+          {advice.current ? <Say color={theme.glow} text={clean(advice.current.summary)} /> : null}
+          {advice.current?.hint ? <Say text={clean(advice.current.hint)} /> : null}
           {listNotes.current.map((line) => (
-            <Text key={line} color={theme.ash}>
-              {clean(line)}
-            </Text>
+            <Say key={line} text={clean(line)} />
           ))}
-          <Text color={theme.ash}>Installed models start right away. Others need a download first (you will be asked).</Text>
-          {s.notice ? <Text color={theme.glow}>{clean(s.notice)}</Text> : null}
+          <Say text="Installed models start right away. Others need a download first (you will be asked)." />
+          {s.notice ? <Say color={theme.glow} text={clean(s.notice)} /> : null}
           <ErrorLine text={s.error} />
           <SelectList
             initial={Math.max(0, s.options.findIndex((o) => o.recommended))}
@@ -702,8 +714,8 @@ function Wizard({ options, onDone }: { options: SetupOptions; onDone: (r: SetupR
         const question = `Download ${clean(s.update.tag)} (${releaseSize(s.model, s.update)}) from GitHub and replace the installed ${clean(s.model)}?`;
         body = (
           <>
-            <Title>A newer {clean(s.model)} is available</Title>
-            <Text color={theme.ash}>Say no to keep using the installed one.</Text>
+            <Title text={`A newer ${clean(s.model)} is available`} />
+            <Say text="Say no to keep using the installed one." />
             {ask(question, (yes) => (yes ? go({ name: "pulling", model: s.model, options: s.options }) : chooseLocal(s.model)))}
           </>
         );
@@ -715,7 +727,7 @@ function Wizard({ options, onDone }: { options: SetupOptions; onDone: (r: SetupR
         : `Download ${clean(s.model)} (${knownModelSize(s.model)})?`;
       body = (
         <>
-          <Title>{clean(s.model)} is not on this computer yet</Title>
+          <Title text={`${clean(s.model)} is not on this computer yet`} />
           {ask(question, (yes) =>
             yes
               ? go({ name: "pulling", model: s.model, options: s.options })
@@ -731,17 +743,16 @@ function Wizard({ options, onDone }: { options: SetupOptions; onDone: (r: SetupR
       const pct = progress ? pullPercent(progress) : null;
       body = (
         <>
-          <Title>Downloading {clean(screen.model)}</Title>
-          <Text color={theme.ash}>{clean(progress?.status ?? "") || "starting…"}</Text>
+          <Title text={`Downloading ${clean(screen.model)}`} />
+          <Say text={clean(progress?.status ?? "") || "starting…"} />
           {pct !== null && progress ? (
-            <Text>
-              <Text color={theme.ember}>{progressBar(pct)}</Text>
-              <Text color={theme.glow}> {pct}%</Text>
-              <Text color={theme.ash}>
-                {"  "}
-                {formatBytes(progress.completed ?? 0)} / {formatBytes(progress.total ?? 0)}
-              </Text>
-            </Text>
+            <Rich
+              segs={[
+                { text: progressBar(pct), color: theme.ember },
+                { text: ` ${pct}%`, bold: true, color: theme.glow },
+                { text: `  ${formatBytes(progress.completed ?? 0)} / ${formatBytes(progress.total ?? 0)}`, color: theme.ash },
+              ]}
+            />
           ) : null}
         </>
       );
@@ -751,18 +762,20 @@ function Wizard({ options, onDone }: { options: SetupOptions; onDone: (r: SetupR
 
   return (
     <Box flexDirection="column" paddingX={1}>
-      <Banner />
-      {answered ? (
-        <Box marginBottom={1}>
-          <Hint>{clean(answered)}</Hint>
-        </Box>
-      ) : null}
-      {body}
-      {footer ? (
-        <Box marginTop={1}>
-          <Hint>{footer}</Hint>
-        </Box>
-      ) : null}
+      <Within width={Math.max(1, columns - 2)}>
+        <Banner />
+        {answered ? (
+          <Box marginBottom={1}>
+            <Say text={clean(answered)} />
+          </Box>
+        ) : null}
+        {body}
+        {footer ? (
+          <Box marginTop={1} flexDirection="column">
+            <Hint text={footer} />
+          </Box>
+        ) : null}
+      </Within>
     </Box>
   );
 }

@@ -314,7 +314,7 @@ A file or folder outside the workspace is read only after you agree. Ember shows
 | `fix: ...` | What to change |
 | `MITRE CWE-89: ...` and `MITRE mitigation: ...` | For a CWE finding only, and only when the CWE notes are on this computer ([Reference notes for /explain](#reference-notes-for-explain)). These come from MITRE's CWE list, not from the model |
 
-A SAFE card with `0 findings` means the model found nothing.
+A SAFE card with `no findings` means the model found nothing.
 
 ### /check: an agent security check
 
@@ -486,13 +486,14 @@ Saves the last verdict card or table as a Markdown report in the workspace, name
 |---|---|
 | `/model` | Opens setup again to pick another provider or model. Cancel it to keep the current one |
 | `/tools` | Lists the tools the model can use in chat: `list_files`, `read_file`, `search_text`, `write_file` and `run_shell` |
-| `/help` | Lists the commands |
+| `/help` | Lists every command in groups (security checks, reference, results, settings, session) with one line on what each is for |
+| `/help <command>` | Explains one command: what it does, when to use it, the exact syntax and arguments, an example, what the answer looks like, and notes such as the y/N question for paths outside the workspace. The slash is optional: `/help review` and `/help /review` are the same. An unknown name lists the commands |
 | `/clear` | Starts a new conversation |
 | `/exit` | Quits (so does Esc) |
 
 ### Plain chat
 
-Anything that is not a command is a normal conversation, and the model can list, read and search files in the workspace. Writing a file or running a command always shows you the exact action first and asks `Allow? [y/N]`; only `y` allows it. Commands stop after 60 seconds.
+Anything that is not a command is a normal conversation (a mistyped command such as `/frobnicate` is not sent to the model; Ember says it is unknown), and the model can list, read and search files in the workspace. Writing a file or running a command always shows you the exact action first and asks `Allow? [y/N]`; only `y` allows it. Commands stop after 60 seconds.
 
 Ember sizes are trained for security checks, not general chat. After your first chat message on an Ember size, Ember suggests switching to a general model with `/model` (for example `qwen3.5:2b`) for everyday questions or code style.
 
