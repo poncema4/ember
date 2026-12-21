@@ -71,8 +71,10 @@ Ember works on the files of its workspace, the `agent` folder; start it with `--
 | `/mode quick` or `/mode deep` | Quick answers (the default), or Deep: the model thinks first, slower and more careful |
 | `/model` | Pick another provider or model |
 | `/tools` | List the tools the model can use |
-| `/clear`, `/help`, `/exit` | New conversation, help, quit (Esc also quits) |
-| anything else | A normal conversation; the model can read, list and search files in the folder |
+| `/help` | Every command, grouped, with what it is for |
+| `/help <command>` | One command in detail: what it does, when to use it, syntax, an example, the answer you get and notes (for example `/help review` or `/help /scan`) |
+| `/clear`, `/exit` | New conversation, quit (Esc also quits) |
+| anything else | A normal conversation; the model can read, list and search files in the folder. A mistyped command such as `/frobnicate` is not sent to the model: Ember says it is unknown |
 
 **Paths.** `/review`, `/scan` and `/check-config` take a path relative to the workspace or an absolute path anywhere (for example `C:\Users\you\Desktop\app.py`). Put quotes around a path with spaces. A file or folder outside the workspace is only read after you answer `y` to "Read a file outside the workspace?" (or "Scan a folder outside the workspace?"), which shows the full path; nothing at that path is touched before you answer. Network (UNC) and device paths such as `\\server\share\app.py` are refused: local paths only. Files over the size limit (60,000 characters) and binary files are refused; UTF-8 and UTF-16 text files (with a byte-order mark) are read.
 

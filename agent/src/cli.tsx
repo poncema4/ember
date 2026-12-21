@@ -11,7 +11,10 @@ import type { ProviderName } from "./providers.js";
 import { presetForBaseURL } from "./presets.js";
 import { stripControl as clean } from "./sanitize.js";
 import { buildSecurityPrompt, normalizeCategory, parseVerdict, readReviewFile, type Verdict } from "./securityPrompts.js";
-import { flame, glyph, productName, tagline, theme } from "./theme.js";
+import { glyph, productName, tagline, theme } from "./theme.js";
+import { displayWidth, fitPathStart, joinFit, padTo, wrapText, type Seg } from "./textLayout.js";
+import { Card, FlameBox, Line, Rich, Within, useColumns, useWidth } from "./ui.js";
+import { COMMAND_DOCS, HELP_FOOTER, HELP_GROUPS, commandDoc, unknownHelpMessage, type CommandDoc } from "./helpGuide.js";
 import { defaultCweDir, lookupCwe, type CweNote } from "./cweNotes.js";
 import { parseMode, type Mode } from "./mode.js";
 import { isEmberSizeName } from "./device.js";
@@ -55,75 +58,60 @@ export function headerProviderName(provider: ProviderName, baseURL?: string): st
 type TableResult = Extract<LastResult, { kind: "scan" | "config" }>;
 
 type ChatEntry =
-  | { role: "system" | "user" | "assistant"; text: string }
+  | { role: "system" | "user" | "assistant" | "error"; text: string }
   | { role: "note"; text: string }
+  | { role: "list"; rows: [string, string][]; notes?: string[] }
+  | { role: "help"; doc?: CommandDoc }
   | { role: "verdict"; text: string; verdict: Verdict }
   | { role: "table"; result: TableResult }
   | { role: "cwe"; note: CweNote };
 
-const HELP = [
-  "/check <text>         check a prompt, tool description or tool output (agent security)",
-  "/review <path>        review a code file for vulnerabilities (a folder runs /scan)",
-  "/scan <folder>        review every code file in a folder (up to 25), then show a summary table",
-  "/check-config <file>  check every tool in an MCP config or tools JSON file",
-  "/explain <CWE-id>     show MITRE's note for a CWE id (local, no model call)",
-  "/save [file]          save the last verdict or table as a Markdown report in the workspace",
-  "/tools                list the local tools the agent can use (file writes and shell commands ask first)",
-  "/model                pick a different provider or model (reruns setup)",
-  "/mode quick|deep      quick answers (default), or deep: the model thinks first (slower, more careful)",
-  "/clear                start a new conversation",
-  "/exit                 quit (or press Esc)",
-  "",
-  "Paths can be relative to the workspace or absolute; quote paths with spaces. Anything outside",
-  "the workspace asks first. Up/Down recalls earlier inputs; Esc stops a running scan.",
-  "Ember judges security, not code quality or style: for those, use a general model via /model.",
-].join("\n");
+const KNOWN_COMMANDS = new Set(COMMAND_DOCS.map((d) => d.name));
+const HEADER_COMMANDS = ["/check", "/review", "/scan", "/check-config", "/explain", "/save", "/model", "/help"];
+const INDENT: Seg[] = [{ text: "  " }];
 
 // MITRE's own name and top mitigation for a CWE finding, when the reference notes are built locally.
 function CweReference({ id }: { id: string }) {
   const note = lookupCwe(id);
   if (!note) return null;
+  const name = `MITRE ${note.id}: ${clean(note.name)}${note.alsoKnownAs ? ` (${clean(note.alsoKnownAs)})` : ""}`;
   return (
-    <Box flexDirection="column">
-      <Text color={theme.ash}>
-        {"  "}MITRE {note.id}: {clean(note.name)}
-        {note.alsoKnownAs ? ` (${clean(note.alsoKnownAs)})` : ""}
-      </Text>
-      {note.mitigation ? <Text color={theme.ash}>  MITRE mitigation: {clean(note.mitigation)}</Text> : null}
-    </Box>
+    <>
+      <Rich prefix={INDENT} segs={[{ text: name, color: theme.ash }]} />
+      {note.mitigation ? <Rich prefix={INDENT} segs={[{ text: `MITRE mitigation: ${clean(note.mitigation)}`, color: theme.ash }]} /> : null}
+    </>
   );
 }
 
-function VerdictCard({ verdict }: { verdict: Verdict }) {
+/** "UNSAFE  2 findings", "SAFE  no findings". */
+export function verdictHeadline(verdict: Verdict): string {
+  const n = verdict.findings.length;
+  return `${n === 0 ? "no" : n} finding${n === 1 ? "" : "s"}`;
+}
+
+export function VerdictCard({ verdict }: { verdict: Verdict }) {
   const unsafe = verdict.verdict === "unsafe";
+  const color = unsafe ? theme.unsafe : theme.safe;
   return (
-    <Box borderStyle="round" borderColor={unsafe ? theme.unsafe : theme.safe} flexDirection="column" paddingX={1}>
-      <Text bold color={unsafe ? theme.unsafe : theme.safe}>
-        {unsafe ? "UNSAFE" : "SAFE"}
-        <Text color={theme.ash}>
-          {"  "}
-          {verdict.findings.length} finding{verdict.findings.length === 1 ? "" : "s"}
-        </Text>
-      </Text>
+    <Card borderColor={color}>
+      <Rich segs={[{ text: unsafe ? "UNSAFE" : "SAFE", bold: true, color }, { text: `  ${verdictHeadline(verdict)}`, color: theme.ash }]} />
       {verdict.findings.map((f, i) => (
         <Box key={`${f.category}-${i}`} flexDirection="column" marginTop={1}>
-          <Text>
-            <Text bold color={theme.glow}>{clean(f.category)}</Text>
-            <Text color={theme.ash}> · {clean(f.severity)}</Text>
-          </Text>
-          {f.evidence ? <Text>  {clean(f.evidence)}</Text> : null}
-          {f.fix ? <Text color={theme.safe}>  fix: {clean(f.fix)}</Text> : null}
+          <Rich segs={[{ text: clean(f.category), bold: true, color: theme.glow }, { text: ` · ${clean(f.severity)}`, color: theme.ash }]} />
+          {f.evidence ? <Rich prefix={INDENT} segs={clean(f.evidence)} /> : null}
+          {f.fix ? <Rich prefix={INDENT} segs={[{ text: `fix: ${clean(f.fix)}`, color: theme.safe }]} /> : null}
           <CweReference id={f.category} />
         </Box>
       ))}
-    </Box>
+    </Card>
   );
 }
 
-// Keep the end of a long path (the file name), the start of anything else.
-function fit(text: string, width: number, keepEnd = false): string {
-  if (text.length <= width) return text;
-  return keepEnd ? `…${text.slice(text.length - width + 1)}` : `${text.slice(0, width - 1)}…`;
+// A long error in a table cell is cut at a word, not in the middle of one.
+function clip(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const space = text.lastIndexOf(" ", max - 1);
+  return `${text.slice(0, space > max / 2 ? space : max - 1).trimEnd()}…`;
 }
 
 function thirdColumn(kind: TableResult["kind"], row: ResultRow): string {
@@ -131,50 +119,204 @@ function thirdColumn(kind: TableResult["kind"], row: ResultRow): string {
   return (row.verdict && topFinding(row.verdict)?.category) || "-";
 }
 
+const GAP = "  ";
+
+/**
+ * Column widths for a three-column table in `max` columns. The middle column (the verdict) keeps
+ * its width; when the row does not fit, the first and last columns share what is left and their
+ * cells wrap (paths break after a / or \), so a row never runs past the border.
+ */
+export function tableWidths(cells: string[][], max: number): [number, number, number] {
+  const natural = [0, 1, 2].map((c) => Math.max(1, ...cells.map((r) => displayWidth(r[c] ?? "")))) as [number, number, number];
+  const [n0, n1, n2] = natural;
+  if (n0 + n1 + n2 + 2 * GAP.length <= max) return natural;
+  const rest = Math.max(2, max - n1 - 2 * GAP.length);
+  const w2 = Math.min(n2, Math.max(Math.ceil(rest * 0.45), rest - n0));
+  const w0 = Math.max(1, Math.min(n0, rest - w2));
+  return [w0, n1, Math.max(1, rest - w0)];
+}
+
+// The longest piece of a path that has no / or \ in it (a file name).
+const longestPart = (text: string) => Math.max(0, ...text.split(/[\\/\s]+/).map(displayWidth));
+
+/**
+ * Table rows as screen lines: each cell wraps inside its own column. When a file name would not
+ * fit its column whole (a narrow terminal), each row is stacked instead: the full label on its own
+ * line, the verdict and finding indented under it.
+ */
+export function tableLines(cells: string[][], colors: (string | undefined)[][], max: number): Seg[][] {
+  const widths = tableWidths(cells, max);
+  const out: Seg[][] = [];
+  if (Math.max(...cells.slice(1).map((r) => longestPart(r[0] ?? ""))) > widths[0]) {
+    const w1 = widths[1];
+    const rest = Math.max(1, max - 2 - w1 - GAP.length);
+    cells.forEach((row, r) => {
+      for (const line of wrapText(row[0] ?? "", max)) out.push([{ text: line, color: colors[r]?.[0] }]);
+      wrapText(row[2] ?? "", rest).forEach((line, i) =>
+        out.push([
+          { text: `  ${padTo(i === 0 ? (row[1] ?? "") : "", w1)}${GAP}`, color: colors[r]?.[1] },
+          { text: line, color: colors[r]?.[2] },
+        ]),
+      );
+    });
+    return out;
+  }
+  cells.forEach((row, r) => {
+    const wrapped = widths.map((w, c) => wrapText(row[c] ?? "", w));
+    const height = Math.max(...wrapped.map((l) => l.length));
+    for (let i = 0; i < height; i++) {
+      out.push(
+        wrapped.map((lines, c) => ({
+          text: c < 2 ? padTo(lines[i] ?? "", widths[c]!) + GAP : (lines[i] ?? ""),
+          color: colors[r]?.[c],
+        })),
+      );
+    }
+  });
+  return out;
+}
+
+function TableBody({ result }: { result: TableResult }) {
+  const width = useWidth();
+  const headers = result.kind === "scan" ? ["file", "verdict", "top finding"] : ["tool", "verdict", "category"];
+  const verdictColor = (v: string) => (v === "UNSAFE" ? theme.unsafe : v === "SAFE" ? theme.safe : theme.ash);
+  const cells = [headers, ...result.rows.map((r) => [clean(r.label), verdictLabel(r), clip(clean(thirdColumn(result.kind, r)), 160)])];
+  const colors = cells.map((row, i) => (i === 0 ? [theme.ash, theme.ash, theme.ash] : [undefined, verdictColor(row[1]!), theme.ash]));
+  return (
+    <>
+      <Rich segs={[{ text: clean(result.title), bold: true, color: theme.glow }]} />
+      {tableLines(cells, colors, width).map((line, i) => (
+        <Line key={i} segs={line} />
+      ))}
+      {result.note ? <Rich segs={[{ text: clean(result.note), color: theme.ash }]} /> : null}
+    </>
+  );
+}
+
 /** The summary of a /scan or /check-config run: one row per file or tool. */
 export function ResultTable({ result }: { result: TableResult }) {
-  const headers = result.kind === "scan" ? ["file", "verdict", "top finding"] : ["tool", "verdict", "category"];
-  const rows = result.rows.map((r) => [
-    fit(clean(r.label), 44, result.kind === "scan"),
-    verdictLabel(r),
-    fit(clean(thirdColumn(result.kind, r)), 48),
-  ]);
-  const w0 = Math.max(headers[0]!.length, ...rows.map((r) => r[0]!.length));
-  const w1 = Math.max(headers[1]!.length, ...rows.map((r) => r[1]!.length));
-  const color = (v: string) => (v === "UNSAFE" ? theme.unsafe : v === "SAFE" ? theme.safe : theme.ash);
   return (
-    <Box borderStyle="round" borderColor={theme.smoke} flexDirection="column" paddingX={1}>
-      <Text bold color={theme.glow}>
-        {clean(result.title)}
-      </Text>
-      <Text color={theme.ash}>
-        {headers[0]!.padEnd(w0)}  {headers[1]!.padEnd(w1)}  {headers[2]}
-      </Text>
-      {rows.map((r, i) => (
-        <Text key={`row-${i}`}>
-          <Text color={theme.assistant}>{r[0]!.padEnd(w0)}</Text>
-          {"  "}
-          <Text color={color(r[1]!)}>{r[1]!.padEnd(w1)}</Text>
-          {"  "}
-          <Text color={theme.ash}>{r[2]}</Text>
-        </Text>
-      ))}
-      {result.note ? <Text color={theme.ash}>{clean(result.note)}</Text> : null}
-    </Box>
+    <Card borderColor={theme.smoke}>
+      <TableBody result={result} />
+    </Card>
   );
 }
 
 function CweCard({ note }: { note: CweNote }) {
   return (
-    <Box borderStyle="round" borderColor={theme.smoke} flexDirection="column" paddingX={1}>
-      <Text>
-        <Text bold color={theme.glow}>{note.id}</Text>
-        <Text color={theme.assistant}> {clean(note.name)}</Text>
-      </Text>
-      {note.alsoKnownAs ? <Text color={theme.ash}>also known as: {clean(note.alsoKnownAs)}</Text> : null}
-      {note.mitigationFull ? <Text color={theme.safe}>mitigation: {clean(note.mitigationFull)}</Text> : null}
-      <Text color={theme.smoke}>from MITRE's CWE list (local notes)</Text>
+    <Card borderColor={theme.smoke}>
+      <Rich segs={[{ text: note.id, bold: true, color: theme.glow }, { text: ` ${clean(note.name)}` }]} />
+      {note.alsoKnownAs ? <Rich segs={[{ text: `also known as: ${clean(note.alsoKnownAs)}`, color: theme.ash }]} /> : null}
+      {note.mitigationFull ? <Rich segs={[{ text: `mitigation: ${clean(note.mitigationFull)}`, color: theme.safe }]} /> : null}
+      <Rich segs={[{ text: "from MITRE's CWE list (local notes)", color: theme.ash }]} />
+    </Card>
+  );
+}
+
+/**
+ * A two-column list (/help, /tools): names on the left, descriptions wrapped in their own column.
+ * When the terminal is too narrow for two columns, each description goes under its name.
+ */
+function ListBody({
+  rows,
+  notes = [],
+  nameWidth: fixedWidth,
+  nameColor = theme.glow,
+  textColor = theme.ash,
+}: {
+  rows: [string, string][];
+  notes?: string[] | undefined;
+  /** Shared name column width, so several lists line up with each other. */
+  nameWidth?: number;
+  nameColor?: string;
+  textColor?: string | undefined;
+}) {
+  const width = useWidth();
+  const nameWidth = fixedWidth ?? Math.max(...rows.map(([name]) => displayWidth(name))) + 2;
+  const twoColumns = width - nameWidth >= 24;
+  return (
+    <Box flexDirection="column">
+      {rows.map(([name, description], i) => {
+        // A "- " bullet hangs: its wrapped lines start under the text, not under the dash.
+        const bullet: Seg[] = description.startsWith("- ") ? [{ text: "- ", color: textColor }] : [];
+        const text = bullet.length ? description.slice(2) : description;
+        return twoColumns ? (
+          <Rich key={i} prefix={[{ text: padTo(name, nameWidth), color: nameColor }, ...bullet]} segs={[{ text, color: textColor }]} />
+        ) : (
+          <Box key={i} flexDirection="column">
+            {name ? <Rich segs={[{ text: name, color: nameColor }]} /> : null}
+            <Rich prefix={[...INDENT, ...bullet]} segs={[{ text, color: textColor }]} />
+          </Box>
+        );
+      })}
+      {notes.map((note, i) => (
+        <Box key={`note-${i}`} marginTop={i === 0 ? 1 : 0}>
+          <Rich segs={[{ text: note, color: theme.ash }]} />
+        </Box>
+      ))}
     </Box>
+  );
+}
+
+/** Children two columns in from the left, wrapped to what is left. */
+function Indented({ children }: { children: React.ReactNode }) {
+  const width = useWidth();
+  return (
+    <Box marginLeft={2} flexDirection="column">
+      <Within width={Math.max(1, width - 2)}>{children}</Within>
+    </Box>
+  );
+}
+
+const HELP_NAME_WIDTH = Math.max(...COMMAND_DOCS.map((d) => displayWidth(d.syntax))) + 2;
+
+/** /help: every command in its group with a one-line purpose, then how chat and paths work. */
+export function HelpOverview() {
+  const byName = new Map(COMMAND_DOCS.map((d) => [d.name, d]));
+  return (
+    <Card borderColor={theme.smoke}>
+      <Rich segs={[{ text: "Ember commands", bold: true, color: theme.glow }]} />
+      {HELP_GROUPS.map((group) => (
+        <Box key={group.title} flexDirection="column" marginTop={1}>
+          <Rich segs={[{ text: group.title, bold: true }]} />
+          <Indented>
+            <ListBody
+              nameWidth={HELP_NAME_WIDTH}
+              rows={group.commands.map((name): [string, string] => {
+                const d = byName.get(name)!;
+                return [d.syntax, d.purpose];
+              })}
+            />
+          </Indented>
+        </Box>
+      ))}
+      <Box flexDirection="column" marginTop={1}>
+        {HELP_FOOTER.map((line, i) => (
+          <Rich key={i} segs={[{ text: line, color: i === HELP_FOOTER.length - 1 ? theme.glow : theme.ash }]} />
+        ))}
+      </Box>
+    </Card>
+  );
+}
+
+/** /help <command>: what it does, when to use it, syntax, an example, the answer and notes. */
+export function HelpDetail({ doc }: { doc: CommandDoc }) {
+  const rows: [string, string][] = [
+    ["What it does", doc.what],
+    ["When to use", doc.when],
+    ["Syntax", doc.syntax],
+    ["Arguments", doc.args],
+    ["Example", doc.example],
+    ["Answer", doc.answer],
+    ...doc.notes.map((note, i): [string, string] => [i === 0 ? "Notes" : "", `- ${note}`]),
+  ];
+  return (
+    <Card borderColor={theme.smoke}>
+      <Rich segs={[{ text: doc.syntax, bold: true, color: theme.glow }, { text: `  ${doc.purpose}`, color: theme.ash }]} />
+      <Box marginTop={1} flexDirection="column">
+        <ListBody rows={rows} nameColor={theme.ash} textColor={undefined} />
+      </Box>
+    </Card>
   );
 }
 
@@ -203,63 +345,72 @@ export function missingCweMessage(id: string, dir: string = defaultCweDir()): st
     : `No MITRE CWE notes on this computer (looked in ${dir}). ${build}`;
 }
 
-function Header({ options, mode }: { options: StartReplOptions; mode: Mode }) {
+function HeaderText({ options, mode }: { options: StartReplOptions; mode: Mode }) {
+  const width = useWidth();
   return (
-    <Box borderStyle="round" borderColor={theme.smoke} paddingX={1}>
-      <Box marginRight={2}>
-        <Text color={theme.ember}>{flame}</Text>
-      </Box>
-      <Box flexDirection="column">
-        <Text>
-          <Text bold color={theme.glow}>{productName}</Text>
-          <Text color={theme.ash}> · {tagline}</Text>
+    <>
+      <Rich segs={[{ text: productName, bold: true, color: theme.glow }, { text: ` · ${tagline}`, color: theme.ash }]} />
+      <Rich
+        segs={[
+          { text: `${clean(headerProviderName(options.provider, options.baseURL))} · ${clean(options.model)} · `, color: theme.ash },
+          { text: `${mode} mode`, color: mode === "deep" ? theme.glow : theme.ash },
+        ]}
+      />
+      {/* One line: a long workspace path loses folders from the front, never its own name. */}
+      <Text color={theme.ash}>{fitPathStart(clean(options.cwd), width)}</Text>
+      {joinFit(HEADER_COMMANDS, " · ", width).map((line) => (
+        <Text key={line} color={theme.ash}>
+          {line}
         </Text>
-        <Text color={theme.ash}>
-          {clean(headerProviderName(options.provider, options.baseURL))} · {clean(options.model)} ·{" "}
-          <Text color={mode === "deep" ? theme.glow : theme.ash}>{mode} mode</Text>
-        </Text>
-        <Text color={theme.ash}>{clean(options.cwd)}</Text>
-        <Text color={theme.smoke}>/check · /review · /scan · /check-config · /explain · /save · /model · /help</Text>
-      </Box>
-    </Box>
+      ))}
+    </>
   );
 }
 
+function Header({ options, mode }: { options: StartReplOptions; mode: Mode }) {
+  return (
+    <Card borderColor={theme.smoke}>
+      <FlameBox>
+        <HeaderText options={options} mode={mode} />
+      </FlameBox>
+    </Card>
+  );
+}
+
+const prefixOf = (text: string, color: string, bold = false): Seg[] => [{ text: `${text} `, color, bold }];
+
 export function Entry({ entry }: { entry: ChatEntry }) {
+  const width = useWidth();
   if (entry.role === "verdict") return <VerdictCard verdict={entry.verdict} />;
   if (entry.role === "table") return <ResultTable result={entry.result} />;
   if (entry.role === "cwe") return <CweCard note={entry.note} />;
-  if (entry.role === "note") {
-    return (
-      <Text color={theme.ash} dimColor>
-        {"  "}
-        {clean(entry.text)}
-      </Text>
-    );
-  }
-  if (entry.role === "user") {
-    return (
-      <Text color={theme.user}>
-        {glyph.user} {clean(entry.text)}
-      </Text>
-    );
-  }
-  if (entry.role === "assistant") {
+  if (entry.role === "help") return entry.doc ? <HelpDetail doc={entry.doc} /> : <HelpOverview />;
+  if (entry.role === "list") {
     return (
       <Box>
-        <Text color={theme.ember}>{glyph.assistant} </Text>
-        <Text color={theme.assistant}>{clean(entry.text)}</Text>
+        <Box width={2} flexShrink={0}>
+          <Text color={theme.ash}>{glyph.system}</Text>
+        </Box>
+        <Within width={Math.max(1, width - 2)}>
+          <ListBody rows={entry.rows} notes={entry.notes} />
+        </Within>
       </Box>
     );
   }
-  // Glyph and text in separate boxes, so every line of a multi-line message (/help, /tools)
-  // lines up under the first one instead of starting at the left edge.
-  return (
-    <Box>
-      <Text color={theme.ash}>{glyph.system} </Text>
-      <Text color={theme.ash}>{clean(entry.text)}</Text>
-    </Box>
-  );
+  const text = clean(entry.text);
+  // A glyph (or indent) on the first line; every wrapped line starts under the text, not the glyph.
+  switch (entry.role) {
+    case "note":
+      return <Rich prefix={INDENT} segs={[{ text, color: theme.ash }]} />;
+    case "user":
+      return <Rich prefix={prefixOf(glyph.user, theme.user)} segs={[{ text, color: theme.user }]} />;
+    case "assistant":
+      return <Rich prefix={prefixOf(glyph.assistant, theme.ember)} segs={text} />;
+    case "error":
+      return <Rich prefix={prefixOf(glyph.error, theme.unsafe, true)} segs={[{ text, color: theme.unsafe }]} />;
+    default:
+      return <Rich prefix={prefixOf(glyph.system, theme.ash)} segs={[{ text, color: theme.ash }]} />;
+  }
 }
 
 /** Shown once, after the first plain chat message, when the model is an Ember size. */
@@ -290,16 +441,11 @@ export function ConfirmPrompt({ pending, question = "Allow?" }: { pending: Pendi
     else if (value || key.return || key.escape) pending.answer(false, keyLabel(value, key));
   });
   return (
-    <Box borderStyle="round" borderColor={theme.unsafe} flexDirection="column" paddingX={1}>
-      <Text bold color={theme.glow}>
-        {clean(pending.title)}
-      </Text>
-      <Text color={theme.assistant}>{clean(pending.body) || "(empty)"}</Text>
-      <Text>
-        <Text color={theme.assistant}>{question}</Text>
-        <Text color={theme.glow}> [y/N]</Text>
-      </Text>
-    </Box>
+    <Card borderColor={theme.unsafe} marginBottom={1}>
+      <Rich segs={[{ text: clean(pending.title), bold: true, color: theme.glow }]} />
+      <Rich segs={clean(pending.body) || "(empty)"} />
+      <Rich segs={[{ text: question }, { text: " [y/N]", bold: true, color: theme.glow }]} />
+    </Card>
   );
 }
 
@@ -340,8 +486,11 @@ export function Repl({ agent, options, onExit, interactive = Boolean(process.std
   // Set while a /scan or /check-config runs; calling it stops the run.
   const cancelBatch = useRef<(() => void) | null>(null);
 
+  const columns = useColumns();
   const push = useCallback((...more: ChatEntry[]) => setEntries((current) => [...current, ...more]), []);
   const say = useCallback((text: string) => push({ role: "system", text }), [push]);
+  // Errors get their own marker and color, so they do not read like a normal reply.
+  const sayError = useCallback((text: string) => push({ role: "error", text }), [push]);
 
   useInput((value, key) => {
     if (key.ctrl && value === "c") {
@@ -407,12 +556,12 @@ export function Repl({ agent, options, onExit, interactive = Boolean(process.std
             : { role: "assistant", text: result.text || "(empty response)" },
         );
       } catch (error) {
-        say(error instanceof Error ? error.message : String(error));
+        sayError(error instanceof Error ? error.message : String(error));
       } finally {
         setIsBusy(false);
       }
     },
-    [agent, push, say],
+    [agent, push, sayError],
   );
 
   // Resolve a typed path; anything outside the workspace needs a yes first, and the question comes
@@ -608,7 +757,7 @@ export function Repl({ agent, options, onExit, interactive = Boolean(process.std
       history.current.push(line);
       const [command = ""] = line.split(/\s+/);
       const arg = line.slice(command.length).trim();
-      const fail = (error: unknown) => say(error instanceof Error ? error.message : String(error));
+      const fail = (error: unknown) => sayError(error instanceof Error ? error.message : String(error));
 
       switch (command) {
         case "/exit":
@@ -629,13 +778,21 @@ export function Repl({ agent, options, onExit, interactive = Boolean(process.std
           agent.clear();
           setEntries([{ role: "system", text: "Conversation cleared." }]);
           return;
-        case "/help":
-          push({ role: "user", text: line }, { role: "system", text: HELP });
+        case "/help": {
+          push({ role: "user", text: line });
+          if (!arg) {
+            push({ role: "help" });
+            return;
+          }
+          const doc = commandDoc(arg.split(/\s+/)[0]!);
+          if (doc) push({ role: "help", doc });
+          else sayError(unknownHelpMessage(arg));
           return;
+        }
         case "/tools":
           push(
             { role: "user", text: line },
-            { role: "system", text: toolDefinitions.map((t) => `${t.name}: ${t.description}`).join("\n") },
+            { role: "list", rows: toolDefinitions.map((t): [string, string] => [t.name, t.description]) },
           );
           return;
         case "/check":
@@ -691,6 +848,11 @@ export function Repl({ agent, options, onExit, interactive = Boolean(process.std
           return;
         default: {
           push({ role: "user", text: line });
+          // "/frobnicate" is a mistyped command, not a chat message (a path like /etc/x has a second slash).
+          if (/^\/[A-Za-z][\w-]*$/.test(command) && !KNOWN_COMMANDS.has(command)) {
+            sayError(`Unknown command ${command}. /help lists commands.`);
+            return;
+          }
           const route = detectSecurityRoute(line, options.cwd);
           if (route) {
             push({
@@ -715,38 +877,50 @@ export function Repl({ agent, options, onExit, interactive = Boolean(process.std
         }
       }
     },
-    [agent, ask, checkConfig, confirm, exit, hinted, isBusy, onExit, options.cwd, options.model, push, reachable, reviewPath, save, say, scanFolder],
+    [agent, ask, checkConfig, confirm, exit, hinted, isBusy, onExit, options.cwd, options.model, push, reachable, reviewPath, save, say, sayError, scanFolder],
   );
 
+  const width = Math.max(1, columns - 2); // inside the one-column padding on each side
   return (
     <Box flexDirection="column" paddingX={1}>
-      <Header options={options} mode={mode} />
-      <Box flexDirection="column" marginTop={1}>
-        {entries.slice(-12).map((entry, index) => (
-          <Box key={`${entry.role}-${index}`} marginBottom={1}>
-            <Entry entry={entry} />
+      <Within width={width}>
+        <Header options={options} mode={mode} />
+        <Box flexDirection="column" marginTop={1}>
+          {entries.slice(-12).map((entry, index) => (
+            <Box key={`${entry.role}-${index}`} marginBottom={1}>
+              <Entry entry={entry} />
+            </Box>
+          ))}
+        </Box>
+        {confirm ? <ConfirmPrompt pending={confirm} /> : null}
+        {isBusy && !confirm ? (
+          <Box marginBottom={1}>
+            <Rich
+              prefix={prefixOf(glyph.assistant, theme.glow)}
+              segs={[
+                { text: progress ? clean(progress) : "working…", color: theme.glow },
+                ...(progress ? [{ text: "  (Esc to stop)", color: theme.ash }] : []),
+              ]}
+            />
           </Box>
+        ) : null}
+        <Box borderStyle="round" borderColor={isBusy ? theme.smoke : theme.ember} paddingX={1} width={width}>
+          <Text color={theme.ember}>{glyph.prompt}</Text>
+          <TextInput
+            key={inputKey}
+            value={input}
+            onChange={setInput}
+            onSubmit={submit}
+            focus={!confirm}
+            placeholder="ask, /check <text>, /review <path>, /scan <folder>"
+          />
+        </Box>
+        {joinFit(["Esc to quit", "Up/Down for earlier inputs"], " · ", width).map((line) => (
+          <Text key={line} color={theme.ash}>
+            {line}
+          </Text>
         ))}
-      </Box>
-      {confirm ? <ConfirmPrompt pending={confirm} /> : null}
-      {isBusy && !confirm ? (
-        <Text color={theme.glow}>
-          {glyph.assistant} {progress ? clean(progress) : "working…"}
-          {progress ? <Text color={theme.smoke}>  (Esc to stop)</Text> : null}
-        </Text>
-      ) : null}
-      <Box borderStyle="round" borderColor={isBusy ? theme.smoke : theme.ember} paddingX={1}>
-        <Text color={theme.ember}>{glyph.prompt}</Text>
-        <TextInput
-          key={inputKey}
-          value={input}
-          onChange={setInput}
-          onSubmit={submit}
-          focus={!confirm}
-          placeholder="ask, /check <text>, /review <path>, /scan <folder>"
-        />
-      </Box>
-      <Text color={theme.smoke}>Esc to quit · Up/Down for earlier inputs</Text>
+      </Within>
     </Box>
   );
 }
