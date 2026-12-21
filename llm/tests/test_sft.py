@@ -43,3 +43,17 @@ def test_build_merges_sources_and_refuses_one_sided_training_data(tmp_path):
     with pytest.raises(ValueError, match="only one verdict"):
         build(splits, tmp_path / "sft2")
     assert build(splits, tmp_path / "sft3", allow_one_sided=True)["train"]["examples"] == 2
+
+
+def test_cap_per_job_balances_jobs_and_classes():
+    from ember.sft import cap_per_job
+    from ember.evaluate import _gold
+    rows = ([{"job": "agent", "input": f"a{i}", "label": {"verdict": "unsafe" if i % 3 else "safe"}} for i in range(900)]
+            + [{"job": "code", "input": f"c{i}", "label": {"verdict": "unsafe" if i % 2 else "safe"}} for i in range(200)])
+    out = cap_per_job(rows, 300)
+    by = {}
+    for r in out:
+        k = (r["job"], _gold(r["label"])[0])
+        by[k] = by.get(k, 0) + 1
+    assert by[("agent", True)] == 150 and by[("agent", False)] == 150
+    assert by[("code", True)] == 100 and by[("code", False)] == 100  # smaller job keeps everything
