@@ -722,9 +722,9 @@ export const KNOWN_MODEL_SIZES: Record<string, string> = {
   "qwen2.5-coder:7b": "about 4.7 GB",
   "llama3.2:3b": "about 2.0 GB",
   "nomic-embed-text:latest": "about 274 MB",
-  "ember-mini:latest": "about 1 GB",
-  "ember:latest": "about 2 GB",
-  "ember-pro:latest": "about 3 GB",
+  "ember-mini:latest": "about 834 MB",
+  "ember:latest": "about 2.1 GB",
+  "ember-pro:latest": "about 2.8 GB",
   "ember-max:latest": "about 6 GB",
 };
 
@@ -891,7 +891,7 @@ export function releaseSize(model: string, release?: EmberRelease): string {
 
 /**
  * The note shown next to a model in the list: "not installed: download about 2.7 GB?" for an
- * Ollama model, "not installed: download about 795.0 MB from GitHub?" for a published Ember size.
+ * Ollama model, "not installed: download about 834 MB from GitHub?" for a published Ember size.
  */
 export function localOptionNote(o: LocalModelOption): string {
   if (o.installed) return o.note;
@@ -913,16 +913,25 @@ export function releaseFailureMessage(model: string, error: unknown): string {
   return `Download of ${model} from GitHub failed: ${error instanceof Error ? error.message : String(error)}`;
 }
 
+/**
+ * A size in decimal units (1 GB = 1,000,000,000 bytes), as GitHub and Ollama show it: whole
+ * numbers up to MB ("834 MB"), one decimal from GB ("2.8 GB").
+ */
 export function formatBytes(n: number): string {
   if (!Number.isFinite(n) || n < 0) return "?";
   const units = ["B", "KB", "MB", "GB", "TB"];
   let v = n;
   let i = 0;
-  while (v >= 1024 && i < units.length - 1) {
-    v /= 1024;
+  while (v >= 1000 && i < units.length - 1) {
+    v /= 1000;
     i += 1;
   }
-  return `${v.toFixed(i === 0 ? 0 : 1)} ${units[i]}`;
+  // 999.6 MB would round to "1000 MB": show it in the next unit instead.
+  if (i < 3 && Math.round(v) >= 1000) {
+    v /= 1000;
+    i += 1;
+  }
+  return `${v.toFixed(i >= 3 ? 1 : 0)} ${units[i]}`;
 }
 
 export type PullProgress = { status: string; completed?: number; total?: number; error?: string };

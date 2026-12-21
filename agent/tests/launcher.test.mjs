@@ -184,6 +184,33 @@ test("a failed package install stops before the agent starts", win, () => {
   assert.doesNotMatch(r.calls, /npm run dev/);
 });
 
+test("npm's warnings on stderr print as plain lines, not a NativeCommandError block", win, () => {
+  const sb = winSandbox();
+  fs.writeFileSync(
+    path.join(sb.bin, "npm.cmd"),
+    '@echo off\r\necho npm %* @ %CD%>>"%~dp0calls.log"\r\nif "%1"=="ci" (echo npm warn deprecated inflight@1.0.6: not supported 1>&2& mkdir node_modules 2>nul)\r\nexit /b 0\r\n',
+    "ascii",
+  );
+  const r = runPs(sb, "");
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /npm warn deprecated inflight@1\.0\.6/);
+  assert.doesNotMatch(r.out, /NativeCommandError|RemoteException|CategoryInfo/);
+  assert.match(r.out, /"npm warn" and "npm notice" lines are normal/);
+  assert.match(r.calls, /npm run dev/);
+});
+
+test("Ember-Terminal.cmd passes the agent's exit code through (a one-shot /check: 0 safe, 1 unsafe, 2 error)", win, () => {
+  const sb = winSandbox({ ollama: "running" });
+  fs.writeFileSync(
+    path.join(sb.bin, "npm.cmd"),
+    '@echo off\r\necho npm %* @ %CD%>>"%~dp0calls.log"\r\nif "%1"=="ci" (mkdir node_modules 2>nul& exit /b 0)\r\nexit /b 2\r\n',
+    "ascii",
+  );
+  const r = runCmd(sb, "--provider", "local", "/check hello");
+  assert.equal(r.code, 2, r.out);
+  assert.doesNotMatch(r.out, /Press any key/, "a run with arguments never waits for a key");
+});
+
 // Runs scripts\Ember-Terminal.cmd itself, which changes to the repo folder before starting PowerShell.
 function runCmd(sb, ...extra) {
   const r = spawnSync("cmd.exe", ["/d", "/c", path.join(sb.repo, "scripts", "Ember-Terminal.cmd"), ...fakeArgs(sb), ...extra], {

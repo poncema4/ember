@@ -212,8 +212,12 @@ if ((Test-Path -LiteralPath $Modules) -and $Have -eq $Want) {
 }
 else {
     Say 'Installing the agent packages (once, and again only when package-lock.json changes)...'
+    Say 'This can take a few minutes. "npm warn" and "npm notice" lines are normal; only a failure stops here.'
     Push-Location $Agent
-    & $Npm ci --no-audit --no-fund
+    # npm writes its warnings to stderr. Windows PowerShell shows a native command's stderr as a red
+    # NativeCommandError block when output is redirected, which reads like a failure. Each line is
+    # printed as plain text instead; the exit code still decides success.
+    & $Npm ci --no-audit --no-fund 2>&1 | ForEach-Object { Write-Host "$_" }
     $code = $LASTEXITCODE
     Pop-Location
     if ($code -ne 0) {

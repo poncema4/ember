@@ -2,11 +2,13 @@ import pc from "picocolors";
 
 import { CodingAgent } from "./agent.js";
 import { parseArgs, toolsPreApproved } from "./args.js";
+import { cliHelpText } from "./cliHelp.js";
 import { loadConfig } from "./config.js";
-import { detectDevice } from "./device.js";
+import { detectDevice, isEmberSizeName } from "./device.js";
 import { resolveMode, type Mode } from "./mode.js";
 import { listModelsFor } from "./modelList.js";
-import { redactApiKeys, stripControl } from "./sanitize.js";
+import { EXIT_ERROR, parseOneShot, runOneShot } from "./oneShot.js";
+import { cleanReply, emptyAnswerNote, redactApiKeys, stripControl } from "./sanitize.js";
 import { runReplSession } from "./session.js";
 import {
   decideStartup,
@@ -21,30 +23,7 @@ import {
 import { toolDefinitions } from "./tools.js";
 
 function printHelp(): void {
-  process.stdout.write(`Ember agent\n\n`);
-  process.stdout.write(`Usage:\n`);
-  process.stdout.write(`  npm run dev\n`);
-  process.stdout.write(`  npm run dev -- "summarize this project"\n`);
-  process.stdout.write(`  npm run dev -- --model qwen3.5:2b      (local Ollama, the default)\n`);
-  process.stdout.write(`  npm run dev -- --provider gemini --model gemini-helium\n`);
-  process.stdout.write(`  npm run dev -- --provider openai --model gpt-6.2-sol\n`);
-  process.stdout.write(`  npm run dev -- --setup                 (pick a provider and model again)\n`);
-  process.stdout.write(`    (any OpenAI-compatible server: set OPENAI_BASE_URL, e.g. OpenRouter, Groq, LM Studio, vLLM)\n\n`);
-  process.stdout.write(`Flags:\n`);
-  process.stdout.write(`  --help   Show this help text\n`);
-  process.stdout.write(`  --tools  List available local tools\n`);
-  process.stdout.write(`  --cwd    Set the workspace root\n`);
-  process.stdout.write(`  --provider  local (default, Ollama on this machine), openai, anthropic or gemini\n`);
-  process.stdout.write(`  --model  Override the model for the chosen provider\n`);
-  process.stdout.write(`  --setup  Run the first-run setup again (choose a provider, key and model)\n`);
-  process.stdout.write(`  --move-keys  Move API keys an older version saved in agent/.env to the per-user keys file\n`);
-  process.stdout.write(`  --deep   Deep mode: the model thinks before answering (slower, more careful;\n`);
-  process.stdout.write(`           same as EMBER_MODE=deep). Quick is the default; switch inside with /mode\n`);
-  process.stdout.write(`  --allow-tools  Let a one-shot prompt write files and run commands without asking\n`);
-  process.stdout.write(`                 (same as EMBER_ALLOW_TOOLS=1; without it those calls are denied)\n\n`);
-  process.stdout.write(`With nothing configured, Ember asks which model to use the first time it starts.\n`);
-  process.stdout.write(`In the interactive agent, every file write and shell command asks "Allow? [y/N]" first.\n`);
-  process.stdout.write(`A key you choose to save goes in ${userKeysPath()} on this device, never in the repository.\n`);
+  process.stdout.write(cliHelpText(userKeysPath()));
 }
 
 function printTools(): void {
@@ -147,8 +126,18 @@ async function main(): Promise<void> {
   const mode = resolveMode({ deepFlag: args.deep });
 
   if (prompt) {
-    const result = await makeAgent(loadConfig(overrides), mode).runTurn(prompt);
-    process.stdout.write(`${stripControl(result.text)}\n`);
+    const config = loadConfig(overrides);
+    const agent = makeAgent(config, mode);
+    // "/check ...", "/review <path>", "/scan <folder>", "/check-config <file>": the same check as in
+    // the terminal, the verdict printed, and an exit code a script can test (0 safe, 1 unsafe, 2 error).
+    const security = parseOneShot(prompt);
+    if (security) {
+      process.exitCode = await runOneShot(agent, security, cwd);
+      return;
+    }
+    const result = await agent.runTurn(prompt);
+    const answer = cleanReply(result.text);
+    process.stdout.write(`${stripControl(answer || emptyAnswerNote(isEmberSizeName(agent.model)))}\n`);
     return;
   }
 
@@ -165,5 +154,6 @@ main().catch((error) => {
   // A crash message can quote a request, key included: never printed.
   const message = redactApiKeys(error instanceof Error ? error.message : String(error));
   process.stderr.write(`${pc.red(`Error: ${message}`)}\n`);
-  process.exitCode = 1;
+  // A one-shot security check that could not run is an error (2), never "unsafe" (1).
+  process.exitCode = process.argv.slice(2).some((a) => parseOneShot(a)) ? EXIT_ERROR : 1;
 });

@@ -1,0 +1,41 @@
+// The text of `--help`. Kept apart from index.ts (which starts the app when imported) so it can be tested.
+
+/** The --help text; keysPath is where a saved API key goes on this device. */
+export function cliHelpText(keysPath: string): string {
+  return [
+    `Ember agent`,
+    ``,
+    `Usage, from the Ember folder (flags and a prompt go after the script name):`,
+    `  scripts\\Ember-Terminal.cmd               Windows: start Ember (the first run asks which model)`,
+    `  scripts/ember-terminal.sh                macOS and Linux: the same`,
+    `  scripts\\Ember-Terminal.cmd --setup       choose the provider and model again`,
+    `  scripts\\Ember-Terminal.cmd --provider local --model ember-mini`,
+    `  scripts\\Ember-Terminal.cmd "summarize this project"     one question: the answer is printed, then Ember exits`,
+    `  scripts\\Ember-Terminal.cmd "/check <text>"              one security check: the verdict is printed`,
+    `    A one-shot /check <text>, /review <path>, /scan <folder> or /check-config <file> exits with`,
+    `    0 when safe, 1 when unsafe and 2 on an error. Its paths must be inside the workspace (--cwd).`,
+    `  By hand, from the agent folder: npm run dev -- <flags>  (Windows PowerShell: npm.cmd run dev -- <flags>)`,
+    ``,
+    `Flags:`,
+    `  --help   Show this help text`,
+    `  --tools  List available local tools`,
+    `  --cwd    Set the workspace root`,
+    `  --provider  local (the default: Ollama on this computer), anthropic, gemini or openai.`,
+    `           openai means any OpenAI-compatible server: OpenAI itself, or the server in OPENAI_BASE_URL.`,
+    `           DeepSeek, Groq, Kimi, OpenRouter, Qwen and other servers are picked in setup (--setup),`,
+    `           which saves their address, or reached by setting OPENAI_BASE_URL yourself.`,
+    `  --model  Override the model for the chosen provider`,
+    `  --setup  Run the first-run setup again (choose a provider, key and model)`,
+    `  --move-keys  Move API keys an older version saved in agent/.env to the per-user keys file`,
+    `  --deep   Deep mode: the model thinks before answering (slower, more careful;`,
+    `           same as EMBER_MODE=deep). Quick is the default; switch inside with /mode`,
+    `  --allow-tools  Let a one-shot prompt write files and run commands without asking`,
+    `                 (same as EMBER_ALLOW_TOOLS=1; without it those calls are denied)`,
+    ``,
+    `With nothing configured, Ember asks which model to use the first time it starts.`,
+    `In the interactive agent, every file write and shell command asks "Allow? [y/N]" first.`,
+    `A key you choose to save goes in ${keysPath} on this device, never in the repository.`,
+    `EMBER_SPINNER=stars or EMBER_SPINNER=ascii picks the thinking line's spark if it shows as boxes or *.`,
+    ``,
+  ].join("\n");
+}
