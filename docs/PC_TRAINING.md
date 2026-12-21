@@ -84,7 +84,7 @@ These numbers come from these assumptions, not from a run on that PC:
 - **Pre-training speed:** about 6 floating-point operations per model parameter per token (a forward pass, the forward pass again for gradient checkpointing, and a backward pass through the frozen weights). The card is assumed to sustain about 20 TFLOPS in bfloat16 for Ember and Ember Pro, which is a modest share of what it can do at peak, because Qwen3.5's linear-attention layers run on PyTorch's plain implementation here (the fused kernels are not installed). Smaller matrices use the card less well (about 13 TFLOPS for Mini), and the 4-bit base costs extra work to unpack (about 12 TFLOPS for Max). With the full checkpoint sizes (0.87, 2.27, 4.66 and 9.65 billion parameters) that gives about 2,500, 1,500, 700 and 200 tokens per second.
 - **Fine-tuning speed:** one example (about 500 tokens) per pass, which uses the card about a third as well: 800, 500, 250 and 80 tokens per second.
 - **Data, first build only:** about 1 h 45 min (NVD's public rate limit makes its 450,000 CVE records take about an hour; GitHub advisories, the other sources, license look-ups and building the corpus take the rest).
-- **Downloads** at about 40 MB/s; **scoring** 335 test examples with both models through Ollama.
+- **Downloads** at about 40 MB/s; **scoring** the 333 held-out test examples with both models through Ollama.
 
 The build prints the real speed in tokens per second and the time left while it trains, so after the first few minutes you know the actual figure.
 
