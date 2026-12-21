@@ -92,6 +92,72 @@ It also writes `data/reference/cwe/README.md` with the CWE version, the date and
 
 `memory_store.build_index` reads `data/reference/` including subfolders (folder `README.md` files are skipped), so after building the notes run `python -m ember.cli index` to make them searchable.
 
+## Fine-tuning (`ember/finetune.py`, `ember/package.py`)
+
+Phase 6 teaches a small base model Ember's two jobs and its one JSON answer format with LoRA (a small set of extra weights trained on top of a frozen base model). The same two scripts run on the laptop CPU (a short proof with the 0.8B model) and on a free Colab GPU (the real run with the 2B model).
+
+How it trains:
+- Data: `data/sft/{train,val}.jsonl` from `ember.sft` (system + user + assistant chats; the user turn is exactly the prompt the agent sends).
+- The chat template comes from the base model's tokenizer with thinking switched off, so training sees the same prompt Ollama builds with `think: false`.
+- Loss only on the assistant answer and its end-of-turn token: system and user tokens get label -100. Logits are computed only at answer positions (the vocabulary is 248k tokens).
+- Examples longer than `--max-len` are skipped and counted, never cut (a cut answer would teach broken JSON).
+- Qwen3.5 checkpoints are multimodal (`Qwen3_5ForConditionalGeneration`). `AutoModelForCausalLM` maps them to the text-only `Qwen3_5ForCausalLM` and loads only the language-model weights; the vision tower is never built.
+- Fixed seed. Logs one JSON line per step and per validation pass to `<out>/train_log.jsonl`.
+
+Setup (on top of the phase 1 setup):
+```
+.venv/Scripts/python.exe -m pip install -r requirements-finetune.txt
+.venv/Scripts/python.exe -m ember.sft ../data/splits ../data/sft
+.venv/Scripts/python.exe -c "from huggingface_hub import snapshot_download as d; d('Qwen/Qwen3.5-0.8B', local_dir='../models/hf/Qwen3.5-0.8B')"
+```
+
+### Laptop proof (CPU, Qwen3.5 0.8B)
+Take the shared heavy-job lock first (one heavy job at a time on this laptop).
+```
+.venv/Scripts/python.exe -m ember.finetune --base ../models/hf/Qwen3.5-0.8B --data ../data/sft \
+    --out ../models/ft-0.8b --limit 300 --epochs 1 --max-len 768 --grad-accum 8 --threads 8 \
+    --val-limit 24 --eval-every 10 --eval-at-start
+```
+Use `--dtype float32` (the default) on this CPU: the i5-1335U has no bfloat16 hardware, and a bf16 run did not finish one 4-example step in 20 minutes. Measure first with `--limit 20 --grad-accum 4 --max-steps 5`.
+
+Proof run (2026-12-21): 298 examples (2 skipped as longer than 768 tokens), 1 epoch, 38 steps of 8 examples, LoRA rank 16 on all linear layers (10.8M trainable of 763M), lr 2e-4. About 110 s per step (13.8 s per example), 77 minutes in total, peak RAM 3.9 GB. Validation loss on 24 examples: 1.042 (before) → 0.199 (step 10) → 0.183 (step 20) → 0.174 (step 30) → 0.173 (end).
+
+Scored on the first 60 examples of `test.securecodepairs.jsonl` (30 unsafe, 30 safe), against the same base model from Ollama:
+
+| Model | format_ok | accuracy | precision | recall | category_hit | time for 60 |
+|---|---|---|---|---|---|---|
+| `qwen3.5:0.8b` (base) | 0.917 | 0.483 | 0.527 | 0.967 | 0.0 | 697 s |
+| `ember-0.8b-test` (300-example proof) | **1.000** | 0.533 | 0.750 | 0.100 | 0.0 | 152 s |
+
+What this shows: the pipeline works end to end, and the fine-tune learned the answer format (every reply parses, answers are short, 4.6x faster). It does NOT show a better reviewer. The base model calls almost everything unsafe; the proof model calls almost everything safe. Only about 105 of its 300 training examples were code reviews, and SecureCodePairs examples come in near-identical vulnerable/fixed pairs, which a 0.8B model cannot learn to tell apart from so few. Neither model names the right CWE. The real run needs all the data, more epochs and the 2B model (below).
+
+### Package into Ollama
+Ollama 0.40.21 on Windows cannot run Qwen3.5 imported straight from safetensors (`FROM <folder>` goes to its MLX engine: "MLX runtime is not available"). The working route is GGUF:
+1. merge the adapter into a copy of the original checkpoint (vision and MTP tensors kept, names unchanged),
+2. convert with llama.cpp's `convert_hf_to_gguf.py` to q8_0 (text model only),
+3. `ollama create` with Ollama's own `qwen3.5` renderer and parser, temperature 0 and Ember's system prompt.
+
+`ember.package` does all three. It only needs three parts of llama.cpp:
+```
+git clone --depth 1 --filter=blob:none --sparse https://github.com/ggml-org/llama.cpp ../models/tools/llama.cpp
+git -C ../models/tools/llama.cpp sparse-checkout set --no-cone /convert_hf_to_gguf.py /gguf-py/ /conversion/
+.venv/Scripts/python.exe -m ember.package --base ../models/hf/Qwen3.5-0.8B --adapter ../models/ft-0.8b/adapter \
+    --out ../models/ember-0.8b-test --llama-cpp ../models/tools/llama.cpp --name ember-0.8b-test
+.venv/Scripts/python.exe -m ember.evaluate ../data/splits/test.securecodepairs.jsonl --model ember-0.8b-test --limit 60
+```
+(Checked with llama.cpp at commit 6a72ead. numpy may print "overflow encountered in divide" while quantizing; that comes from all-zero blocks and is harmless.)
+
+### The real run on a free Colab GPU (Qwen3.5 2B, not run yet)
+Runtime > Change runtime type > T4 GPU. Upload `llm/ember/` and `data/sft/` (data stays private: upload it to the Colab session, never to GitHub), then:
+```
+!pip install -q transformers==5.27.1 peft==0.22.0 accelerate==1.16.0
+%cd /content/llm
+!python -m ember.finetune --base Qwen/Qwen3.5-2B --data /content/data/sft --out /content/ft-2b \
+    --epochs 2 --max-len 1024 --grad-accum 8 --dtype float32 --val-limit 100 --eval-every 50 --eval-at-start
+!cd /content/ft-2b && zip -r adapter.zip adapter
+```
+`--device auto` (the default) uses the GPU when PyTorch sees one; on a T4 use `--dtype float32` (the T4 has no bf16; float16 training is not supported by the script). Download `adapter.zip`, unzip it to `models/ft-2b/adapter`, download `Qwen/Qwen3.5-2B` to `models/hf/Qwen3.5-2B` and run `ember.package` on the laptop as above with `--name ember`.
+
 ## Continued pre-training corpus (`ember/corpus.py`)
 
 Before fine-tuning, Ember can keep training the base model (Qwen3.5) on plain security text with ordinary next-token prediction (domain-adaptive pre-training), so it picks up security vocabulary and facts. `ember/corpus.py` builds that text from licensed, human-written public sources (each one's license is recorded in `docs/DATA.md`):
