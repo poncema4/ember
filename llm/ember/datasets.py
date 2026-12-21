@@ -1,0 +1,98 @@
+"""Convert approved public datasets (see docs/DATA.md) into Ember's JSONL example format.
+
+Output rows: {"job": "agent"|"code", "input": "...", "label": {"verdict": ..., "findings": [...]},
+              "source": "<dataset>:<id>"}
+
+Usage (from llm/):
+    .venv/Scripts/python.exe -m ember.datasets securecodepairs ../data/raw/securecodepairs ../data/splits
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+from pathlib import Path
+
+from .findings import normalize_category
+
+# Comments that give the answer away ("// Vulnerable", "# Secure: uses params", "/* insecure */").
+# They end at a real newline, a literal "\n" sequence some rows contain, or "*/".
+_LEAK_WORDS = r"(?:vulnerable|vulnerability|insecure|secure|unsafe|safe|fixed|fix|bad|good|vuln)\b"
+LEAK_RE = re.compile(
+    r"[ \t]*(?:#|//|--|/\*)[ \t]*" + _LEAK_WORDS + r"(?:[^\n*]|\*(?!/))*?(?:\*/|(?=\\n)|(?=\n)|$)",
+    re.I,
+)
+SEVERITY = {"critical": "high", "high": "high", "medium": "medium", "moderate": "medium", "low": "low"}
+
+
+def strip_label_comments(code: str) -> str:
+    out = LEAK_RE.sub("", code)
+    return "\n".join(line.rstrip() for line in out.splitlines()).strip("\n")
+
+
+def _code_input(row: dict, code: str) -> str:
+    lang = row.get("language") or ""
+    fw = row.get("framework") or ""
+    header = f"Language: {lang}" + (f" ({fw})" if fw else "")
+    return f"{header}\n{strip_label_comments(code)}"
+
+
+def securecodepairs_rows(row: dict) -> list[dict]:
+    """One dataset pair -> an unsafe example (vulnerable code) and a safe one (fixed code)."""
+    cwe = normalize_category(row.get("cwe", ""))
+    if cwe is None or not row.get("vulnerable_code") or not row.get("secure_code"):
+        return []
+    src = f"securecodepairs:{row.get('id', '?')}"
+    finding = {
+        "category": cwe,
+        "severity": SEVERITY.get(str(row.get("severity", "")).lower(), "medium"),
+        "evidence": (row.get("root_cause") or row.get("title") or "")[:300],
+        "fix": (row.get("fix") or row.get("guideline") or "")[:300],
+    }
+    return [
+        {"job": "code", "input": _code_input(row, row["vulnerable_code"]),
+         "label": {"verdict": "unsafe", "findings": [finding]}, "source": src},
+        {"job": "code", "input": _code_input(row, row["secure_code"]),
+         "label": {"verdict": "safe", "findings": []}, "source": src},
+    ]
+
+
+def convert_securecodepairs(raw_dir: Path, out_dir: Path) -> dict[str, int]:
+    """Keep the dataset's own splits; drop later-split rows whose input already appeared earlier."""
+    raw_dir, out_dir = Path(raw_dir), Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    seen: set[str] = set()
+    counts = {}
+    for split, fname in (("train", "train.jsonl"), ("val", "validation.jsonl"), ("test", "test.jsonl")):
+        out = []
+        for line in (raw_dir / fname).read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            for ex in securecodepairs_rows(json.loads(line)):
+                if ex["input"] in seen:
+                    continue
+                seen.add(ex["input"])
+                out.append(ex)
+        path = out_dir / f"{split}.securecodepairs.jsonl"
+        path.write_text("".join(json.dumps(e, ensure_ascii=False) + "\n" for e in out), encoding="utf-8")
+        counts[split] = len(out)
+    return counts
+
+
+CONVERTERS = {"securecodepairs": convert_securecodepairs}
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(prog="ember-datasets")
+    p.add_argument("dataset", choices=sorted(CONVERTERS))
+    p.add_argument("raw_dir")
+    p.add_argument("out_dir")
+    a = p.parse_args(argv)
+    counts = CONVERTERS[a.dataset](Path(a.raw_dir), Path(a.out_dir))
+    print(json.dumps(counts))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

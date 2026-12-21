@@ -168,14 +168,14 @@ const server = createServer(async (req, res) => {
 
 server.listen(PORT, "127.0.0.1", () => {
   process.stdout.write(
-    `Claw Dev Anthropic-compatible proxy listening on http://127.0.0.1:${PORT} (${PROVIDER}:${ACTIVE_MODEL})\n`,
+    `Ember Anthropic-compatible proxy listening on http://127.0.0.1:${PORT} (${PROVIDER}:${ACTIVE_MODEL})\n`,
   );
 });
 
 function resolveProvider(): CompatProvider {
   const raw = (
     process.env.ANTHROPIC_COMPAT_PROVIDER ??
-    process.env.CLAW_PROVIDER ??
+    process.env.EMBER_PROVIDER ??
     "openai"
   )
     .trim()
@@ -269,7 +269,7 @@ function assertProviderConfiguration(): void {
 
   if (PROVIDER === "gemini" && !GEMINI_API_KEY) {
     throw new CompatProxyError(
-      "Gemini is not configured. Set GEMINI_API_KEY, then restart Claw Dev and choose Gemini again.",
+      "Gemini is not configured. Set GEMINI_API_KEY, then restart Ember and choose Gemini again.",
       400,
       "authentication_error",
     );
@@ -277,7 +277,7 @@ function assertProviderConfiguration(): void {
 
   if (PROVIDER === "groq" && !GROQ_API_KEY) {
     throw new CompatProxyError(
-      "Groq is not configured. Set GROQ_API_KEY, then restart Claw Dev and choose Groq again.",
+      "Groq is not configured. Set GROQ_API_KEY, then restart Ember and choose Groq again.",
       400,
       "authentication_error",
     );
@@ -285,7 +285,7 @@ function assertProviderConfiguration(): void {
 
   if (PROVIDER === "openrouter" && !OPENROUTER_API_KEY) {
     throw new CompatProxyError(
-      "OpenRouter is not configured. Set OPENROUTER_API_KEY, then restart Claw Dev and choose OpenRouter again.",
+      "OpenRouter is not configured. Set OPENROUTER_API_KEY, then restart Ember and choose OpenRouter again.",
       400,
       "authentication_error",
     );
@@ -301,7 +301,7 @@ function assertProviderConfiguration(): void {
 
   if (PROVIDER === "zai" && !ZAI_API_KEY) {
     throw new CompatProxyError(
-      "z.ai is not configured. Set ZAI_API_KEY, then restart Claw Dev and choose z.ai again.",
+      "z.ai is not configured. Set ZAI_API_KEY, then restart Ember and choose z.ai again.",
       400,
       "authentication_error",
     );
@@ -330,7 +330,7 @@ function assertLocalProxyAuth(req: IncomingMessage): void {
   }
 
   throw new CompatProxyError(
-    "Local compatibility proxy rejected the request because the session auth token was missing or invalid. Restart Claw Dev and try again.",
+    "Local compatibility proxy rejected the request because the session auth token was missing or invalid. Restart Ember and try again.",
     401,
     "authentication_error",
   );
@@ -416,7 +416,7 @@ function buildModelInfo(id: string) {
   return {
     type: "model",
     id,
-    display_name: `${id} (${providerLabel(PROVIDER)} via Claw Dev proxy)`,
+    display_name: `${id} (${providerLabel(PROVIDER)} via Ember proxy)`,
     created_at: "2026-03-31T00:00:00Z",
   };
 }
@@ -615,7 +615,7 @@ async function runOpenAI(body: AnthropicMessageRequest, model: string): Promise<
 async function runGemini(body: AnthropicMessageRequest, model: string): Promise<AnthropicContentBlock[]> {
   if (!geminiClient) {
     throw new CompatProxyError(
-      "Gemini client is not configured. Set GEMINI_API_KEY and restart Claw Dev.",
+      "Gemini client is not configured. Set GEMINI_API_KEY and restart Ember.",
       400,
       "authentication_error",
     );
@@ -831,7 +831,7 @@ async function requestOpenAICompatibleJson({
 }): Promise<Record<string, unknown>> {
   if (!token) {
     throw new CompatProxyError(
-      `${providerLabel(provider)} is missing a usable API token. Check your environment variables and restart Claw Dev.`,
+      `${providerLabel(provider)} is missing a usable API token. Check your environment variables and restart Ember.`,
       400,
       "authentication_error",
     );
