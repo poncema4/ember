@@ -50,10 +50,23 @@ npm run dev
 
 The first time, Ember asks which model to use. You never have to edit a file.
 
-1. **Local model with Ollama** (the default; free and private). Ember checks that Ollama is running and tells you how to install or start it if not (press `r` to try again). It then reads your computer's RAM and, when there is one, the NVIDIA GPU's memory, and shows a line such as `16 GB RAM, no NVIDIA GPU -> ember (2B)`. The Ember size that fits your computer is listed first as "recommended for this computer", followed by the other Ember sizes you can use, the base model `qwen3.5:2b` and any other models already installed. Ember sizes come from this repository's GitHub Releases (see [Model sizes](#model-sizes)); when the size that fits has no release yet, the largest smaller one that is installed or published is recommended instead, and the screen says so. **Nothing is downloaded without a yes:** for a model you don't have, Ember asks first, for example `Download qwen3.5:2b (about 2.7 GB)? [y/N]` or, for an Ember size, `Download ember-mini (about 795.0 MB) from GitHub? [y/N]`. Only `y` downloads it (with a progress bar; Ctrl+C cancels). Any other key goes back to the list.
-2. **OpenAI / ChatGPT, Anthropic / Claude or Google / Gemini.** Paste an API key (hidden while you type). Ember checks it with one small request, then lets you pick a model. For OpenAI you can also give the address of any OpenAI-compatible server.
+1. **Local model with Ollama** (the default; free and private). Ember checks that Ollama is running and tells you how to install or start it if not (press `r` to try again). It then reads your computer's RAM and, when there is one, the NVIDIA GPU's memory, and shows a line such as `16 GB RAM, no NVIDIA GPU -> ember (2B)`. The Ember size that fits your computer is listed first as "recommended for this computer", followed by the other Ember sizes you can use, the base model `qwen3.5:2b` and any other models already installed. Ember sizes come from this repository's GitHub Releases (see [Model sizes](#model-sizes)); when the size that fits has no release yet, the largest smaller one that is installed or published is recommended instead, and the screen says so. **Nothing is downloaded without a yes:** for a model you don't have, Ember asks first, for example `Download qwen3.5:2b (about 2.7 GB)? [y/N]` or, for an Ember size, `Download ember-mini (about 795.0 MB) from GitHub? [y/N]`. The letter you type shows after the question and Enter confirms it; only `y` downloads (with a progress bar; Ctrl+C cancels). Enter alone, or any other letter, goes back to the list.
+2. **A cloud provider.** Anthropic, DeepSeek, Gemini, Groq, Kimi (Moonshot AI), OpenAI, OpenRouter and Qwen (Alibaba Cloud Model Studio) are ready to pick, with no address to type. Paste an API key (hidden while you type); the screen names the variable Ember reads it from. Ember checks it with one small request, then offers the provider's models, with the default first and the option to type another.
+3. **Other OpenAI-compatible server.** Type its address (LM Studio, vLLM, a company gateway), then a key if it needs one.
 
-At the end Ember asks whether to remember the choice, and separately whether to save the API key. Both default to no. A yes writes them to `agent/.env`, which stays on your computer and is never committed. Run `npm run dev -- --setup`, or type `/model` in the agent, to choose again.
+| Provider | What you need | Default model |
+|---|---|---|
+| Local (Ollama) | Ollama on this computer, no key | `qwen3.5:2b` or the Ember size that fits |
+| Anthropic (Claude) | an Anthropic API key | `claude-sonnet-4-20250514` |
+| DeepSeek | a DeepSeek API key | `deepseek-flash` |
+| Gemini (Google) | a Google AI Studio API key | `gemini-2.5-flash` |
+| Groq | a Groq API key | `openai/gpt-oss-120b` |
+| Kimi (Moonshot AI) | a Moonshot AI API key | `kimi-k3.1-pro` |
+| OpenAI (ChatGPT) | an OpenAI API key | `gpt-5-mini` |
+| OpenRouter | an OpenRouter API key (one key for Kimi, Qwen, DeepSeek, Llama and more) | `moonshotai/kimi-k3.1-pro` |
+| Qwen (Alibaba Cloud Model Studio) | a Model Studio API key for the international region | `qwen3.7-plus` |
+
+At the end Ember asks whether to remember the choice, and separately whether to save the API key. Both default to no; the answer you gave stays visible on the next screen (`Save the key? answered n`). A yes writes them to `agent/.env`, which stays on your computer and is never committed. Run `npm run dev -- --setup`, or type `/model` in the agent, to choose again.
 
 Inside the agent:
 

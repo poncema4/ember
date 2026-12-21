@@ -261,15 +261,21 @@ test("wizard: a published Ember size downloads from GitHub after a yes, never fr
     await press(stdin, stdout, "\r"); // ember, recommended
     await waitFor(stdout, "Download ember (about 2.0 GB) from GitHub?");
     await press(stdin, stdout, "n");
+
+    await press(stdin, stdout, "\r"); // Enter confirms the letter
     await waitFor(stdout, "Not downloaded. Pick another model.");
     assert.deepEqual(gh.installs, [], "no means no download");
     await press(stdin, stdout, "1");
     await waitFor(stdout, "from GitHub?");
     await press(stdin, stdout, "y");
+
+    await press(stdin, stdout, "\r"); // Enter confirms the letter
     await waitFor(stdout, "Remember this choice?");
     assert.deepEqual(gh.installs, ["ember"]);
     assert.deepEqual(ollama.pulls, [], "Ember sizes never go through /api/pull");
     await press(stdin, stdout, "n");
+
+    await press(stdin, stdout, "\r"); // Enter confirms the letter
     assert.deepEqual(await done, { provider: "local", model: "ember", saveChoice: false, saveKey: false });
   } finally {
     await ollama.close();
@@ -287,6 +293,8 @@ test("wizard: a failed GitHub download shows why and the list again", async () =
     await press(stdin, stdout, "\r");
     await waitFor(stdout, "from GitHub?");
     await press(stdin, stdout, "y");
+
+    await press(stdin, stdout, "\r"); // Enter confirms the letter
     await waitFor(stdout, "Download of ember-mini from GitHub failed: ember-mini.q8_0.gguf: SHA-256 does not match");
     assert.match(stdout.fresh, /Which local model\?/);
     stdin.write("\u0003");
@@ -316,6 +324,8 @@ test("wizard, offline: says GitHub could not be checked; a typed unpublished Emb
     await press(stdin, stdout, "1");
     await waitFor(stdout, "Remember this choice?");
     await press(stdin, stdout, "n");
+
+    await press(stdin, stdout, "\r"); // Enter confirms the letter
     assert.deepEqual(await done, { provider: "local", model: "qwen3.5:2b", saveChoice: false, saveKey: false });
   } finally {
     await ollama.close();

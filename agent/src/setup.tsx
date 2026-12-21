@@ -12,14 +12,16 @@ import { findPublishedEmber, installEmberRelease, type EmberRelease, type Publis
 import {
   DEFAULT_BASE_URLS,
   EMBER_NOT_PUBLISHED_MESSAGE,
-  HOSTED_MODEL_SUGGESTIONS,
   OLLAMA_DOWNLOAD_URL,
   PROVIDER_CHOICES,
   checkOllama,
+  choiceById,
+  choiceOf,
   emberListNotes,
   emberModelOf,
   isLocalUrl,
   isModelInstalled,
+  keyVarOf,
   knownModelSize,
   listOllamaModels,
   localModelOptions,
@@ -30,13 +32,14 @@ import {
   releaseSize,
   maskKey,
   progressBar,
-  providerChoice,
   pullOllamaModel,
   pullPercent,
+  presetForBaseURL,
   formatBytes,
   baseUrlProblem,
   reusableSavedKey,
   validateApiKey,
+  type ChoiceId,
   type FetchLike,
   type LocalModelOption,
   type PullProgress,
@@ -45,7 +48,7 @@ import {
 import { stripControl as clean } from "./sanitize.js";
 import { flame, glyph, productName, theme } from "./theme.js";
 
-type Hosted = Exclude<ProviderName, "local">;
+type Hosted = Exclude<ChoiceId, "local">;
 
 export type SetupOptions = {
   env: NodeJS.ProcessEnv;
@@ -85,10 +88,11 @@ export function deviceAdvice(device: DeviceInfo): DeviceAdvice {
 
 type Screen =
   | { name: "provider" }
-  | { name: "baseURL"; provider: "openai"; error?: string }
-  | { name: "key"; provider: Hosted; baseURL?: string; error?: string }
-  | { name: "checkingKey"; provider: Hosted; baseURL?: string; key: string; typed: boolean }
-  | { name: "hostedModel"; provider: Hosted; baseURL?: string; key: string; typed: boolean }
+  | { name: "baseURL"; error?: string }
+  // choice: the entry picked on the first screen; baseURL: the address typed for "Other".
+  | { name: "key"; choice: Hosted; baseURL?: string; error?: string }
+  | { name: "checkingKey"; choice: Hosted; baseURL?: string; key: string; typed: boolean }
+  | { name: "hostedModel"; choice: Hosted; baseURL?: string; key: string; typed: boolean }
   | { name: "typeModel"; next: (model: string) => void; back: Screen; prompt: string }
   | { name: "saveKey"; result: SetupResult }
   | { name: "saveChoice"; result: SetupResult }
@@ -141,14 +145,16 @@ function SelectList({ items, onSelect, initial = 0 }: { items: Item[]; onSelect:
     else if (key.downArrow) setIndex((i) => (i + 1) % items.length);
     else if (key.return) onSelect(index);
     else if (/^[1-9]$/.test(value) && Number(value) <= items.length) onSelect(Number(value) - 1);
+    else if (value === "0" && items.length >= 10) onSelect(9);
   });
+  const width = String(items.length).length;
   return (
     <Box flexDirection="column" marginTop={1}>
       {items.map((item, i) => (
         <Text key={`${item.label}-${i}`}>
           <Text color={i === index ? theme.ember : theme.smoke}>{i === index ? glyph.prompt : "  "}</Text>
           <Text color={i === index ? theme.assistant : theme.ash} bold={i === index}>
-            {i + 1}. {clean(item.label)}
+            {String(i + 1).padStart(width)}. {clean(item.label)}
           </Text>
           {item.note ? <Text color={theme.ash}> · {clean(item.note)}</Text> : null}
         </Text>
@@ -157,18 +163,36 @@ function SelectList({ items, onSelect, initial = 0 }: { items: Item[]; onSelect:
   );
 }
 
-/** A y/N question: only y answers yes. n, Enter or any other key answers no. */
+/**
+ * A y/N question that works like a one-letter input: the letter typed shows after the question,
+ * Backspace clears it, Enter confirms. Only y (or Y) answers yes; Enter alone, n or anything else
+ * answers no.
+ */
+export function yesNoAnswer(typed: string): boolean {
+  return typed.trim().toLowerCase() === "y";
+}
+
 function YesNo({ question, onAnswer }: { question: string; onAnswer: (yes: boolean) => void }) {
+  const [typed, setTyped] = useState("");
   useInput((value, key) => {
     if (key.escape || (key.ctrl && value === "c")) return; // handled by the wizard (back / quit)
-    if (value.toLowerCase() === "y") onAnswer(true);
-    else if (value || key.return) onAnswer(false);
+    if (key.return) onAnswer(yesNoAnswer(typed));
+    else if (key.backspace || key.delete) setTyped("");
+    else {
+      // Keep one visible letter: the last printable character typed.
+      const ch = value.replace(/[^\x21-\x7e]/g, "").slice(-1);
+      if (ch) setTyped(ch);
+    }
   });
   return (
-    <Text>
-      <Text color={theme.assistant}>{question}</Text>
-      <Text color={theme.glow}> [y/N]</Text>
-    </Text>
+    <Box marginTop={1}>
+      <Text>
+        <Text color={theme.assistant}>{question}</Text>
+        <Text color={theme.glow}> [y/N]</Text>
+        {typed ? <Text color={theme.ember}> {clean(typed)}</Text> : null}
+        <Text color={theme.ember}>▌</Text>
+      </Text>
+    </Box>
   );
 }
 
@@ -206,6 +230,8 @@ function Wizard({ options, onDone }: { options: SetupOptions; onDone: (r: SetupR
   const [screen, setScreen] = useState<Screen>({ name: "provider" });
   const [text, setText] = useState("");
   const [progress, setProgress] = useState<PullProgress | null>(null);
+  // The last y/N answer, shown dimmed on the screen that follows it ("Save the key? answered y").
+  const [answered, setAnswered] = useState<string | null>(null);
   const pullAbort = useRef<AbortController | null>(null);
   const advice = useRef<DeviceAdvice | null>(null);
   const published = useRef<PublishedEmber | null>(null);
@@ -238,8 +264,21 @@ function Wizard({ options, onDone }: { options: SetupOptions; onDone: (r: SetupR
 
   const go = (s: Screen) => {
     setText("");
+    setAnswered(null);
     setScreen(s);
   };
+
+  // A y/N question whose answer stays visible on the next screen.
+  const ask = (question: string, onAnswer: (yes: boolean) => void) => (
+    <YesNo
+      key={`${screen.name}:${question}`}
+      question={question}
+      onAnswer={(yes) => {
+        onAnswer(yes);
+        setAnswered(`${question} answered ${yes ? "y" : "n"}`);
+      }}
+    />
+  );
 
   useInput((value, key) => {
     if (key.ctrl && value === "c") {
@@ -261,11 +300,13 @@ function Wizard({ options, onDone }: { options: SetupOptions; onDone: (r: SetupR
   useEffect(() => {
     let cancelled = false;
     if (screen.name === "checkingKey") {
-      const { provider, key, baseURL } = screen;
-      void validateApiKey(provider, key, { ...fetchOpt, ...(baseURL ? { baseURL } : {}) }).then((r) => {
+      const { choice, key, baseURL } = screen;
+      const c = choiceById(choice);
+      const server = baseURL ?? c.baseURL;
+      void validateApiKey(c.provider as Exclude<ProviderName, "local">, key, { ...fetchOpt, ...(server ? { baseURL: server } : {}) }).then((r) => {
         if (cancelled) return;
-        if (r.ok) go({ name: "hostedModel", provider, key, typed: screen.typed, ...(baseURL ? { baseURL } : {}) });
-        else go({ name: "key", provider, error: r.message, ...(baseURL ? { baseURL } : {}) });
+        if (r.ok) go({ name: "hostedModel", choice, key, typed: screen.typed, ...(baseURL ? { baseURL } : {}) });
+        else go({ name: "key", choice, error: r.message, ...(baseURL ? { baseURL } : {}) });
       });
     }
     if (screen.name === "ollamaCheck") {
@@ -362,9 +403,13 @@ function Wizard({ options, onDone }: { options: SetupOptions; onDone: (r: SetupR
   function pickHosted(s: Extract<Screen, { name: "hostedModel" }>, model: string) {
     const m = model.trim();
     if (!m) return;
-    const result: SetupResult = { provider: s.provider, model: m, saveChoice: false, saveKey: false };
+    const c = choiceById(s.choice);
+    const result: SetupResult = { provider: c.provider, model: m, saveChoice: false, saveKey: false };
     if (s.key) result.apiKey = s.key;
-    if (s.baseURL) result.baseURL = s.baseURL;
+    // OpenAI-compatible choices carry their server and which preset it is.
+    const server = s.baseURL ?? c.baseURL;
+    if (c.provider === "openai" && server) result.baseURL = server;
+    if (c.provider === "openai") result.preset = s.choice;
     // Ask about saving the key only when one was just typed (not when reusing a saved key).
     go(s.typed && s.key ? { name: "saveKey", result } : { name: "saveChoice", result });
   }
@@ -376,7 +421,7 @@ function Wizard({ options, onDone }: { options: SetupOptions; onDone: (r: SetupR
 
   switch (screen.name) {
     case "provider":
-      footer = "↑/↓ or 1-4, then Enter · Esc quits";
+      footer = `↑/↓ or a number${PROVIDER_CHOICES.length >= 10 ? " (0 picks 10)" : ""}, then Enter · Esc quits`;
       body = (
         <>
           <Title>Which model do you want Ember to use?</Title>
@@ -385,8 +430,8 @@ function Wizard({ options, onDone }: { options: SetupOptions; onDone: (r: SetupR
             onSelect={(i) => {
               const id = PROVIDER_CHOICES[i]?.id ?? "local";
               if (id === "local") go({ name: "ollamaCheck" });
-              else if (id === "openai") go({ name: "baseURL", provider: "openai" });
-              else go({ name: "key", provider: id });
+              else if (id === "custom") go({ name: "baseURL" });
+              else go({ name: "key", choice: id });
             }}
           />
         </>
@@ -394,27 +439,32 @@ function Wizard({ options, onDone }: { options: SetupOptions; onDone: (r: SetupR
       break;
 
     case "baseURL": {
-      const current = options.env.OPENAI_BASE_URL?.trim() || DEFAULT_BASE_URLS.openai;
+      const example = "http://localhost:1234/v1";
       body = (
         <>
           <Title>Which server?</Title>
-          <Text color={theme.ash}>Press Enter for OpenAI ({current}).</Text>
-          <Text color={theme.ash}>
-            Using another OpenAI-compatible server (OpenRouter, Groq, LM Studio...)? Type its address.
-          </Text>
+          <Text color={theme.ash}>Type the address of the OpenAI-compatible server, for example {example} (LM Studio).</Text>
           <ErrorLine text={screen.error} />
           <Prompt
             value={text}
             onChange={setText}
-            placeholder={current}
+            placeholder={example}
             onSubmit={(v) => {
-              const url = v.trim() || current;
+              const url = v.trim();
+              if (!url) return;
               const problem = baseUrlProblem(url);
               if (problem) {
-                go({ name: "baseURL", provider: "openai", error: problem });
+                go({ name: "baseURL", error: problem });
                 return;
               }
-              go({ name: "key", provider: "openai", baseURL: url.replace(/\/+$/, "") });
+              const base = url.replace(/\/+$/, "");
+              // An address that belongs to a preset uses that preset (its own key variable).
+              const preset = presetForBaseURL(base);
+              go(
+                preset && preset.id !== "custom"
+                  ? { name: "key", choice: preset.id as Hosted, baseURL: base }
+                  : { name: "key", choice: "custom", baseURL: base },
+              );
             }}
           />
         </>
@@ -423,14 +473,18 @@ function Wizard({ options, onDone }: { options: SetupOptions; onDone: (r: SetupR
     }
 
     case "key": {
-      const c = providerChoice(screen.provider);
-      // A saved key is offered only for the provider's own server, never for a typed address.
-      const saved = reusableSavedKey(options.env, screen.provider, screen.baseURL);
-      const keyOptional = screen.provider === "openai" && isLocalUrl(screen.baseURL ?? "");
+      const c = choiceById(screen.choice);
+      const provider = c.provider as Exclude<ProviderName, "local">;
+      const server = screen.baseURL ?? c.baseURL;
+      // A saved key is offered only for the server it belongs to, never for an unknown typed address.
+      const saved = reusableSavedKey(options.env, provider, provider === "openai" ? (server ?? "") : screen.baseURL);
+      const keyOptional = provider === "openai" && isLocalUrl(server ?? "");
+      const keyVar = keyVarOf({ provider, preset: screen.choice, ...(server ? { baseURL: server } : {}) });
       body = (
         <>
-          <Title>Paste your {c.label} API key</Title>
+          <Title>{c.id === "custom" ? `Paste the API key for ${clean(server ?? "")}` : `Paste your ${c.label} API key`}</Title>
           {c.keyHelpUrl && !keyOptional ? <Text color={theme.ash}>Get one at {c.keyHelpUrl}</Text> : null}
+          {keyVar && !keyOptional ? <Text color={theme.ash}>Ember reads it from {keyVar}.</Text> : null}
           {saved ? <Text color={theme.ash}>Press Enter to use the key already saved ({maskKey(saved)}).</Text> : null}
           {keyOptional ? <Text color={theme.ash}>This server is on your computer, so a key is optional. Press Enter to skip.</Text> : null}
           <Text color={theme.ash}>The key is hidden while you type and is not saved unless you say so.</Text>
@@ -445,7 +499,7 @@ function Wizard({ options, onDone }: { options: SetupOptions; onDone: (r: SetupR
               if (!key && !keyOptional) return;
               go({
                 name: "checkingKey",
-                provider: screen.provider,
+                choice: screen.choice,
                 key,
                 typed: Boolean(typed),
                 ...(screen.baseURL ? { baseURL: screen.baseURL } : {}),
@@ -467,9 +521,14 @@ function Wizard({ options, onDone }: { options: SetupOptions; onDone: (r: SetupR
       break;
 
     case "hostedModel": {
-      const c = providerChoice(screen.provider);
-      const current = options.env[c.modelVar]?.trim();
-      const suggestions = [...HOSTED_MODEL_SUGGESTIONS[screen.provider]];
+      const c = choiceById(screen.choice);
+      const server = screen.baseURL ?? c.baseURL;
+      // The model already set is offered only when it was set for this same server.
+      const sameServer =
+        c.provider !== "openai" ||
+        (options.env.OPENAI_BASE_URL?.trim() || DEFAULT_BASE_URLS.openai).replace(/\/+$/, "") === server;
+      const current = sameServer ? options.env[c.modelVar]?.trim() : undefined;
+      const suggestions = [...c.models];
       if (current && !suggestions.includes(current)) suggestions.unshift(current);
       const s = screen;
       body = (
@@ -512,15 +571,15 @@ function Wizard({ options, onDone }: { options: SetupOptions; onDone: (r: SetupR
 
     case "saveKey": {
       const r = screen.result;
-      const c = providerChoice(r.provider);
+      const keyVar = keyVarOf(r);
       body = (
         <>
           <Title>Save your key for next time?</Title>
           <Text color={theme.ash}>
-            It would go in {options.envPath} as {c.keyVar} ({maskKey(r.apiKey ?? "")}). That file stays on this
+            It would go in {options.envPath} as {keyVar} ({maskKey(r.apiKey ?? "")}). That file stays on this
             computer and is never committed to git. Say no to be asked again next time.
           </Text>
-          <YesNo question="Save the key?" onAnswer={(yes) => go({ name: "saveChoice", result: { ...r, saveKey: yes } })} />
+          {ask("Save the key?", (yes) => go({ name: "saveChoice", result: { ...r, saveKey: yes } }))}
         </>
       );
       break;
@@ -531,12 +590,12 @@ function Wizard({ options, onDone }: { options: SetupOptions; onDone: (r: SetupR
       body = (
         <>
           <Title>
-            Ready: {providerChoice(r.provider).label} · {clean(r.model)}
+            Ready: {choiceOf(r).id === "custom" ? clean(r.baseURL ?? "") : choiceOf(r).label} · {clean(r.model)}
           </Title>
           <Text color={theme.ash}>
             Remember this choice in {options.envPath} so Ember starts with it next time? Say no to use it for this run only.
           </Text>
-          <YesNo question="Remember this choice?" onAnswer={(yes) => finish({ ...r, saveChoice: yes })} />
+          {ask("Remember this choice?", (yes) => finish({ ...r, saveChoice: yes }))}
         </>
       );
       break;
@@ -617,14 +676,11 @@ function Wizard({ options, onDone }: { options: SetupOptions; onDone: (r: SetupR
       body = (
         <>
           <Title>{clean(s.model)} is not on this computer yet</Title>
-          <YesNo
-            question={question}
-            onAnswer={(yes) =>
-              yes
-                ? go({ name: "pulling", model: s.model, options: s.options })
-                : go({ name: "localModels", options: s.options, notice: `Not downloaded. Pick another model.` })
-            }
-          />
+          {ask(question, (yes) =>
+            yes
+              ? go({ name: "pulling", model: s.model, options: s.options })
+              : go({ name: "localModels", options: s.options, notice: `Not downloaded. Pick another model.` }),
+          )}
         </>
       );
       break;
@@ -656,6 +712,11 @@ function Wizard({ options, onDone }: { options: SetupOptions; onDone: (r: SetupR
   return (
     <Box flexDirection="column" paddingX={1}>
       <Banner />
+      {answered ? (
+        <Box marginBottom={1}>
+          <Hint>{clean(answered)}</Hint>
+        </Box>
+      ) : null}
       {body}
       {footer ? (
         <Box marginTop={1}>

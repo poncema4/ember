@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { loadAgentEnv } from "./envPath.js";
+import { presetForBaseURL } from "./presets.js";
 import type { ProviderName } from "./providers.js";
 
 // Settings come only from agent/.env (where first-run setup saves), or the one file named by
@@ -81,6 +82,24 @@ export function loadConfig(
       );
     }
     const baseURL = rawBase.replace(/\/+$/, "");
+    // A preset server (Kimi, Qwen, DeepSeek, OpenRouter, Groq) reads only its own key variable,
+    // so a saved OpenAI key is never sent to another company's server.
+    const preset = presetForBaseURL(baseURL);
+    if (preset?.keyVar && preset.keyVar !== "OPENAI_API_KEY") {
+      const presetKey = env[preset.keyVar]?.trim();
+      if (!presetKey) {
+        throw new Error(`${preset.keyVar} is required for ${preset.label} (${baseURL}). Run with --setup to paste it.`);
+      }
+      // No local-only default here: reasoning_effort is sent only when the user set one.
+      const presetEffort = d.OPENAI_REASONING_EFFORT?.trim();
+      return {
+        provider,
+        apiKey: presetKey,
+        model: overrides?.model ?? d.OPENAI_MODEL,
+        baseURL,
+        ...(presetEffort ? { reasoningEffort: presetEffort } : {}),
+      };
+    }
     // A local server (LM Studio, vLLM, Ollama /v1) usually needs no key; send a placeholder.
     const apiKey = d.OPENAI_API_KEY?.trim() || (LOCAL_HOSTS.has(url.hostname) ? "local" : "");
     if (!apiKey) {

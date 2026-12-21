@@ -12,6 +12,7 @@ import { parse as parseDotenv } from "dotenv";
 import { EMBER_SIZES, emberSize, isEmberSizeName, type EmberModel } from "./device.js";
 import { defaultEnvPath } from "./envPath.js";
 import type { ProviderName } from "./providers.js";
+import { PROVIDER_CHOICES, choiceById, presetForBaseURL, providerChoice, type ChoiceId, type ProviderChoice } from "./presets.js";
 import type { EmberRelease } from "./releases.js";
 import { redactSecret } from "./sanitize.js";
 
@@ -23,64 +24,14 @@ export type FetchLike = typeof fetch;
 // Providers offered on the first screen
 // ---------------------------------------------------------------------------------------------
 
-export type ProviderChoice = {
-  id: ProviderName;
-  label: string;
-  hint: string;
-  defaultModel: string;
-  keyVar?: string;
-  modelVar: string;
-  keyHelpUrl?: string;
-};
+// The table itself (local, the cloud presets, "type a URL") lives in presets.ts.
+export { PROVIDER_CHOICES, choiceById, presetForBaseURL, providerChoice };
+export type { ChoiceId, ProviderChoice };
 
-export const PROVIDER_CHOICES: readonly ProviderChoice[] = [
-  {
-    id: "local",
-    label: "Local model with Ollama",
-    hint: "free, private, runs on this computer (Qwen and others)",
-    defaultModel: "qwen3.5:2b",
-    modelVar: "EMBER_MODEL",
-  },
-  {
-    id: "openai",
-    label: "OpenAI / ChatGPT",
-    hint: "needs an OpenAI API key; also works with OpenAI-compatible servers",
-    defaultModel: "gpt-5-mini",
-    keyVar: "OPENAI_API_KEY",
-    modelVar: "OPENAI_MODEL",
-    keyHelpUrl: "https://platform.openai.com/api-keys",
-  },
-  {
-    id: "anthropic",
-    label: "Anthropic / Claude",
-    hint: "needs an Anthropic API key",
-    defaultModel: "claude-sonnet-4-20250514",
-    keyVar: "ANTHROPIC_API_KEY",
-    modelVar: "ANTHROPIC_MODEL",
-    keyHelpUrl: "https://console.anthropic.com/settings/keys",
-  },
-  {
-    id: "gemini",
-    label: "Google / Gemini",
-    hint: "needs a Google AI Studio API key",
-    defaultModel: "gemini-2.5-flash",
-    keyVar: "GEMINI_API_KEY",
-    modelVar: "GEMINI_MODEL",
-    keyHelpUrl: "https://aistudio.google.com/apikey",
-  },
-];
-
-export function providerChoice(id: ProviderName): ProviderChoice {
-  const found = PROVIDER_CHOICES.find((c) => c.id === id);
-  if (!found) throw new Error(`unknown provider ${id}`);
-  return found;
+/** The choice a finished setup used: its preset when it has one, else its client's own entry. */
+export function choiceOf(r: { provider: ProviderName; preset?: ChoiceId }): ProviderChoice {
+  return r.preset ? choiceById(r.preset) : providerChoice(r.provider);
 }
-
-export const HOSTED_MODEL_SUGGESTIONS: Record<Exclude<ProviderName, "local">, string[]> = {
-  openai: ["gpt-5-mini", "gpt-5", "gpt-5-nano", "gpt-4.1"],
-  anthropic: ["claude-sonnet-4-20250514", "claude-opus-4-1-20250805", "claude-3-5-haiku-20241022"],
-  gemini: ["gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.5-flash-lite"],
-};
 
 export const DEFAULT_BASE_URLS = {
   openai: "https://api.openai.com/v1",
@@ -121,12 +72,20 @@ export function baseUrlProblem(raw: string): string | null {
 }
 
 /**
- * The saved key setup may offer to reuse. A saved key is only offered for the provider's own
- * default server: a key saved for OpenAI is never sent to a different address typed in setup.
+ * The saved key setup may offer to reuse. A saved key is only offered for the server it belongs
+ * to: OPENAI_API_KEY for OpenAI, MOONSHOT_API_KEY for Kimi and so on. A key is never offered for
+ * an address typed in setup, so it cannot be sent to a different server.
  */
 export function reusableSavedKey(env: NodeJS.ProcessEnv, provider: Exclude<ProviderName, "local">, baseURL?: string): string {
-  if (baseURL && trimBase(baseURL) !== trimBase(DEFAULT_BASE_URLS[provider])) return "";
-  const v = env[providerChoice(provider).keyVar ?? ""]?.trim() ?? "";
+  let keyVar = providerChoice(provider).keyVar ?? "";
+  if (provider === "openai") {
+    const preset = presetForBaseURL(baseURL ?? DEFAULT_BASE_URLS.openai);
+    if (!preset?.keyVar) return "";
+    keyVar = preset.keyVar;
+  } else if (baseURL && trimBase(baseURL) !== trimBase(DEFAULT_BASE_URLS[provider])) {
+    return "";
+  }
+  const v = env[keyVar]?.trim() ?? "";
   // A placeholder such as "your_openai_api_key_here" copied from .env.example is not a key.
   return /^your_.*_here$/i.test(v) ? "" : v;
 }
@@ -290,17 +249,30 @@ export type SetupResult = {
   model: string;
   apiKey?: string;
   baseURL?: string;
+  /** The OpenAI-compatible preset picked (kimi, qwen, deepseek...); unset for local, Anthropic, Gemini. */
+  preset?: ChoiceId;
   /** What the user agreed to save to agent/.env. */
   saveChoice: boolean;
   saveKey: boolean;
 };
 
+/**
+ * The variable a result's key goes in: the preset's own (MOONSHOT_API_KEY...), the one for the
+ * preset a typed address belongs to, or OPENAI_API_KEY for any other OpenAI-compatible server.
+ */
+export function keyVarOf(r: Pick<SetupResult, "provider" | "preset" | "baseURL">): string | undefined {
+  if (r.provider === "openai") return presetForBaseURL(r.baseURL)?.keyVar ?? choiceOf(r).keyVar;
+  return choiceOf(r).keyVar;
+}
+
 /** The settings for this run (applied to process.env so loadConfig picks them up). */
 export function sessionEnv(r: SetupResult): Record<string, string> {
-  const c = providerChoice(r.provider);
+  const c = choiceOf(r);
   const env: Record<string, string> = { EMBER_PROVIDER: r.provider, [c.modelVar]: r.model };
-  if (c.keyVar && r.apiKey) env[c.keyVar] = r.apiKey;
-  if (r.provider === "openai" && r.baseURL) env.OPENAI_BASE_URL = r.baseURL;
+  const keyVar = keyVarOf(r);
+  if (keyVar && r.apiKey) env[keyVar] = r.apiKey;
+  const base = r.baseURL ?? (r.provider === "openai" ? c.baseURL : undefined);
+  if (r.provider === "openai" && base) env.OPENAI_BASE_URL = base;
   if (r.provider === "local" && r.baseURL) env.OLLAMA_BASE_URL = r.baseURL;
   return env;
 }
@@ -308,7 +280,7 @@ export function sessionEnv(r: SetupResult): Record<string, string> {
 /** Only the lines the user agreed to save. The key is written only when saveKey is true. */
 export function envUpdatesToSave(r: SetupResult): Record<string, string> {
   const all = sessionEnv(r);
-  const keyVar = providerChoice(r.provider).keyVar;
+  const keyVar = keyVarOf(r);
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(all)) {
     const isKey = k === keyVar;
@@ -334,7 +306,10 @@ export function keyCheckRequest(
 ): { url: string; headers: Record<string, string> } {
   if (provider === "openai") {
     const base = trimBase(baseURL || DEFAULT_BASE_URLS.openai);
-    return { url: `${base}/models`, headers: apiKey ? { authorization: `Bearer ${apiKey}` } : {} };
+    // OpenRouter answers /models without any key, so its own key endpoint is asked instead.
+    const preset = presetForBaseURL(base);
+    const url = preset?.keyCheckUrl && trimBase(preset.baseURL ?? "") === base ? preset.keyCheckUrl : `${base}/models`;
+    return { url, headers: apiKey ? { authorization: `Bearer ${apiKey}` } : {} };
   }
   if (provider === "anthropic") {
     const base = trimBase(baseURL || DEFAULT_BASE_URLS.anthropic);

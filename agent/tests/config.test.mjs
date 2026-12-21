@@ -28,14 +28,14 @@ test("openai provider: defaults, missing key, localhost placeholder key, bad URL
   assert.equal(c.apiKey, "sk-test");
   assert.equal(loadConfig(undefined, { EMBER_PROVIDER: "openai", OPENAI_API_KEY: "k", OPENAI_MODEL: "m" }).model, "m");
   assert.equal(
-    loadConfig({ provider: "openai" }, { OPENAI_API_KEY: "k", OPENAI_BASE_URL: "https://openrouter.ai/api/v1//" }).baseURL,
+    loadConfig({ provider: "openai" }, { OPENROUTER_API_KEY: "k", OPENAI_BASE_URL: "https://openrouter.ai/api/v1//" }).baseURL,
     "https://openrouter.ai/api/v1",
   );
 
   assert.throws(() => loadConfig({ provider: "openai" }, {}), /OPENAI_API_KEY is required/);
   assert.throws(
     () => loadConfig({ provider: "openai" }, { OPENAI_BASE_URL: "https://api.groq.com/openai/v1" }),
-    /OPENAI_API_KEY is required/,
+    /GROQ_API_KEY is required for Groq/,
   );
 
   for (const base of ["http://localhost:1234/v1", "http://127.0.0.1:11434/v1/"]) {
