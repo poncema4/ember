@@ -389,16 +389,24 @@ export const RECOMMENDED_LOCAL_MODEL = "qwen3.5:2b";
 
 export type LocalModelOption = { name: string; installed: boolean; note: string };
 
-/** The default model first, then `ember` if it is installed, then everything else installed. */
+// Embedding models (used for search, e.g. nomic-embed-text) cannot chat, so they are never offered.
+// Seen live: the real Ollama listed nomic-embed-text next to qwen3.5:2b.
+export function isEmbeddingModel(name: string): boolean {
+  return /embed|(^|[/:])bge[-:]|minilm|arctic-embed/i.test(name);
+}
+
+/** `ember` first when installed (Ember's own model), then the default, then other chat models. */
 export function localModelOptions(installed: readonly InstalledModel[]): LocalModelOption[] {
   const options: LocalModelOption[] = [];
   const add = (name: string, note: string) => {
+    if (isEmbeddingModel(name)) return;
     if (options.some((o) => normalizeModelName(o.name) === normalizeModelName(name))) return;
     const isIn = isModelInstalled(name, installed);
     options.push({ name, installed: isIn, note: isIn ? `installed${note ? `, ${note}` : ""}` : note });
   };
-  add(RECOMMENDED_LOCAL_MODEL, "recommended");
-  if (isModelInstalled("ember", installed)) add("ember", "Ember's own model");
+  const emberInstalled = isModelInstalled("ember", installed);
+  if (emberInstalled) add("ember", "recommended, Ember's own model");
+  add(RECOMMENDED_LOCAL_MODEL, emberInstalled ? "base model" : "recommended");
   for (const m of installed) add(m.name, m.size ? formatBytes(m.size) : "");
   return options;
 }

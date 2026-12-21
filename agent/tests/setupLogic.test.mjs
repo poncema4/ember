@@ -20,6 +20,7 @@ import {
   knownModelSize,
   listOllamaModels,
   localModelOptions,
+  isEmbeddingModel,
   maskKey,
   mergeEnvText,
   parseEnvText,
@@ -255,10 +256,11 @@ test("ollama: reachable, model installed vs not installed", async () => {
     assert.deepEqual(
       options.map((o) => [o.name, o.installed]),
       [
-        ["qwen3.5:2b", true],
         ["ember", true],
+        ["qwen3.5:2b", true],
       ],
     );
+    assert.match(options[0].note, /recommended/);
     assert.equal(fake.requests.filter((r) => r.url === "/api/pull").length, 0);
   } finally {
     await fake.close();
@@ -347,4 +349,18 @@ test("download gate: any answer but yes never sends a pull", async () => {
   } finally {
     await fake.close();
   }
+});
+
+test("embedding-only models are never offered as chat models (seen live: nomic-embed-text)", () => {
+  const options = localModelOptions([
+    { name: "qwen3.5:2b", size: 1 },
+    { name: "nomic-embed-text:latest", size: 1 },
+    { name: "mxbai-embed-large:latest", size: 1 },
+    { name: "bge-m3:latest", size: 1 },
+    { name: "all-minilm:latest", size: 1 },
+    { name: "llama3.2:3b", size: 1 },
+  ]);
+  assert.deepEqual(options.map((o) => o.name), ["qwen3.5:2b", "llama3.2:3b"]);
+  assert.equal(isEmbeddingModel("snowflake-arctic-embed:latest"), true);
+  assert.equal(isEmbeddingModel("qwen3.5:2b"), false);
 });
