@@ -37,6 +37,9 @@ Put a plain text file at `data/baby/input.txt` (we used the public-domain Tiny S
 |---|---|---|---|
 | Random guessing | 0 | | 4.17 |
 | Short run | 800 | about 10 min | 1.99 |
+| Full run | 3000 | about 43 min | **1.62** (train 1.41) |
+
+Validation loss over the full run: 4.23 (step 0) → 2.17 (500) → 1.92 (1000) → 1.71 (2000) → 1.62 (3000). It was still improving slowly at the end, and train and validation stayed close (gap about 0.2), so the model is learning rather than memorizing. A bigger model or more steps would go lower.
 
 Sample after 800 steps (prompt `ROMEO:`). It has learned the shape of a play (speaker names in capitals, line breaks, real words) but not spelling or meaning yet:
 ```
@@ -46,6 +49,18 @@ God, my be swall, know!
 QUEES EN ELETH:
 
 Reche my thy frost me bord to wild, and is a chall.
+```
+
+Sample after 3000 steps. Real character names from the plays (ESCALUS, PRINCE EDWARD, POMPEY), mostly real words and Shakespeare-like phrasing, still no meaning. This is about what a 0.8M-parameter character model can do; Ember itself builds on a 2-billion-parameter pretrained model instead:
+```
+ROMEO:
+Good my lord: lord, let see with the mouthst be my stamful to throw?
+
+Clown:
+I'll why have play?
+
+ESCALUS:
+No, here behold think the secrently and many loves
 ```
 
 ## Ember's retrieval and CLI (`ember/`)
@@ -64,3 +79,15 @@ Build the code-review splits (after downloading SecureCodePairs into `data/raw/s
 ```
 .venv/Scripts/python.exe -m ember.datasets securecodepairs ../data/raw/securecodepairs ../data/splits
 ```
+
+## Reference library (`ember/reference.py`)
+
+Ember looks up reference notes before answering. `ember/reference.py` builds them from MITRE's CWE list (approved for retrieval with attribution, see `docs/DATA.md`): one short note per weakness, `CWE-<id>.md`, with the description, common consequences, the top mitigations, a short example and related CWEs, each under 4 KB, with MITRE's attribution and copyright line. Deprecated entries are skipped. Download `cwec_latest.xml.zip` from https://cwe.mitre.org/data/downloads.html into `data/raw/cwe/`, then:
+
+```
+.venv/Scripts/python.exe -m ember.reference cwe ../data/raw/cwe/cwec_latest.xml.zip ../data/reference/cwe
+```
+
+It also writes `data/reference/cwe/README.md` with the CWE version, the date and the CWE Terms of Use. The download is treated as untrusted data (parsed with `xml.etree` only; DOCTYPE/ENTITY declarations are refused).
+
+`memory_store.build_index` reads `data/reference/` including subfolders (folder `README.md` files are skipped), so after building the notes run `python -m ember.cli index` to make them searchable.
