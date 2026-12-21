@@ -37,6 +37,8 @@ export interface LlmProvider {
   // A single stateless request with NO tools offered. Used by /check and /review: small local
   // models otherwise wander into tool calls instead of giving the verdict.
   check(prompt: string): Promise<AgentTurnResult>;
+  /** Add a finished exchange (a /check or /review and its verdict) to the chat, so a follow-up question knows about it. */
+  remember(user: string, assistant: string): void;
   clear(): void;
   /** The model each request names. /model can change it; the conversation stays. */
   model: string;
@@ -148,6 +150,10 @@ export class AnthropicProvider implements LlmProvider {
 
   clear(): void {
     this.messages.length = 0;
+  }
+
+  remember(user: string, assistant: string): void {
+    this.messages.push({ role: "user", content: user }, { role: "assistant", content: assistant });
   }
 
   // "Connection error." alone does not tell the user that Ollama is simply not running.
@@ -272,6 +278,10 @@ export class GeminiProvider implements LlmProvider {
 
   clear(): void {
     this.contents.length = 0;
+  }
+
+  remember(user: string, assistant: string): void {
+    this.contents.push({ role: "user", parts: [{ text: user }] }, { role: "model", parts: [{ text: assistant }] });
   }
 
   async check(prompt: string): Promise<AgentTurnResult> {
@@ -447,6 +457,10 @@ export class OpenAIProvider implements LlmProvider {
 
   clear(): void {
     this.messages.length = 0;
+  }
+
+  remember(user: string, assistant: string): void {
+    this.messages.push({ role: "user", content: user }, { role: "assistant", content: assistant });
   }
 
   async check(prompt: string): Promise<AgentTurnResult> {

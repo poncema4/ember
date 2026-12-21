@@ -47,10 +47,17 @@ export const THINKING_VERBS: readonly string[] = [
 ];
 
 /**
- * Spinner frames: a small spark that grows and shrinks, as in Claude Code. Each glyph is one
- * column wide (U+2733, which some terminals draw as an emoji, is left out on purpose).
+ * Spinner frames: a star that grows from four light spokes to eight heavy ones and back.
+ * All five come from the same symbol font: Consolas and Cascadia Mono (the Cursor, VS Code and
+ * Windows Terminal defaults) have none of them, so the terminal draws every frame from one
+ * fallback font where they share the same width and centre, and the star never shifts sideways.
+ * "·" and "✶" are left out because those fonts have their own narrower versions, which sat in a
+ * different place. U+2733 is left out because some terminals draw it as an emoji.
  */
-export const STAR_FRAMES: readonly string[] = ["·", "✢", "✶", "✻", "✽", "✻", "✶", "✢"];
+export const STAR_FRAMES: readonly string[] = ["✢", "✣", "✻", "✽", "❋", "✽", "✻", "✣"];
+
+/** The gap between the star and the word: two columns, since the fallback star is wider than one cell. */
+export const STAR_GAP = "  ";
 
 /** The same spark in plain ASCII, for the old Windows console whose fonts lack the star glyphs. */
 export const ASCII_FRAMES: readonly string[] = ["·", "+", "*", "+"];

@@ -1,8 +1,8 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { existsSync, statSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { Box, render, Text, useApp, useInput } from "ink";
+import { Box, render, Static, Text, useApp, useInput } from "ink";
 import TextInput from "ink-text-input";
 
 import type { CodingAgent } from "./agent.js";
@@ -15,7 +15,7 @@ import { glyph, productName, tagline, theme } from "./theme.js";
 import { displayWidth, fitPathStart, joinFit, padTo, wrapText, type Seg } from "./textLayout.js";
 import { Card, FlameBox, Line, Rich, Within, useColumns, useWidth } from "./ui.js";
 import { COMMAND_DOCS, GUIDE_FOOTER, HELP_FOOTER, HELP_GROUPS, commandDoc, unknownHelpMessage, type CommandDoc } from "./helpGuide.js";
-import { SPINNER_INTERVAL_MS, formatElapsed, nextVerb, spinnerFrames } from "./thinking.js";
+import { SPINNER_INTERVAL_MS, STAR_GAP, formatElapsed, nextVerb, spinnerFrames } from "./thinking.js";
 import { defaultCweDir, lookupCwe, type CweNote } from "./cweNotes.js";
 import { parseMode, type Mode } from "./mode.js";
 import { isEmberSizeName } from "./device.js";
@@ -359,7 +359,7 @@ const doneGlyph = () => {
 
 /** The dim line a finished task leaves in the transcript: "✻ Pondering · done in 12s". */
 export function finishedLine(task: Task, end: number, stopped = false): string {
-  return `${doneGlyph()} ${task.word} · ${stopped ? "stopped after" : "done in"} ${formatElapsed(end - task.started)}`;
+  return `${doneGlyph()}${STAR_GAP}${task.word} · ${stopped ? "stopped after" : "done in"} ${formatElapsed(end - task.started)}`;
 }
 
 /**
@@ -392,7 +392,7 @@ export function ThinkingStatus({
   }, [frames.length, now, task.started]);
   return (
     <Rich
-      prefix={[{ text: `${frames[frame % frames.length]} `, color: theme.ember }]}
+      prefix={[{ text: `${frames[frame % frames.length]}${STAR_GAP}`, color: theme.ember }]}
       segs={[
         { text: `${task.word}… `, color: theme.glow },
         { text: formatElapsed(elapsed), color: theme.ash },
@@ -668,6 +668,8 @@ export function Repl({ agent, options, onExit, interactive = Boolean(process.std
     { role: "system", text: "Ready. Type a question, or try /check and /review. /help lists every command." },
   ]);
   const [input, setInput] = useState("");
+  // Bumped by /clear: the transcript starts over (with the header) below what is already printed.
+  const [cleared, setCleared] = useState(0);
   const [inputKey, setInputKey] = useState(0);
   const [isBusy, setIsBusy] = useState(false);
   const [confirm, setConfirm] = useState<PendingConfirm | null>(null);
@@ -796,6 +798,8 @@ export function Repl({ agent, options, onExit, interactive = Boolean(process.std
         if (unverified.current?.model === agent.model) unverified.current = null; // the provider took it
         const verdict = security ? parseVerdict(result.text) : null;
         if (verdict) lastResult.current = { kind: "verdict", title, verdict };
+        // A follow-up question ("why?", "how do I fix it?") should know what was just checked.
+        if (security && result.text) agent.remember?.(prompt, result.text);
         push(
           verdict
             ? { role: "verdict", text: result.text, verdict }
@@ -1111,6 +1115,7 @@ export function Repl({ agent, options, onExit, interactive = Boolean(process.std
         }
         case "/clear":
           agent.clear();
+          setCleared((n) => n + 1);
           setEntries([{ role: "system", text: "Conversation cleared." }]);
           return;
         case "/help":
@@ -1219,17 +1224,31 @@ export function Repl({ agent, options, onExit, interactive = Boolean(process.std
   );
 
   const width = Math.max(1, columns - 2); // inside the one-column padding on each side
+  // The header and every finished message are printed once, above the live area, and never redrawn.
+  // Only the live area (a question, a menu, the thinking line and the input box) redraws. Redrawing
+  // the whole transcript on every spinner tick left stale copies of the thinking line in the
+  // terminal's scrollback once the screen was full, because lines that have scrolled off the top
+  // cannot be erased.
+  const printed = useMemo(
+    () => [
+      { key: `header-${cleared}`, entry: null as ChatEntry | null },
+      ...entries.map((entry, i) => ({ key: `${cleared}-${i}`, entry })),
+    ],
+    [entries, cleared],
+  );
   return (
+    <>
+      <Static key={cleared} items={printed}>
+        {(item) => (
+          <Box key={item.key} paddingX={1} marginBottom={1} flexDirection="column">
+            <Within width={width}>
+              {item.entry ? <Entry entry={item.entry} /> : <Header options={options} mode={mode} model={model} />}
+            </Within>
+          </Box>
+        )}
+      </Static>
     <Box flexDirection="column" paddingX={1}>
       <Within width={width}>
-        <Header options={options} mode={mode} model={model} />
-        <Box flexDirection="column" marginTop={1}>
-          {entries.slice(-12).map((entry, index) => (
-            <Box key={`${entry.role}-${index}`} marginBottom={1}>
-              <Entry entry={entry} />
-            </Box>
-          ))}
-        </Box>
         {confirm ? <ConfirmPrompt pending={confirm} /> : null}
         {menu ? (
           <ModelMenu
@@ -1248,8 +1267,13 @@ export function Repl({ agent, options, onExit, interactive = Boolean(process.std
           />
         ) : null}
         {isBusy && !confirm ? (
-          <Box marginBottom={1}>
-            {task ? <ThinkingStatus task={task} detail={progress} escHint={cancellable} /> : null}
+          // Two columns short of the full width: Windows' console layer (ConPTY, used by Cursor, VS Code
+          // and Windows Terminal) counts the star as two columns, and a line that wraps there leaves a
+          // stale copy of itself on every tick.
+          <Box marginBottom={1} width={Math.max(1, width - 2)}>
+            <Within width={Math.max(1, width - 2)}>
+              {task ? <ThinkingStatus task={task} detail={progress} escHint={cancellable} /> : null}
+            </Within>
           </Box>
         ) : null}
         <Box borderStyle="round" borderColor={isBusy ? theme.smoke : theme.ember} paddingX={1} width={width}>
@@ -1263,13 +1287,14 @@ export function Repl({ agent, options, onExit, interactive = Boolean(process.std
             placeholder={INPUT_PLACEHOLDER}
           />
         </Box>
-        {joinFit(["Esc to quit", "Up/Down for earlier inputs"], " · ", width).map((line) => (
+        {joinFit([model, `${mode} mode`, "Esc to quit", "Up/Down for earlier inputs"], " · ", width).map((line) => (
           <Text key={line} color={theme.ash}>
             {line}
           </Text>
         ))}
       </Within>
     </Box>
+    </>
   );
 }
 
@@ -1278,7 +1303,10 @@ export async function startRepl(agent: CodingAgent, options: StartReplOptions): 
   let reason: ReplExit = "exit";
   // Incremental rendering rewrites only the lines that changed, so the moving status line does not
   // redraw (or flicker) the rest of the screen.
-  const instance = render(<Repl agent={agent} options={options} onExit={(r) => (reason = r)} />, { incrementalRendering: true });
+  // No incremental rendering: through Windows' console layer (ConPTY) its one-line updates lose the
+  // cursor by a row and leave stale copies of the thinking line. The live area is only a few lines
+  // (finished messages are printed once, in <Static>), so redrawing all of it is cheap.
+  const instance = render(<Repl agent={agent} options={options} onExit={(r) => (reason = r)} />);
   await instance.waitUntilExit();
   // Ink leaves the cursor at the end of its last frame ("Esc to quit"). Without a line break the
   // next screen (setup after /model, or the shell prompt) starts drawing on that same line.

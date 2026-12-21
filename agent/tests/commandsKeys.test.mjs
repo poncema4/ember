@@ -218,8 +218,8 @@ test("elapsed time ticks each second, rolls over to minutes and hours; the finis
   ];
   for (const [ms, text] of cases) assert.equal(formatElapsed(ms), text, `${ms} ms`);
   const task = { word: "Pondering", started: 1_000 };
-  assert.match(finishedLine(task, 13_000), /^[✻*] Pondering · done in 12s$/);
-  assert.match(finishedLine(task, 9_400, true), /^[✻*] Pondering · stopped after 8s$/);
+  assert.match(finishedLine(task, 13_000), /^[✻*] {2}Pondering · done in 12s$/);
+  assert.match(finishedLine(task, 9_400, true), /^[✻*] {2}Pondering · stopped after 8s$/);
   assert.match(finishedLine(task, 65_000), /done in 1m 4s$/);
 });
 
@@ -252,11 +252,11 @@ test("ThinkingStatus: the spark animates, one word for the whole task, and it st
   const lines = stdout.frames.map(strip).filter((f) => f.trim());
   assert.ok(lines.length >= 2, "it redraws while running");
   const last = lines.at(-1);
-  assert.match(last, /^[·✢✶✻✽] \S.*… \d+s · reviewing 3\/12 app\.py {2}\(Esc to stop\)/);
+  assert.match(last, /^[✢✣✻✽❋] {2}\S.*… \d+s · reviewing 3\/12 app\.py {2}\(Esc to stop\)/);
   assert.ok(new Set(lines.map((l) => l[0])).size >= 2, "the spark changes");
   const seconds = lines.map((l) => Number(/… (\d+)s/.exec(l)?.[1])).filter((n) => !Number.isNaN(n));
   assert.ok(seconds.at(-1) > seconds[0], `the seconds tick with the clock: ${seconds}`);
-  const words = new Set(lines.map((l) => /^\S (.*?)…/.exec(l)?.[1]).filter(Boolean));
+  const words = new Set(lines.map((l) => /^\S {2}(.*?)…/.exec(l)?.[1]).filter(Boolean));
   assert.equal(words.size, 1, `one word for the task: ${[...words]}`);
   app.unmount();
   const after = stdout.frames.length;
@@ -278,7 +278,7 @@ test("REPL: the thinking line shows while a check runs, Esc stops it, and it is 
   s.stdin.write("\u001b");
   await sleep(250);
   const stopped = flat(s.screen());
-  assert.match(stopped, /[✻*] \S[^·]* · stopped after \d+s · Stopped\. The answer to that check will not be shown\./);
+  assert.match(stopped, /[✻*] +\S[^·]* · stopped after \d+s · Stopped\. The answer to that check will not be shown\./);
   assert.ok(!/Esc to stop/.test(stopped));
   release();
   s.app.unmount();
@@ -300,7 +300,7 @@ test("REPL: the thinking line shows while a check runs, Esc stops it, and it is 
   assert.ok(!/… \d+s/.test(c.screen().join("\n")), "the status line is gone");
   assert.ok(c.screen().some((l) => /◆ 8/.test(l)));
   // The finished line stays above the answer.
-  const done = c.screen().findIndex((l) => /^ [✻*] \S.* · done in \d+s$/.test(l));
+  const done = c.screen().findIndex((l) => /^ [✻*] {2}\S.* · done in \d+s$/.test(l));
   const reply = c.screen().findIndex((l) => /◆ 8/.test(l));
   assert.ok(done >= 0 && done < reply, c.screen().join("\n"));
   c.app.unmount();
@@ -316,14 +316,14 @@ test("REPL: consecutive tasks get different words, each kept for its whole task"
   for (let task = 0; task < 6; task++) {
     s.stdin.write(`/check task ${task}`);
     // Enter only once the text is in the box, so a busy machine cannot merge the two.
-    await waitScreen(s, new RegExp(`› /check task ${task} Esc to quit`));
+    await waitScreen(s, new RegExp(`› /check task ${task}\\s`));
     await sleep(60);
     s.stdin.write("\r");
     await waitScreen(s, /… \d+s/);
     const seen = new Set();
     for (let k = 0; k < 4; k++) {
       await sleep(120);
-      const m = /[·✢✶✻✽+*] ([^…\n]+)… \d+s/.exec(s.screen().join("\n"));
+      const m = /[✢✣✻✽❋+*] {1,2}([^…\n]+)… \d+s/.exec(s.screen().join("\n"));
       if (m) seen.add(m[1].trim());
     }
     assert.equal(seen.size, 1, `task ${task} keeps one word: ${[...seen]}\n${s.screen().join("\n")}`);
@@ -360,7 +360,7 @@ test("/model opens the switch menu; picking a model switches it, keeps the conve
   const after = flat(s.screen());
   assert.equal(agent.model, "claude-opus-5-5");
   assert.match(after, /Switched to claude-opus-5-5 for this session/);
-  assert.match(after, /anthropic · claude-opus-5-5 · quick mode/);
+  assert.match(after, /claude-opus-5-5 · quick mode/);
   assert.equal(cleared, 0, "the conversation is kept");
   assert.equal(exits, 0, "setup is not rerun");
   s.app.unmount();

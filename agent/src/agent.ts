@@ -101,6 +101,16 @@ export class CodingAgent {
     this.provider.clear();
   }
 
+  /**
+   * Keep a /check or /review and its verdict in the conversation, so "why is that unsafe?" or
+   * "how do I fix it?" right after knows what was checked. Long inputs are cut to keep the chat small.
+   */
+  remember(user: string, assistant: string): void {
+    const cut = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}
+[... cut, ${s.length - n} more characters]` : s);
+    this.provider.remember(cut(user, 6000), cut(assistant, 4000));
+  }
+
   // Errors are shown on screen and printed by a one-shot run: no key may be in them.
   async runTurn(prompt: string): Promise<AgentTurnResult> {
     try {
