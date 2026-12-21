@@ -56,7 +56,28 @@ def balance_report(rows: list[dict]) -> dict[str, dict[str, int]]:
     return {job: {"safe": c[(job, "safe")], "unsafe": c[(job, "unsafe")]} for job in sorted({j for j, _ in c})}
 
 
-def build(splits_dir: Path, out_dir: Path, seed: int = 13, allow_one_sided: bool = False) -> dict:
+def cap_per_job(rows: list[dict], max_per_job: int, seed: int = 13) -> list[dict]:
+    """Balance the TRAINING mix: at most max_per_job examples per job, split evenly between safe and
+    unsafe (as far as each class allows). Without this, the larger job (agent security) dominates and
+    a small model learns the smaller job poorly (seen in the first 0.8B run: code recall 10%)."""
+    rng = random.Random(seed)
+    groups: dict[tuple[str, bool], list[dict]] = {}
+    for r in rows:
+        groups.setdefault((r["job"], _gold(r["label"])[0]), []).append(r)
+    out: list[dict] = []
+    for job in sorted({j for j, _ in groups}):
+        safe, unsafe = groups.get((job, False), []), groups.get((job, True), [])
+        rng.shuffle(safe)
+        rng.shuffle(unsafe)
+        half = max_per_job // 2
+        take_u = min(len(unsafe), max(half, max_per_job - len(safe)))
+        take_s = min(len(safe), max_per_job - take_u)
+        out += unsafe[:take_u] + safe[:take_s]
+    return out
+
+
+def build(splits_dir: Path, out_dir: Path, seed: int = 13, allow_one_sided: bool = False,
+          max_per_job: int = 0) -> dict:
     splits_dir, out_dir = Path(splits_dir), Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     report = {}
@@ -73,6 +94,9 @@ def build(splits_dir: Path, out_dir: Path, seed: int = 13, allow_one_sided: bool
                 raise ValueError(
                     f"train data for job(s) {one_sided} has only one verdict {bal}; a model trained on it "
                     "learns to always give that answer. Add the missing class or pass --allow-one-sided.")
+        if split == "train" and max_per_job:
+            rows = cap_per_job(rows, max_per_job, seed)
+            bal = balance_report(rows)
         random.Random(seed).shuffle(rows)
         (out_dir / f"{split}.jsonl").write_text(
             "".join(json.dumps(to_chat(r), ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
@@ -86,9 +110,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("out_dir")
     p.add_argument("--seed", type=int, default=13)
     p.add_argument("--allow-one-sided", action="store_true")
+    p.add_argument("--max-per-job", type=int, default=0,
+                   help="cap TRAIN examples per job (balanced safe/unsafe); 0 = use everything")
     a = p.parse_args(argv)
     try:
-        print(json.dumps(build(Path(a.splits_dir), Path(a.out_dir), a.seed, a.allow_one_sided), indent=2))
+        print(json.dumps(build(Path(a.splits_dir), Path(a.out_dir), a.seed, a.allow_one_sided, a.max_per_job), indent=2))
     except ValueError as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
