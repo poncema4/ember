@@ -268,3 +268,31 @@ test("UNC paths are refused with no y/N and no check; /check-config shows and se
     rmSync(ws, { recursive: true, force: true });
   }
 });
+
+test("the header names the preset (Kimi, DeepSeek ...) instead of the raw openai client", async () => {
+  const { headerProviderName } = await import("../src/cli.tsx");
+  const { choiceById } = await import("../src/presets.ts");
+  for (const id of ["kimi", "deepseek", "qwen", "groq", "openrouter"]) {
+    const c = choiceById(id);
+    assert.equal(headerProviderName("openai", c.baseURL), c.label, id);
+  }
+  assert.equal(headerProviderName("openai", "http://localhost:1234/v1"), "openai", "an unknown server keeps the client name");
+  assert.equal(headerProviderName("openai", undefined), "openai");
+  assert.equal(headerProviderName("local", undefined), "local");
+
+  const stdin = new FakeStdin();
+  const stdout = new FakeStdout();
+  const app = render(
+    React.createElement(Repl, {
+      agent: fakeAgent(),
+      options: { provider: "openai", model: "kimi-k3.1-pro", cwd: os.tmpdir(), baseURL: choiceById("kimi").baseURL },
+      onExit: () => {},
+      interactive: false,
+    }),
+    { stdin, stdout, exitOnCtrlC: false, patchConsole: false, debug: true },
+  );
+  await sleep(100);
+  const screen = stripAnsi(stdout.frames.filter((f) => f.trim()).at(-1) ?? "");
+  app.unmount();
+  assert.match(screen, /Kimi \(Moonshot AI\) · kimi-k3\.1-pro · quick mode/);
+});

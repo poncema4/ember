@@ -8,6 +8,7 @@ import TextInput from "ink-text-input";
 import type { CodingAgent } from "./agent.js";
 import { describeToolCall, toolDefinitions, resolveWithinCwd } from "./tools.js";
 import type { ProviderName } from "./providers.js";
+import { presetForBaseURL } from "./presets.js";
 import { stripControl as clean } from "./sanitize.js";
 import { buildSecurityPrompt, normalizeCategory, parseVerdict, readReviewFile, type Verdict } from "./securityPrompts.js";
 import { flame, glyph, productName, tagline, theme } from "./theme.js";
@@ -38,7 +39,18 @@ type StartReplOptions = {
   provider: ProviderName;
   model: string;
   cwd: string;
+  /** The OpenAI-compatible server address, used to name its preset (Kimi, DeepSeek ...) in the header. */
+  baseURL?: string;
 };
+
+/** The provider name for the header: the preset's name for a known server, else the client name. */
+export function headerProviderName(provider: ProviderName, baseURL?: string): string {
+  if (provider === "openai") {
+    const preset = presetForBaseURL(baseURL);
+    if (preset) return preset.label;
+  }
+  return provider;
+}
 
 type TableResult = Extract<LastResult, { kind: "scan" | "config" }>;
 
@@ -203,7 +215,7 @@ function Header({ options, mode }: { options: StartReplOptions; mode: Mode }) {
           <Text color={theme.ash}> · {tagline}</Text>
         </Text>
         <Text color={theme.ash}>
-          {options.provider} · {clean(options.model)} ·{" "}
+          {clean(headerProviderName(options.provider, options.baseURL))} · {clean(options.model)} ·{" "}
           <Text color={mode === "deep" ? theme.glow : theme.ash}>{mode} mode</Text>
         </Text>
         <Text color={theme.ash}>{clean(options.cwd)}</Text>
