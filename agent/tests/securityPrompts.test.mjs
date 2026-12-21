@@ -33,3 +33,13 @@ test("parseVerdict repairs a reply cut off before its closing brackets (seen liv
   assert.equal(missingClosers('{"a": 1]'), ""); // mismatched: no guessing
   assert.equal(parseVerdict('{"verdict": "safe", "findings": [}'), null);
 });
+
+test("categories are normalized like the Python side (seen live: 'tool poisoning')", async () => {
+  const { normalizeCategory } = await import("../src/securityPrompts.ts");
+  assert.equal(normalizeCategory("tool poisoning"), "tool_poisoning");
+  assert.equal(normalizeCategory("Prompt-Injection"), "prompt_injection");
+  assert.equal(normalizeCategory("cwe 089"), "CWE-89");
+  assert.equal(normalizeCategory("CWE-0"), "CWE-0"); // not a valid id: kept as written
+  assert.equal(normalizeCategory("Weird Thing"), "Weird Thing");
+  assert.equal(parseVerdict('{"verdict":"unsafe","findings":[{"category":"Tool Poisoning"}]}')?.findings[0]?.category, "tool_poisoning");
+});
