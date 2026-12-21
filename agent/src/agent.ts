@@ -1,4 +1,5 @@
 import { AnthropicProvider, GeminiProvider, OpenAIProvider, type LlmProvider, type ProviderName } from "./providers.js";
+import type { Mode } from "./mode.js";
 import type { ConfirmTool } from "./tools.js";
 
 export type AgentTurnResult = {
@@ -18,8 +19,9 @@ export class CodingAgent {
     baseURL?: string;
     reasoningEffort?: string;
     confirmTool?: ConfirmTool;
+    mode?: Mode;
   }) {
-    const gate = args.confirmTool ? { confirmTool: args.confirmTool } : {};
+    const gate = { ...(args.confirmTool ? { confirmTool: args.confirmTool } : {}), mode: args.mode ?? "quick" };
     if (args.provider === "gemini") {
       this.provider = new GeminiProvider({
         apiKey: args.apiKey,
@@ -55,6 +57,15 @@ export class CodingAgent {
       local: args.provider === "local",
       ...gate,
     });
+  }
+
+  /** Quick (thinking off) or Deep (thinking on, more room). /check, /review and chat all use it. */
+  get mode(): Mode {
+    return this.provider.mode;
+  }
+
+  setMode(mode: Mode): void {
+    this.provider.mode = mode;
   }
 
   /** Replace the confirmation callback (the REPL installs its y/N prompt here). */

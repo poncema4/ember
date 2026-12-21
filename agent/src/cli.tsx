@@ -9,6 +9,7 @@ import { stripControl as clean } from "./sanitize.js";
 import { buildSecurityPrompt, parseVerdict, readReviewFile, type Verdict } from "./securityPrompts.js";
 import { flame, glyph, productName, tagline, theme } from "./theme.js";
 import { lookupCwe } from "./cweNotes.js";
+import { parseMode, type Mode } from "./mode.js";
 
 type StartReplOptions = {
   provider: ProviderName;
@@ -25,6 +26,7 @@ const HELP = [
   "/review <file>   review a code file for vulnerabilities (secure code review)",
   "/tools           list the local tools the agent can use (file writes and shell commands ask first)",
   "/model           pick a different provider or model (reruns setup)",
+  "/mode quick|deep quick answers (default), or deep: the model thinks first (slower, more careful)",
   "/clear           start a new conversation",
   "/exit            quit (or press Esc)",
 ].join("\n");
@@ -70,7 +72,21 @@ function VerdictCard({ verdict }: { verdict: Verdict }) {
   );
 }
 
-function Header({ options }: { options: StartReplOptions }) {
+/** What /mode says and which mode it leaves on. With no argument it only reports the mode. */
+export function modeCommand(arg: string, current: Mode): { mode: Mode; message: string } {
+  if (!arg.trim()) return { mode: current, message: `Mode: ${current}. Use /mode quick or /mode deep.` };
+  const next = parseMode(arg);
+  if (!next) return { mode: current, message: `Unknown mode ${JSON.stringify(arg.trim())}. Use /mode quick or /mode deep.` };
+  return {
+    mode: next,
+    message:
+      next === "deep"
+        ? "Deep mode: the model thinks before it answers. Slower, more careful reviews."
+        : "Quick mode: fast, short answers with thinking off.",
+  };
+}
+
+function Header({ options, mode }: { options: StartReplOptions; mode: Mode }) {
   return (
     <Box borderStyle="round" borderColor={theme.smoke} paddingX={1}>
       <Box marginRight={2}>
@@ -82,10 +98,11 @@ function Header({ options }: { options: StartReplOptions }) {
           <Text color={theme.ash}> · {tagline}</Text>
         </Text>
         <Text color={theme.ash}>
-          {options.provider} · {clean(options.model)}
+          {options.provider} · {clean(options.model)} ·{" "}
+          <Text color={mode === "deep" ? theme.glow : theme.ash}>{mode} mode</Text>
         </Text>
         <Text color={theme.ash}>{clean(options.cwd)}</Text>
-        <Text color={theme.smoke}>/check · /review · /model · /help</Text>
+        <Text color={theme.smoke}>/check · /review · /mode · /model · /help</Text>
       </Box>
     </Box>
   );
@@ -156,6 +173,7 @@ function App({
   const [input, setInput] = useState("");
   const [isBusy, setIsBusy] = useState(false);
   const [pending, setPending] = useState<PendingTool | null>(null);
+  const [mode, setMode] = useState<Mode>(agent.mode);
 
   useInput((value, key) => {
     if ((key.escape && !isBusy) || (key.ctrl && value === "c")) exit();
@@ -223,6 +241,13 @@ function App({
           onExit("setup");
           exit();
           return;
+        case "/mode": {
+          const r = modeCommand(arg, agent.mode);
+          agent.setMode(r.mode);
+          setMode(r.mode);
+          push({ role: "user", text: line }, { role: "system", text: r.message });
+          return;
+        }
         case "/clear":
           agent.clear();
           setEntries([{ role: "system", text: "Conversation cleared." }]);
@@ -261,7 +286,7 @@ function App({
 
   return (
     <Box flexDirection="column" paddingX={1}>
-      <Header options={options} />
+      <Header options={options} mode={mode} />
       <Box flexDirection="column" marginTop={1}>
         {entries.slice(-12).map((entry, index) => (
           <Box key={`${entry.role}-${index}`} marginBottom={1}>

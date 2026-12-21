@@ -15,6 +15,8 @@ export type ParsedArgs = {
   forceSetup: boolean;
   /** --allow-tools: let a one-shot prompt or a script run write_file / run_shell without asking. */
   allowTools: boolean;
+  /** --deep: start in Deep mode (thinking on, slower, more careful). */
+  deep: boolean;
 };
 
 /** The value after a flag. A missing value, or another flag in its place, is an error. */
@@ -35,6 +37,7 @@ export function parseArgs(argv: string[], defaultCwd = process.cwd()): ParsedArg
   let showTools = false;
   let forceSetup = false;
   let allowTools = false;
+  let deep = false;
 
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
@@ -51,6 +54,10 @@ export function parseArgs(argv: string[], defaultCwd = process.cwd()): ParsedArg
     }
     if (arg === "--tools") {
       showTools = true;
+      continue;
+    }
+    if (arg === "--deep") {
+      deep = true;
       continue;
     }
     if (arg === "--allow-tools") {
@@ -83,7 +90,7 @@ export function parseArgs(argv: string[], defaultCwd = process.cwd()): ParsedArg
     promptParts.push(arg);
   }
 
-  const parsed: ParsedArgs = { cwd, showHelp, showTools, forceSetup, allowTools };
+  const parsed: ParsedArgs = { cwd, showHelp, showTools, forceSetup, allowTools, deep };
   if (provider !== undefined) {
     parsed.provider = provider;
   }
