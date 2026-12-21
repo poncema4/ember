@@ -10,6 +10,7 @@ import { buildSecurityPrompt, parseVerdict, readReviewFile, type Verdict } from 
 import { flame, glyph, productName, tagline, theme } from "./theme.js";
 import { lookupCwe } from "./cweNotes.js";
 import { parseMode, type Mode } from "./mode.js";
+import { isEmberSizeName } from "./device.js";
 
 type StartReplOptions = {
   provider: ProviderName;
@@ -108,7 +109,7 @@ function Header({ options, mode }: { options: StartReplOptions; mode: Mode }) {
   );
 }
 
-function Entry({ entry }: { entry: ChatEntry }) {
+export function Entry({ entry }: { entry: ChatEntry }) {
   if (entry.role === "verdict") return <VerdictCard verdict={entry.verdict} />;
   if (entry.role === "user") {
     return (
@@ -125,12 +126,20 @@ function Entry({ entry }: { entry: ChatEntry }) {
       </Box>
     );
   }
+  // Glyph and text in separate boxes, so every line of a multi-line message (/help, /tools)
+  // lines up under the first one instead of starting at the left edge.
   return (
-    <Text color={theme.ash}>
-      {glyph.system} {clean(entry.text)}
-    </Text>
+    <Box>
+      <Text color={theme.ash}>{glyph.system} </Text>
+      <Text color={theme.ash}>{clean(entry.text)}</Text>
+    </Box>
   );
 }
+
+/** Shown once, after the first plain chat message, when the model is an Ember size. */
+export const SPECIALIST_HINT =
+  "Ember models are trained for security checks, not general chat. Use /check <text> or /review <file>; " +
+  "for everyday questions switch to a general model with /model (for example qwen3.5:2b).";
 
 type PendingTool = { name: string; input: Record<string, unknown>; answer: (yes: boolean) => void };
 
@@ -174,6 +183,7 @@ function App({
   const [isBusy, setIsBusy] = useState(false);
   const [pending, setPending] = useState<PendingTool | null>(null);
   const [mode, setMode] = useState<Mode>(agent.mode);
+  const [hinted, setHinted] = useState(false);
 
   useInput((value, key) => {
     if ((key.escape && !isBusy) || (key.ctrl && value === "c")) exit();
@@ -279,9 +289,13 @@ function App({
         default:
           push({ role: "user", text: line });
           await ask(line, false);
+          if (!hinted && isEmberSizeName(options.model)) {
+            setHinted(true);
+            push({ role: "system", text: SPECIALIST_HINT });
+          }
       }
     },
-    [agent, ask, exit, isBusy, onExit, options.cwd],
+    [agent, ask, exit, hinted, isBusy, onExit, options.cwd, options.model],
   );
 
   return (
@@ -316,5 +330,8 @@ export async function startRepl(agent: CodingAgent, options: StartReplOptions): 
   let reason: ReplExit = "exit";
   const instance = render(<App agent={agent} options={options} onExit={(r) => (reason = r)} />);
   await instance.waitUntilExit();
+  // Ink leaves the cursor at the end of its last frame ("Esc to quit"). Without a line break the
+  // next screen (setup after /model, or the shell prompt) starts drawing on that same line.
+  process.stdout.write("\n");
   return reason;
 }
