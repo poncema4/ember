@@ -171,7 +171,7 @@ export const COMMAND_DOCS: CommandDoc[] = [
     name: "/model",
     syntax: "/model [name]",
     purpose: "switch to another model of the same provider, or change provider",
-    what: "Shows a menu: every model of the provider you are on (the current one marked, the list scrolls), then Type a model name… for a model the list does not show, then Change provider (rerun setup). /model <name> switches straight to a listed model.",
+    what: "Shows a menu: every model of the provider you are on (the current one marked, the list scrolls), then Type a model name… for a model the list does not show, then Change provider (rerun setup). /model <name> switches straight to that model, even one the list does not show (Ember says so, and if the provider then refuses it, offers to switch back).",
     when: "To switch to a bigger or smaller model, or to a general model for everyday questions; or to move to another provider.",
     args: "[name]: optional, a model id from the list (for example /model claude-opus-5-5). Without it the menu opens.",
     example: "/model",

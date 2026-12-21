@@ -684,6 +684,9 @@ export function Repl({ agent, options, onExit, interactive = Boolean(process.std
   const history = useRef(new InputHistory());
   // Set while a check, /review, /scan or /check-config runs; calling it (Esc) stops it.
   const cancelBatch = useRef<(() => void) | null>(null);
+  // A model the provider's list did not show, switched to anyway: until a request to it succeeds,
+  // a failed request offers to switch back to the model before it.
+  const unverified = useRef<{ model: string; previous: string } | null>(null);
   const [cancellable, setCancellable] = useState(false);
 
   const columns = useColumns();
@@ -781,6 +784,7 @@ export function Repl({ agent, options, onExit, interactive = Boolean(process.std
         });
         setCancellable(true);
       }
+      let offerBack: { model: string; previous: string } | null = null;
       try {
         const result = security ? await Promise.race([agent.check(prompt), stop]) : await agent.runTurn(prompt);
         if (!result) {
@@ -789,6 +793,7 @@ export function Repl({ agent, options, onExit, interactive = Boolean(process.std
           return;
         }
         end();
+        if (unverified.current?.model === agent.model) unverified.current = null; // the provider took it
         const verdict = security ? parseVerdict(result.text) : null;
         if (verdict) lastResult.current = { kind: "verdict", title, verdict };
         push(
@@ -799,6 +804,7 @@ export function Repl({ agent, options, onExit, interactive = Boolean(process.std
       } catch (error) {
         end();
         sayError(error instanceof Error ? error.message : String(error));
+        if (unverified.current?.model === agent.model) offerBack = unverified.current;
       } finally {
         end();
         if (security) {
@@ -807,8 +813,23 @@ export function Repl({ agent, options, onExit, interactive = Boolean(process.std
         }
         setIsBusy(false);
       }
+      // The provider refused a request to a model its list did not show: offer the previous one back.
+      if (offerBack) {
+        unverified.current = null;
+        const back = offerBack.previous;
+        const yes = await askConfirm(
+          `Switch back to ${back}?`,
+          `${offerBack.model} was not in the provider's list, and the provider's answer is above.`,
+          `switching back to ${back}`,
+        );
+        if (yes) {
+          agent.setModel(back);
+          setModel(back);
+          say(`Switched back to ${back}. The conversation continues.`);
+        }
+      }
     },
-    [agent, beginTask, endTask, push, say, sayError],
+    [agent, askConfirm, beginTask, endTask, push, say, sayError],
   );
 
   // Resolve a typed path; anything outside the workspace needs a yes first, and the question comes
@@ -1019,6 +1040,22 @@ export function Repl({ agent, options, onExit, interactive = Boolean(process.std
     [agent, say, sayError],
   );
 
+  // Switch, noting a model the provider's live list does not show.
+  const switchTo = useCallback(
+    (wanted: string, list: ModelList) => {
+      const previous = agent.model ?? model;
+      if (wanted === previous) {
+        say(`Kept ${previous}.`);
+        return;
+      }
+      const unlisted = list.source === "live" && !list.models.includes(wanted);
+      if (unlisted) say(`${wanted} is not in the provider's list; switching anyway.`);
+      switchModel(wanted);
+      if (agent.model === wanted) unverified.current = unlisted ? { model: wanted, previous } : null;
+    },
+    [agent, model, say, switchModel],
+  );
+
   const submit = useCallback(
     async (value: string) => {
       const line = value.trim();
@@ -1059,14 +1096,10 @@ export function Repl({ agent, options, onExit, interactive = Boolean(process.std
             setMenu({ list, current: agent.model ?? model, provider: headerProviderName(options.provider, options.baseURL) });
             return;
           }
-          // /model <name>: switch straight to it, when the provider lists it (or no list could be loaded).
-          if (list.source === "live" && !list.models.includes(wanted)) {
-            sayError(
-              `${wanted} is not in the list of models for this provider. /model shows the list; pick "${TYPE_MODEL}" there to use a model it does not show.`,
-            );
-            return;
-          }
-          switchModel(wanted);
+          // /model <name>: switch straight to it. A name the provider's list does not show is used
+          // anyway (the list can lag behind new models); a refusal on the first request offers the
+          // previous model back.
+          switchTo(wanted, list);
           return;
         }
         case "/mode": {
@@ -1182,7 +1215,7 @@ export function Repl({ agent, options, onExit, interactive = Boolean(process.std
         }
       }
     },
-    [agent, ask, checkConfig, confirm, exit, hinted, isBusy, model, onExit, options, push, reachable, reviewPath, save, say, sayError, scanFolder, switchModel],
+    [agent, ask, checkConfig, confirm, exit, hinted, isBusy, model, onExit, options, push, reachable, reviewPath, save, say, sayError, scanFolder, switchModel, switchTo],
   );
 
   const width = Math.max(1, columns - 2); // inside the one-column padding on each side
@@ -1210,8 +1243,7 @@ export function Repl({ agent, options, onExit, interactive = Boolean(process.std
               if (picked.kind === "setup") {
                 onExit("setup");
                 exit();
-              } else if (picked.model === model) say(`Kept ${model}.`);
-              else switchModel(picked.model);
+              } else switchTo(picked.model, menu.list);
             }}
           />
         ) : null}

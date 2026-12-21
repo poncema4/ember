@@ -378,14 +378,57 @@ test("/model opens the switch menu; picking a model switches it, keeps the conve
   e.app.unmount();
 });
 
-test("/model <name> switches directly; a name the provider does not list is refused", async () => {
+test("/model <name> switches directly, even to a name the provider's list does not show", async () => {
   const listModels = async () => ({ models: ["a-1", "b-2"], source: "live", note: "2 models." });
   const agent = fakeAgent({ model: "a-1" });
-  const s = await session(100, agent, ["/model b-2", "/model nope-9"], { listModels });
-  const text = flat(s.screen());
+  const s = await session(100, agent, ["/model b-2"], { listModels });
   assert.equal(agent.model, "b-2");
-  assert.match(text, /nope-9 is not in the list of models for this provider/);
+  assert.doesNotMatch(flat(s.screen()), /not in the provider's list/);
   s.app.unmount();
+
+  // Unlisted: a short note, then the switch. A request that works keeps it.
+  const ok = fakeAgent({ model: "a-1" });
+  const u = await session(100, ok, ["/model claude-fable-5-2", "hello"], { listModels });
+  assert.ok(await waitScreen(u, /◆ ok/), u.screen().join("\n"));
+  const text = flat(u.screen());
+  assert.equal(ok.model, "claude-fable-5-2");
+  assert.match(text, /claude-fable-5-2 is not in the provider's list; switching anyway\./);
+  assert.match(text, /Switched to claude-fable-5-2/);
+  assert.doesNotMatch(text, /Switch back/);
+  u.app.unmount();
+});
+
+test("/model <unlisted name>: when the provider refuses it, its error shows and the previous model is offered back", async () => {
+  const listModels = async () => ({ models: ["a-1", "b-2"], source: "live", note: "2 models." });
+  const agent = fakeAgent({
+    model: "a-1",
+    async runTurn() {
+      if (this.model === "nope-9") throw new Error("404 model_not_found: The model nope-9 does not exist");
+      return { text: `answer from ${this.model}` };
+    },
+  });
+  const s = await session(100, agent, ["/model nope-9", "hello"], { listModels });
+  assert.ok(await waitScreen(s, /Switch back to a-1\?/), s.screen().join("\n"));
+  assert.match(flat(s.screen()), /model_not_found: The model nope-9 does not exist/);
+  s.stdin.write("y");
+  assert.ok(await waitScreen(s, /Switched back to a-1\./), s.screen().join("\n"));
+  assert.equal(agent.model, "a-1");
+  assert.match(flat(s.screen()), /anthropic · a-1/);
+  s.app.unmount();
+
+  // Answering no keeps the new model.
+  const keep = fakeAgent({
+    model: "a-1",
+    async runTurn() {
+      throw new Error("404 model_not_found");
+    },
+  });
+  const k = await session(100, keep, ["/model nope-9", "hello"], { listModels });
+  assert.ok(await waitScreen(k, /Switch back to a-1\?/), k.screen().join("\n"));
+  k.stdin.write("n");
+  await sleep(200);
+  assert.equal(keep.model, "nope-9");
+  k.app.unmount();
 });
 
 // ---------------------------------------------------------------------------------------------

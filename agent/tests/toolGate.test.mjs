@@ -22,6 +22,7 @@ import {
   toolDefinitions,
 } from "../src/tools.ts";
 import { AnthropicProvider, OpenAIProvider } from "../src/providers.ts";
+import { sandboxedEnv } from "./sandboxEnv.mjs";
 
 const AGENT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -236,7 +237,7 @@ test("one-shot mode denies write_file by default and allows it only with --allow
     openaiAnswer("second done"),
   ]);
   try {
-    const env = { ...process.env, EMBER_ENV_FILE: envFile, OPENAI_BASE_URL: `${fake.base}/v1`, OPENAI_API_KEY: "k" };
+    const env = { ...sandboxedEnv(process.env, ws.dir), EMBER_ENV_FILE: envFile, OPENAI_BASE_URL: `${fake.base}/v1`, OPENAI_API_KEY: "k" };
     delete env.EMBER_ALLOW_TOOLS;
     const first = await runOneShot(["--cwd", ws.dir], env);
     assert.equal(first.code, 0, first.err);

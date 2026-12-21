@@ -13,6 +13,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { readJsonBody, resolveProxyToken } from "../src/localProxyGuard.ts";
+import { sandboxedEnv } from "./sandboxEnv.mjs";
 
 const AGENT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -21,7 +22,7 @@ async function startProxy(script, extraEnv = {}) {
   const envFile = path.join(dir, "empty.env");
   writeFileSync(envFile, "");
   const env = {
-    ...process.env,
+    ...sandboxedEnv(process.env, dir),
     EMBER_ENV_FILE: envFile,
     ANTHROPIC_COMPAT_PORT: "0",
     ANTHROPIC_COMPAT_PROVIDER: "ollama",

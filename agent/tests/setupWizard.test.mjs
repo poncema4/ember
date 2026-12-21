@@ -11,6 +11,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { register } from "tsx/esm/api";
+import { sandboxedEnv } from "./sandboxEnv.mjs";
 
 register();
 const { runSetupWizard } = await import("../src/setup.tsx");
@@ -233,7 +234,7 @@ test("no terminal and nothing configured: a clear error, no prompt, nothing writ
   const dir = mkdtempSync(path.join(os.tmpdir(), "ember-notty-"));
   try {
     const envFile = path.join(dir, ".env");
-    const env = { ...process.env, EMBER_ENV_FILE: envFile, OLLAMA_BASE_URL: "http://127.0.0.1:9" };
+    const env = { ...sandboxedEnv(process.env, dir), EMBER_ENV_FILE: envFile, OLLAMA_BASE_URL: "http://127.0.0.1:9" };
     delete env.EMBER_PROVIDER;
     const r = spawnSync(process.execPath, ["--import", "tsx", "src/index.ts", "hello"], {
       cwd: AGENT_DIR,
@@ -324,7 +325,7 @@ test("no terminal with --setup: says setup needs a terminal, not 'not set up yet
   const dir = mkdtempSync(path.join(os.tmpdir(), "ember-notty-"));
   try {
     const envFile = path.join(dir, ".env");
-    const env = { ...process.env, EMBER_ENV_FILE: envFile, EMBER_PROVIDER: "local" };
+    const env = { ...sandboxedEnv(process.env, dir), EMBER_ENV_FILE: envFile, EMBER_PROVIDER: "local" };
     const r = spawnSync(process.execPath, ["--import", "tsx", "src/index.ts", "--setup"], {
       cwd: AGENT_DIR,
       env,

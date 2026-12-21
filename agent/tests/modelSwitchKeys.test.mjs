@@ -9,6 +9,7 @@ import { EventEmitter } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import React from "react";
 import { render } from "ink";
 
@@ -458,5 +459,56 @@ test("a key in an older agent/.env: one line offers to move it; --move-keys move
     assert.equal(legacyKeysNotice(legacy, keysPath), null);
   } finally {
     sb.cleanup();
+  }
+});
+
+test("a spawned app reads keys only from its sandbox, never from the profile it was started from", async () => {
+  const { spawn } = await import("node:child_process");
+  const http = await import("node:http");
+  const { sandboxedEnv } = await import("./sandboxEnv.mjs");
+  const root = mkdtempSync(path.join(os.tmpdir(), "ember-spawn-keys-"));
+  const seen = [];
+  const server = http.createServer((req, res) => {
+    seen.push(req.headers.authorization ?? "");
+    req.resume();
+    req.on("end", () => res.writeHead(401, { "content-type": "application/json" }).end(JSON.stringify({ error: { message: "test refusal" } })));
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  try {
+    // The profile the test runner itself has: a decoy keys file where a real one would be.
+    const real = path.join(root, "real-profile");
+    const realEnv = { ...process.env, APPDATA: path.join(real, "Roaming"), USERPROFILE: real, HOME: real, XDG_CONFIG_HOME: path.join(real, ".config") };
+    for (const p of [userKeysPath(realEnv, "win32"), userKeysPath(realEnv, "linux")]) {
+      mkdirSync(path.dirname(p), { recursive: true });
+      writeFileSync(p, "OPENAI_API_KEY=sk-decoy-real-profile-000\n");
+    }
+    // The child's sandbox: the same kind of file in the same kind of place, with its own key.
+    const env = sandboxedEnv({ ...realEnv, OPENAI_API_KEY: "sk-decoy-inherited-000" }, path.join(root, "sandbox"));
+    assert.equal(env.OPENAI_API_KEY, undefined, "no key variable is inherited");
+    const childKeys = userKeysPath(env);
+    assert.ok(childKeys.startsWith(path.join(root, "sandbox")), childKeys);
+    mkdirSync(path.dirname(childKeys), { recursive: true });
+    writeFileSync(childKeys, "OPENAI_API_KEY=sk-sandbox-only-000001\n");
+    const settings = path.join(root, "sandbox", "empty.env");
+    writeFileSync(settings, "");
+    Object.assign(env, { EMBER_ENV_FILE: settings, OPENAI_BASE_URL: `http://127.0.0.1:${server.address().port}/v1` });
+    delete env.EMBER_PROVIDER;
+    const r = await new Promise((resolve) => {
+      const child = spawn(process.execPath, ["--import", "tsx", "src/index.ts", "--provider", "openai", "--model", "m", "hello"], {
+        cwd: path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."),
+        env,
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      let err = "";
+      child.stderr.on("data", (c) => (err += c));
+      child.on("close", (code) => resolve({ code, err }));
+    });
+    assert.equal(r.code, 1, r.err);
+    assert.ok(seen.length >= 1, `the app reached the fake server: ${r.err}`);
+    assert.ok(seen.every((a) => a === "Bearer sk-sandbox-only-000001"), `keys sent: ${seen}`);
+    assert.ok(!r.err.includes("sk-sandbox-only-000001"), "and never printed");
+  } finally {
+    await new Promise((r) => server.close(r));
+    rmSync(root, { recursive: true, force: true });
   }
 });
