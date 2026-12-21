@@ -33,6 +33,9 @@ from pathlib import Path
 from .fetch_data import (ROOT, LLM, build_corpus, build_splits, corpus_present, github_status, load_pins,
                          splits_present, stream_download)
 from .finetune import fmt_duration
+from . import release_notes
+from .release import PART_BYTES
+from .release_notes import DISPLAY_NAMES  # noqa: F401  (release titles and reports name each size the same way)
 
 DATA = ROOT / "data"
 MODELS = ROOT / "models"
@@ -82,9 +85,6 @@ NEED_GITHUB = ("GitHub sign-in is needed: the safe agent-security examples (real
                "through the GitHub CLI, and a model trained on attacks only learns to call everything unsafe. "
                "Run `gh auth login` (free account; it opens the browser), then run the same script again. "
                "Everything downloaded so far is kept.")
-# How each size is named in release titles and reports (the Ollama name stays ember-mini, ember, ...).
-DISPLAY_NAMES = {"mini": "Ember Mini (0.8B)", "ember": "Ember (2B)", "pro": "Ember Pro (4B)", "max": "Ember Max (9B)"}
-
 STAGES = ["check", "data", "base", "pretrain", "sft", "finetune", "tools", "package", "evaluate", "output"]
 
 
@@ -195,6 +195,30 @@ def check_machine(size: str, gpu: dict, ram: tuple[float, float], disk_free_gb: 
 
 
 # ----------------------------------------------------------------------------- running
+
+def repo_relative_jsonl(text: str) -> str:
+    """Rewrite absolute paths under the repository inside a JSONL log as repository-relative ones."""
+    root = str(ROOT).replace("\\", "/").rstrip("/") + "/"
+    out = []
+    for line in text.splitlines():
+        try:
+            rec = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+
+        def fix(v):
+            if isinstance(v, dict):
+                return {k: fix(x) for k, x in v.items()}
+            if isinstance(v, list):
+                return [fix(x) for x in v]
+            if isinstance(v, str):
+                norm = v.replace("\\", "/")
+                if norm.lower().startswith(root.lower()):
+                    return norm[len(root):]
+            return v
+        out.append(json.dumps(fix(rec)))
+    return "\n".join(out) + ("\n" if out else "")
+
 
 def dir_size_gb(path: Path) -> float:
     path = Path(path)
@@ -523,7 +547,8 @@ class Builder:
             r = score(examples, ask)
             r["_meta"] = {"model": model, "examples": len(examples), "seconds": round(time.time() - t0, 1)}
             results[model] = r
-        scores = {"test_file": str(test), "examples": len(examples), "base": self.s.ollama_base,
+        scores = {"test_file": test.name,  # a file name, not a local path: scores.json is published
+                   "examples": len(examples), "base": self.s.ollama_base,
                   "ember": self.s.name, "results": results, "verdict": verdict(results, self.s.ollama_base, self.s.name)}
         (self.dir / "scores.json").write_text(json.dumps(scores, indent=2), encoding="utf-8")
         self.say("  " + scores["verdict"]["text"])
@@ -540,11 +565,13 @@ class Builder:
             self.say(f"  copying {gguf.name} ({gguf.stat().st_size / 2**30:.1f} GB)")
             shutil.copyfile(gguf, dest)
         shutil.copyfile(self.package_dir / "Modelfile", self.output / "Modelfile")
-        for src, name in ((self.dir / "scores.json", "scores.json"),
-                          (self.pretrain_dir / "train_log.jsonl", "pretrain_log.jsonl"),
+        if (self.dir / "scores.json").exists():
+            shutil.copyfile(self.dir / "scores.json", self.output / "scores.json")
+        # The training logs are published with the model; their paths are made relative to the repository.
+        for src, name in ((self.pretrain_dir / "train_log.jsonl", "pretrain_log.jsonl"),
                           (self.ft_dir / "train_log.jsonl", "finetune_log.jsonl")):
             if src.exists():
-                shutil.copyfile(src, self.output / name)
+                (self.output / name).write_text(repo_relative_jsonl(src.read_text(encoding="utf-8")), encoding="utf-8")
         info = {"name": self.s.name, "size": self.size, "mode": self.mode, "base": self.s.hf_id,
                 "quant": self.outtype.upper() if self.outtype != "q8_0" else "Q8_0", "plan": self.p,
                 "built": datetime.now().isoformat(timespec="seconds")}
@@ -557,31 +584,25 @@ class Builder:
 
     # --- report
     def report(self, info: dict) -> str:
+        """report.md, which is also the GitHub release notes: the layout in release_notes.py."""
         scores = json.loads((self.dir / "scores.json").read_text(encoding="utf-8")) if (self.dir / "scores.json").exists() else None
         pre = read_log(self.pretrain_dir / "train_log.jsonl")
         ft = read_log(self.ft_dir / "train_log.jsonl")
-        data = self.state["done"].get("data", {})
-        lines = [f"# {DISPLAY_NAMES[self.size]}, {info['built'][:10]}", "",
-                 f"Base model: {self.s.hf_id} (Apache-2.0). {self.mode.capitalize()} build. GGUF: {info['quant']}."
-                 + (" Trained with a 4-bit base (QLoRA)." if self.use_4bit else ""), ""]
-        if scores:
-            lines += [f"## Scores on {scores['examples']} held-out test examples", "",
-                      "Both models answer the same test examples, which were never used in training.", "",
-                      score_table(scores), "", scores["verdict"]["text"], ""]
-        else:
-            lines += ["## Scores", "", "Not scored: Ollama was not available on this computer.", ""]
-        lines += ["## Training", "",
-                  f"- Continued pre-training: {pre.get('tokens', 0):,} tokens of security text, "
-                  f"validation loss {fmt_loss(pre.get('val_first'))} -> {fmt_loss(pre.get('val_last'))}, "
-                  f"{fmt_duration(pre.get('seconds', 0))}.",
-                  f"- Fine-tune: {self.p['sft_examples']} examples (at most {self.p['max_per_job']} per job), "
-                  f"{self.p['epochs']} epoch(s), validation loss {fmt_loss(ft.get('val_first'))} -> "
-                  f"{fmt_loss(ft.get('val_last'))}, {fmt_duration(ft.get('seconds', 0))}."]
-        skipped = data.get("skipped") or []
-        if skipped:
-            lines.append(f"- Labelled sources skipped (no GitHub sign-in): {', '.join(skipped)}.")
-        lines += ["", "Training data comes only from the approved sources in docs/DATA.md.", ""]
-        return "\n".join(lines)
+        gguf = Path(self.state["done"].get("package", {}).get("gguf", ""))
+        gguf_bytes = gguf.stat().st_size if gguf.is_file() else 0
+        gpu = getattr(self, "gpu", {}) or {}
+        skipped = self.state["done"].get("data", {}).get("skipped") or []
+        meta = {"size": self.size, "name": self.s.name, "base": self.s.hf_id, "quant": info["quant"],
+                "date": info["built"][:10], "gguf_bytes": gguf_bytes, "parts": max(1, -(-gguf_bytes // PART_BYTES)),
+                "hardware": gpu.get("name") or "CPU", "mode": self.mode, "four_bit": bool(getattr(self, "use_4bit", False)),
+                "pretrain": {"tokens": pre.get("tokens", 0), "val_first": pre.get("val_first"),
+                             "val_last": pre.get("val_last"), "seconds": pre.get("seconds", 0)} if pre else None,
+                "finetune": {"examples": self.p["sft_examples"], "max_per_job": self.p["max_per_job"],
+                             "epochs": self.p["epochs"], "val_first": ft.get("val_first"), "val_last": ft.get("val_last"),
+                             "seconds": ft.get("seconds", 0)},
+                "extra_notes": [f"Labelled sources skipped for lack of a GitHub sign-in: {', '.join(skipped)}."]
+                if skipped else []}
+        return release_notes.notes(meta, scores)
 
     # --- driver
     def build(self, restart: bool = False) -> None:
