@@ -4,8 +4,8 @@ import path from "node:path";
 import pc from "picocolors";
 
 import { CodingAgent } from "./agent.js";
-import { startRepl } from "./cli.js";
 import { loadConfig, PROVIDERS } from "./config.js";
+import { applySetupResult, decideStartup, defaultEnvPath, NOT_CONFIGURED_MESSAGE } from "./setupLogic.js";
 import { toolDefinitions } from "./tools.js";
 
 type ParsedArgs = {
@@ -15,6 +15,7 @@ type ParsedArgs = {
   prompt?: string;
   showHelp: boolean;
   showTools: boolean;
+  forceSetup: boolean;
 };
 
 function printHelp(): void {
@@ -25,6 +26,7 @@ function printHelp(): void {
   process.stdout.write(`  npm run dev -- --model qwen3.5:2b      (local Ollama, the default)\n`);
   process.stdout.write(`  npm run dev -- --provider gemini --model gemini-2.5-flash\n`);
   process.stdout.write(`  npm run dev -- --provider openai --model gpt-5-mini\n`);
+  process.stdout.write(`  npm run dev -- --setup                 (pick a provider and model again)\n`);
   process.stdout.write(`    (any OpenAI-compatible server: set OPENAI_BASE_URL, e.g. OpenRouter, Groq, LM Studio, vLLM)\n\n`);
   process.stdout.write(`Flags:\n`);
   process.stdout.write(`  --help   Show this help text\n`);
@@ -32,6 +34,8 @@ function printHelp(): void {
   process.stdout.write(`  --cwd    Set the workspace root\n`);
   process.stdout.write(`  --provider  local (default, Ollama on this machine), openai, anthropic or gemini\n`);
   process.stdout.write(`  --model  Override the model for the chosen provider\n`);
+  process.stdout.write(`  --setup  Run the first-run setup again (choose a provider, key and model)\n\n`);
+  process.stdout.write(`With nothing configured, Ember asks which model to use the first time it starts.\n`);
 }
 
 function printTools(): void {
@@ -48,6 +52,7 @@ function parseArgs(argv: string[]): ParsedArgs {
   const promptParts: string[] = [];
   let showHelp = false;
   let showTools = false;
+  let forceSetup = false;
 
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
@@ -56,6 +61,10 @@ function parseArgs(argv: string[]): ParsedArgs {
     }
     if (arg === "--help") {
       showHelp = true;
+      continue;
+    }
+    if (arg === "--setup") {
+      forceSetup = true;
       continue;
     }
     if (arg === "--tools") {
@@ -88,7 +97,7 @@ function parseArgs(argv: string[]): ParsedArgs {
     promptParts.push(arg);
   }
 
-  const parsed: ParsedArgs = { cwd, showHelp, showTools };
+  const parsed: ParsedArgs = { cwd, showHelp, showTools, forceSetup };
   if (provider !== undefined) {
     parsed.provider = provider;
   }
@@ -101,8 +110,26 @@ function parseArgs(argv: string[]): ParsedArgs {
   return parsed;
 }
 
+/** Show the setup screens, then use (and, only if the user agreed, save) the choice. */
+async function runSetup(): Promise<boolean> {
+  const { runSetupWizard } = await import("./setup.js");
+  const envPath = defaultEnvPath();
+  const result = await runSetupWizard({ env: process.env, envPath });
+  if (!result) {
+    process.stdout.write(`${pc.yellow("Setup cancelled. Nothing was saved.")}\n`);
+    return false;
+  }
+  const saved = applySetupResult(result, { envPath });
+  if (saved.length > 0) {
+    process.stdout.write(`${pc.green(`Saved ${saved.join(", ")} to ${envPath}`)}\n`);
+  } else {
+    process.stdout.write(`${pc.dim("Using this choice for this run only. Nothing was saved.")}\n`);
+  }
+  return true;
+}
+
 async function main(): Promise<void> {
-  const { cwd, provider, model, prompt, showHelp, showTools } = parseArgs(process.argv.slice(2));
+  const { cwd, provider, model, prompt, showHelp, showTools, forceSetup } = parseArgs(process.argv.slice(2));
   if (showHelp) {
     printHelp();
     return;
@@ -111,30 +138,62 @@ async function main(): Promise<void> {
     printTools();
     return;
   }
-  const config = loadConfig({
-    ...(provider !== undefined ? { provider } : {}),
-    ...(model !== undefined ? { model } : {}),
-  });
-  const agent = new CodingAgent({
-    provider: config.provider,
-    apiKey: config.apiKey,
-    model: config.model,
-    cwd,
-    ...(config.baseURL ? { baseURL: config.baseURL } : {}),
-    ...(config.reasoningEffort ? { reasoningEffort: config.reasoningEffort } : {}),
-  });
 
-  if (prompt) {
-    const result = await agent.runTurn(prompt);
-    process.stdout.write(`${result.text}\n`);
+  const decision = decideStartup({
+    env: process.env,
+    isTTY: Boolean(process.stdin.isTTY && process.stdout.isTTY),
+    forceSetup,
+    hasProviderFlag: provider !== undefined,
+    hasModelFlag: model !== undefined,
+  });
+  if (decision === "fail") {
+    throw new Error(NOT_CONFIGURED_MESSAGE);
+  }
+  if (decision === "setup" && !(await runSetup())) {
     return;
   }
 
-  await startRepl(agent, {
-    provider: config.provider,
-    model: config.model,
-    cwd,
-  });
+  // Flags apply unless setup just ran (then the user's fresh choice wins).
+  let overrides: Parameters<typeof loadConfig>[0] =
+    decision === "setup"
+      ? {}
+      : {
+          ...(provider !== undefined ? { provider } : {}),
+          ...(model !== undefined ? { model } : {}),
+        };
+
+  for (;;) {
+    const config = loadConfig(overrides);
+    const agent = new CodingAgent({
+      provider: config.provider,
+      apiKey: config.apiKey,
+      model: config.model,
+      cwd,
+      ...(config.baseURL ? { baseURL: config.baseURL } : {}),
+      ...(config.reasoningEffort ? { reasoningEffort: config.reasoningEffort } : {}),
+    });
+
+    if (prompt) {
+      const result = await agent.runTurn(prompt);
+      process.stdout.write(`${result.text}\n`);
+      return;
+    }
+
+    const { startRepl } = await import("./cli.js");
+    const reason = await startRepl(agent, {
+      provider: config.provider,
+      model: config.model,
+      cwd,
+    });
+    // /model inside the REPL: rerun setup, then start a fresh REPL on the new choice
+    // (or on the old one if setup was cancelled).
+    if (reason !== "setup") {
+      return;
+    }
+    if (await runSetup()) {
+      overrides = {};
+    }
+  }
 }
 
 main().catch((error) => {

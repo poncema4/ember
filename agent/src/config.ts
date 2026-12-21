@@ -1,8 +1,17 @@
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
 import { config as loadEnv } from "dotenv";
 import { z } from "zod";
 import type { ProviderName } from "./providers.js";
 
-loadEnv({ quiet: true });
+// Settings come from .env in the current folder, then agent/.env (where first-run setup saves;
+// setupLogic.defaultEnvPath points at the same file). EMBER_ENV_FILE names one file to use
+// instead. Values already in the environment win.
+const agentEnv = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", ".env");
+const envOverride = process.env.EMBER_ENV_FILE?.trim();
+const envFiles = envOverride ? [path.resolve(envOverride)] : [...new Set([path.resolve(".env"), agentEnv])];
+loadEnv({ quiet: true, path: envFiles });
 
 export const PROVIDERS = ["local", "openai", "anthropic", "gemini"] as const;
 

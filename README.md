@@ -49,7 +49,7 @@ A 2-billion-parameter model can't match large hosted models at everything. Train
 
 ## Quick start
 
-Requirements: Python 3.12, Node 22+, [Ollama](https://ollama.com). No GPU needed. Commands below are for Windows; on macOS/Linux use `.venv/bin/` instead of `.venv/Scripts/`.
+Requirements: Python 3.12, Node 22+, and [Ollama](https://ollama.com) for local models. No GPU needed. Commands below are for Windows; on macOS/Linux use `.venv/bin/` instead of `.venv/Scripts/`.
 
 ```bash
 # the model side
@@ -61,11 +61,22 @@ ollama pull qwen3.5:2b
 ollama pull nomic-embed-text
 .venv/Scripts/python.exe -m ember.cli ask "Is this MCP tool description safe? ..."
 
-# the agent (runs on local Ollama by default: no API key, nothing leaves the machine)
+# the agent
 cd agent
 npm install
 npm run dev
 ```
+
+### The first time you start the agent
+
+You don't need to edit any files. The first time you run `npm run dev`, Ember asks which model you want to use:
+
+1. **Local model with Ollama** (the default). Free and private: the model runs on your own computer and nothing leaves it. Ember checks that [Ollama](https://ollama.com/download) is running; if it isn't, it tells you how to install and start it, and you press `r` to try again. Then it shows the models already on your computer plus the recommended one (`qwen3.5:2b`). If the model you pick isn't downloaded yet, Ember asks first, for example "Download qwen3.5:2b (about 2.7 GB)? [y/N]". It downloads only if you press `y`, with a progress bar you can cancel with Ctrl+C. Any other answer takes you back to the list.
+2. **OpenAI / ChatGPT**, **Anthropic / Claude** or **Google / Gemini**. Paste your API key (it stays hidden while you type). Ember checks the key with one small request and asks again if it doesn't work. Then pick a model from the list or type another name. For OpenAI you can also enter the address of any OpenAI-compatible server (OpenRouter, Groq, LM Studio and others), or press Enter for OpenAI itself.
+
+At the end Ember asks whether to remember your choice, and separately whether to save your API key, for next time. Both answers default to no. If you say yes, they are written to `agent/.env`, a file that stays on your computer and is never committed to git. If you say no, the choice is used for this run only and Ember asks again next time.
+
+To change your choice later, run `npm run dev -- --setup`, or type `/model` inside the agent. Passing `--provider` or `--model` on the command line skips the questions. When Ember runs without a terminal (in a script or a pipe) and nothing is set up yet, it stops with a message telling you what to set instead of waiting for an answer.
 
 Inside the agent:
 
@@ -75,7 +86,7 @@ Inside the agent:
 | `/review <file>` | Secure code review of a file in the workspace, with CWE findings and fixes. If the MITRE CWE notes are built (`python -m ember.reference`, see `llm/README.md`), each CWE finding also shows MITRE's official name and recommended mitigation |
 | anything else | A normal conversation with tool use (read, search and edit files in the workspace) |
 
-Settings live in `agent/.env` (copy `.env.example`): `EMBER_MODEL` picks the local model (`qwen3.5:2b` today, `ember` once the fine-tuned model is packaged), and `EMBER_PROVIDER` switches to another provider (see below).
+Settings live in `agent/.env`, which the first-run setup writes for you (or copy `.env.example` and edit it by hand): `EMBER_MODEL` picks the local model (`qwen3.5:2b` today, `ember` once the fine-tuned model is packaged), and `EMBER_PROVIDER` switches to another provider (see below).
 
 ### Use any model
 
