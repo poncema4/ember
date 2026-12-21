@@ -2,6 +2,7 @@ import Anthropic, { APIConnectionError, APIConnectionTimeoutError } from "@anthr
 import type { MessageParam, ToolResultBlockParam } from "@anthropic-ai/sdk/resources/messages";
 import { GoogleGenAI, FunctionCallingConfigMode } from "@google/genai";
 
+import { maxTokensFor, type Mode } from "./mode.js";
 import { redactSecret } from "./sanitize.js";
 import { executeTool, toolDefinitions, type ConfirmTool } from "./tools.js";
 
@@ -36,6 +37,8 @@ export interface LlmProvider {
   // models otherwise wander into tool calls instead of giving the verdict.
   check(prompt: string): Promise<AgentTurnResult>;
   clear(): void;
+  /** Quick (thinking off, short answers) or Deep (thinking on, more room). */
+  mode: Mode;
   /** Asked before every side-effecting tool call (write_file, run_shell). Unset means deny. */
   confirmTool?: ConfirmTool | undefined;
 }
@@ -46,6 +49,7 @@ export type AnthropicProviderArgs = {
   cwd: string;
   baseURL?: string;
   disableThinking?: boolean;
+  mode?: Mode;
   /** The server is the local Ollama: never send ANTHROPIC_AUTH_TOKEN, explain a refused connection. */
   local?: boolean;
   confirmTool?: ConfirmTool;
@@ -54,13 +58,14 @@ export type AnthropicProviderArgs = {
 
 export class AnthropicProvider implements LlmProvider {
   confirmTool: ConfirmTool | undefined;
+  mode: Mode;
   private readonly client: Anthropic;
   private readonly model: string;
   private readonly cwd: string;
   private readonly baseURL: string;
   private readonly local: boolean;
   private readonly messages: MessageParam[] = [];
-  private readonly extra: { thinking?: { type: "disabled" } };
+  private readonly disableThinking: boolean;
 
   // baseURL lets the same Messages-API client talk to a local Ollama server (which serves /v1/messages).
   // disableThinking: small local "thinking" models (Qwen3.5) otherwise spend the whole token budget
@@ -79,7 +84,14 @@ export class AnthropicProvider implements LlmProvider {
     this.model = args.model;
     this.cwd = args.cwd;
     this.confirmTool = args.confirmTool;
-    this.extra = args.disableThinking ? { thinking: { type: "disabled" } } : {};
+    this.disableThinking = args.disableThinking ?? false;
+    this.mode = args.mode ?? "quick";
+  }
+
+  // Quick: thinking off (when asked for) and 2048 tokens. Deep: the model may think, with room for it.
+  private extra(): { max_tokens: number; thinking?: { type: "disabled" } } {
+    const thinkingOff = this.disableThinking && this.mode === "quick";
+    return { max_tokens: maxTokensFor(this.mode), ...(thinkingOff ? { thinking: { type: "disabled" as const } } : {}) };
   }
 
   clear(): void {
@@ -109,9 +121,8 @@ export class AnthropicProvider implements LlmProvider {
   async check(prompt: string): Promise<AgentTurnResult> {
     const response = await this.create({
       model: this.model,
-      max_tokens: 2048,
       temperature: 0,
-      ...this.extra,
+      ...this.extra(),
       system: CHECK_SYSTEM_PROMPT,
       messages: [{ role: "user", content: prompt }],
     });
@@ -133,8 +144,7 @@ export class AnthropicProvider implements LlmProvider {
     for (let i = 0; i < 8; i += 1) {
       const response = await this.create({
         model: this.model,
-        max_tokens: 2048,
-        ...this.extra,
+        ...this.extra(),
         system: SYSTEM_PROMPT,
         messages: this.messages,
         tools: toolDefinitions,
@@ -189,12 +199,15 @@ type GeminiContent = {
 
 export class GeminiProvider implements LlmProvider {
   confirmTool: ConfirmTool | undefined;
+  // Kept for the header; Gemini requests are the same in both modes.
+  mode: Mode = "quick";
   private readonly client: GoogleGenAI;
   private readonly model: string;
   private readonly cwd: string;
   private readonly contents: GeminiContent[] = [];
 
-  constructor(args: { apiKey: string; model: string; cwd: string; baseURL?: string; confirmTool?: ConfirmTool }) {
+  constructor(args: { apiKey: string; model: string; cwd: string; baseURL?: string; confirmTool?: ConfirmTool; mode?: Mode }) {
+    this.mode = args.mode ?? "quick";
     this.client = new GoogleGenAI({
       apiKey: args.apiKey,
       httpOptions: { baseUrl: args.baseURL || GEMINI_DEFAULT_BASE_URL },
@@ -324,13 +337,14 @@ const CHECK_MAX_COMPLETION_TOKENS = 8192;
 
 export class OpenAIProvider implements LlmProvider {
   confirmTool: ConfirmTool | undefined;
+  mode: Mode;
   private readonly apiKey: string;
   private readonly model: string;
   private readonly cwd: string;
   private readonly baseURL: string;
   private readonly timeoutMs: number;
   private readonly maxResponseBytes: number;
-  private readonly extra: { reasoning_effort?: string };
+  private readonly reasoningEffort: string | undefined;
   private readonly messages: OpenAIMessage[] = [];
 
   constructor(args: {
@@ -342,6 +356,7 @@ export class OpenAIProvider implements LlmProvider {
     reasoningEffort?: string;
     confirmTool?: ConfirmTool;
     maxResponseBytes?: number;
+    mode?: Mode;
   }) {
     this.apiKey = args.apiKey;
     this.model = args.model;
@@ -350,7 +365,16 @@ export class OpenAIProvider implements LlmProvider {
     this.timeoutMs = args.timeoutMs ?? OPENAI_DEFAULT_TIMEOUT_MS;
     this.maxResponseBytes = args.maxResponseBytes ?? OPENAI_MAX_RESPONSE_BYTES;
     this.confirmTool = args.confirmTool;
-    this.extra = args.reasoningEffort ? { reasoning_effort: args.reasoningEffort } : {};
+    this.reasoningEffort = args.reasoningEffort || undefined;
+    this.mode = args.mode ?? "quick";
+  }
+
+  // Deep drops reasoning_effort "none" (the fast default for servers on this computer), so a
+  // thinking model reasons before it answers. Any other effort the user set is kept.
+  private extra(): { reasoning_effort?: string } {
+    const effort = this.reasoningEffort;
+    if (!effort || (this.mode === "deep" && effort.toLowerCase() === "none")) return {};
+    return { reasoning_effort: effort };
   }
 
   clear(): void {
@@ -361,8 +385,8 @@ export class OpenAIProvider implements LlmProvider {
     const body: Record<string, unknown> = {
       model: this.model,
       temperature: 0,
-      max_tokens: CHECK_MAX_TOKENS,
-      ...this.extra,
+      max_tokens: this.mode === "deep" ? CHECK_MAX_COMPLETION_TOKENS : CHECK_MAX_TOKENS,
+      ...this.extra(),
       messages: [
         { role: "system", content: CHECK_SYSTEM_PROMPT },
         { role: "user", content: prompt },
@@ -402,7 +426,7 @@ export class OpenAIProvider implements LlmProvider {
     for (let i = 0; i < 8; i += 1) {
       const response = await this.post({
         model: this.model,
-        ...this.extra,
+        ...this.extra(),
         messages: [{ role: "system", content: SYSTEM_PROMPT }, ...this.messages],
         tools,
       });
