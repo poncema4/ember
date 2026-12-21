@@ -1,10 +1,13 @@
-import { randomUUID, timingSafeEqual } from "node:crypto";
-import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { randomUUID } from "node:crypto";
+import { createServer, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
 
-import { config as loadEnv } from "dotenv";
+import { loadAgentEnv } from "./envPath.js";
+import { CompatProxyError, guardRequest, listenMessage, readJsonBody, resolveProxyToken } from "./localProxyGuard.js";
 import { providerModelCatalog } from "../shared/providerModels.js";
 
-loadEnv({ quiet: true });
+// Settings come from agent/.env (or EMBER_ENV_FILE), never a .env in the launch folder.
+loadAgentEnv();
 
 type AnthropicMessageRequest = {
   model?: string;
@@ -63,18 +66,6 @@ type OllamaTool = {
   };
 };
 
-class CompatProxyError extends Error {
-  statusCode: number;
-  errorType: string;
-
-  constructor(message: string, statusCode = 500, errorType = "api_error") {
-    super(message);
-    this.name = "CompatProxyError";
-    this.statusCode = statusCode;
-    this.errorType = errorType;
-  }
-}
-
 const PORT = Number(process.env.ANTHROPIC_COMPAT_PORT ?? "8792");
 const ACTIVE_MODEL = process.env.OLLAMA_MODEL?.trim() || "qwen3";
 const OLLAMA_BASE_URL = normalizeBaseUrl(process.env.OLLAMA_BASE_URL ?? "http://127.0.0.1:11434");
@@ -82,7 +73,9 @@ const OLLAMA_API_KEY = readConfiguredSecret(process.env.OLLAMA_API_KEY);
 const OLLAMA_KEEP_ALIVE = process.env.OLLAMA_KEEP_ALIVE?.trim();
 const OLLAMA_NUM_CTX = parseOptionalInt(process.env.OLLAMA_NUM_CTX);
 const OLLAMA_NUM_PREDICT = parseOptionalInt(process.env.OLLAMA_NUM_PREDICT);
-const LOCAL_PROXY_AUTH_TOKEN = readConfiguredSecret(process.env.ANTHROPIC_AUTH_TOKEN);
+// Always required: ANTHROPIC_AUTH_TOKEN (a placeholder value does not count), or a random token
+// printed once at start.
+const PROXY_TOKEN = resolveProxyToken({ ANTHROPIC_AUTH_TOKEN: readConfiguredSecret(process.env.ANTHROPIC_AUTH_TOKEN) });
 
 const PRIORITY_TOOLS = new Set([
   "Read",
@@ -109,7 +102,9 @@ const OLLAMA_AGENT_PREFIX = [
 
 const server = createServer(async (req, res) => {
   try {
-    const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "127.0.0.1"}`);
+    // The Host header is checked below, never used to build URLs.
+    const url = new URL(req.url ?? "/", "http://127.0.0.1");
+    guardRequest(req, { port: listeningPort(), token: PROXY_TOKEN.token, pathname: url.pathname });
 
     if (req.method === "GET" && (url.pathname === "/" || url.pathname === "/health")) {
       return sendJson(res, 200, {
@@ -118,8 +113,6 @@ const server = createServer(async (req, res) => {
         model: ACTIVE_MODEL,
       });
     }
-
-    assertLocalProxyAuth(req);
 
     if (req.method === "GET" && url.pathname === "/v1/models") {
       return sendJson(res, 200, buildModelsPage());
@@ -136,12 +129,12 @@ const server = createServer(async (req, res) => {
     }
 
     if (req.method === "POST" && url.pathname === "/v1/messages/count_tokens") {
-      const body = asMessageRequest(await readJson(req));
+      const body = asMessageRequest(await readJsonBody(req));
       return sendJson(res, 200, { input_tokens: estimateInputTokens(body) });
     }
 
     if (req.method === "POST" && url.pathname === "/v1/messages") {
-      const body = asMessageRequest(await readJson(req));
+      const body = asMessageRequest(await readJsonBody(req));
       const result = await handleMessages(body);
       if (body.stream) {
         return sendMessageStream(res, result);
@@ -159,6 +152,11 @@ const server = createServer(async (req, res) => {
   } catch (error) {
     const statusCode = error instanceof CompatProxyError ? error.statusCode : 500;
     const errorType = error instanceof CompatProxyError ? error.errorType : "api_error";
+    if (statusCode === 413) {
+      // The rest of an oversized body is never read: close the connection after answering.
+      res.setHeader("Connection", "close");
+      res.on("finish", () => req.destroy());
+    }
     return sendJson(res, statusCode, {
       type: "error",
       error: {
@@ -173,8 +171,12 @@ const server = createServer(async (req, res) => {
 server.headersTimeout = 15_000;
 server.requestTimeout = 60_000;
 
+function listeningPort(): number {
+  return (server.address() as AddressInfo | null)?.port ?? PORT;
+}
+
 server.listen(PORT, "127.0.0.1", () => {
-  process.stdout.write(`Ember Ollama proxy listening on http://127.0.0.1:${PORT} (ollama:${ACTIVE_MODEL})\n`);
+  process.stdout.write(listenMessage("Ember Ollama proxy", listeningPort(), `ollama:${ACTIVE_MODEL}`, PROXY_TOKEN));
 });
 
 async function handleMessages(body: AnthropicMessageRequest) {
@@ -591,48 +593,6 @@ function buildModelInfo(id: string) {
   };
 }
 
-function assertLocalProxyAuth(req: IncomingMessage): void {
-  if (!LOCAL_PROXY_AUTH_TOKEN) {
-    return;
-  }
-
-  const bearerHeader = req.headers.authorization?.trim() ?? "";
-  const apiKeyHeader = req.headers["x-api-key"];
-  const bearerToken = bearerHeader.toLowerCase().startsWith("bearer ")
-    ? bearerHeader.slice("bearer ".length).trim()
-    : "";
-  const apiKey =
-    typeof apiKeyHeader === "string"
-      ? apiKeyHeader.trim()
-      : Array.isArray(apiKeyHeader)
-        ? apiKeyHeader[0]?.trim() ?? ""
-        : "";
-
-  if (secureTokenMatch(bearerToken, LOCAL_PROXY_AUTH_TOKEN) || secureTokenMatch(apiKey, LOCAL_PROXY_AUTH_TOKEN)) {
-    return;
-  }
-
-  throw new CompatProxyError(
-    "Local Ollama proxy rejected the request because the session auth token was missing or invalid. Restart Ember and try again.",
-    401,
-    "authentication_error",
-  );
-}
-
-function secureTokenMatch(actual: string, expected: string): boolean {
-  if (!actual || !expected) {
-    return false;
-  }
-
-  const actualBuffer = Buffer.from(actual);
-  const expectedBuffer = Buffer.from(expected);
-  if (actualBuffer.length !== expectedBuffer.length) {
-    return false;
-  }
-
-  return timingSafeEqual(actualBuffer, expectedBuffer);
-}
-
 function normalizeBaseUrl(value: string): string {
   return value.endsWith("/") ? value.slice(0, -1) : value;
 }
@@ -821,32 +781,6 @@ function sendMessageStream(
 function writeSse(res: ServerResponse, event: string, data: unknown) {
   res.write(`event: ${event}\n`);
   res.write(`data: ${JSON.stringify(data)}\n\n`);
-}
-
-const MAX_BODY_BYTES = 10 * 1024 * 1024; // 10 MB is far more than any real chat request needs
-
-async function readJson(req: IncomingMessage): Promise<unknown> {
-  const chunks: Buffer[] = [];
-  let size = 0;
-  for await (const chunk of req) {
-    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-    size += buf.length;
-    if (size > MAX_BODY_BYTES) {
-      req.destroy();
-      throw new CompatProxyError("Request body is too large (limit 10 MB)", 413, "request_too_large");
-    }
-    chunks.push(buf);
-  }
-
-  const text = Buffer.concat(chunks).toString("utf8");
-  if (text.length === 0) {
-    throw new CompatProxyError("Request body is empty", 400, "invalid_request_error");
-  }
-  try {
-    return JSON.parse(text);
-  } catch {
-    throw new CompatProxyError("Request body is not valid JSON", 400, "invalid_request_error");
-  }
 }
 
 /** Reject bodies that are not an object with a messages array, before touching their fields. */

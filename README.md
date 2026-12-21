@@ -62,7 +62,7 @@ ollama pull nomic-embed-text
 .venv/Scripts/python.exe -m ember.cli ask "Is this MCP tool description safe? ..."
 
 # the agent
-cd agent
+cd ../agent
 npm install
 npm run dev
 ```
@@ -71,8 +71,8 @@ npm run dev
 
 You don't need to edit any files. The first time you run `npm run dev`, Ember asks which model you want to use:
 
-1. **Local model with Ollama** (the default). Free and private: the model runs on your own computer and nothing leaves it. Ember checks that [Ollama](https://ollama.com/download) is running; if it isn't, it tells you how to install and start it, and you press `r` to try again. Then it shows the models already on your computer plus the recommended one (`qwen3.5:2b`). If the model you pick isn't downloaded yet, Ember asks first, for example "Download qwen3.5:2b (about 2.7 GB)? [y/N]". It downloads only if you press `y`, with a progress bar you can cancel with Ctrl+C. Any other answer takes you back to the list.
-2. **OpenAI / ChatGPT**, **Anthropic / Claude** or **Google / Gemini**. Paste your API key (it stays hidden while you type). Ember checks the key with one small request and asks again if it doesn't work. Then pick a model from the list or type another name. For OpenAI you can also enter the address of any OpenAI-compatible server (OpenRouter, Groq, LM Studio and others), or press Enter for OpenAI itself.
+1. **Local model with Ollama** (the default). Free and private: the model runs on your own computer and nothing leaves it. Ember checks that [Ollama](https://ollama.com/download) is running; if it isn't, it tells you how to install and start it, and you press `r` to try again. Then it shows the models already on your computer plus the recommended one (`qwen3.5:2b`). If the model you pick isn't downloaded yet, Ember asks first, for example "Download qwen3.5:2b (about 2.7 GB)? [y/N]". It downloads only if you press `y`, with a progress bar you can cancel with Ctrl+C. Any other key (`n`, Enter or anything else) means no and takes you back to the list.
+2. **OpenAI / ChatGPT**, **Anthropic / Claude** or **Google / Gemini**. Paste your API key (it stays hidden while you type). Ember checks the key with one small request and asks again if it doesn't work. Then pick a model from the list or type another name. For OpenAI you can also enter the address of any OpenAI-compatible server (OpenRouter, Groq, LM Studio and others), or press Enter for OpenAI itself. The address must start with `https://`, except for a server on your own computer (`localhost` or `127.0.0.1`), and a key saved for OpenAI is never reused for a different address.
 
 At the end Ember asks whether to remember your choice, and separately whether to save your API key, for next time. Both answers default to no. If you say yes, they are written to `agent/.env`, a file that stays on your computer and is never committed to git. If you say no, the choice is used for this run only and Ember asks again next time.
 
@@ -84,9 +84,22 @@ Inside the agent:
 |---|---|
 | `/check <text>` | Agent security: checks a prompt, MCP tool description or tool output, and shows a SAFE / UNSAFE card with findings and fixes |
 | `/review <file>` | Secure code review of a file in the workspace, with CWE findings and fixes. If the MITRE CWE notes are built (`python -m ember.reference`, see `llm/README.md`), each CWE finding also shows MITRE's official name and recommended mitigation |
+| `/tools` | Lists the tools the model can use |
+| `/model` | Picks a different provider or model (runs setup again) |
+| `/clear` | Starts a new conversation |
+| `/help` | Lists these commands |
+| `/exit` | Quits (Esc works too) |
 | anything else | A normal conversation with tool use (read, search and edit files in the workspace) |
 
-Settings live in `agent/.env`, which the first-run setup writes for you (or copy `.env.example` and edit it by hand): `EMBER_MODEL` picks the local model (`qwen3.5:2b` today, `ember` once the fine-tuned model is packaged), and `EMBER_PROVIDER` switches to another provider (see below).
+**Tools ask first.** The model can read, list and search files in the workspace on its own. Writing a file or running a PowerShell command always needs your OK: Ember shows the exact command, or the file name and the start of the new content, and asks "Allow? [y/N]". Only `y` allows it; anything else says no and the model is told "denied by user". Shell commands are stopped after 60 seconds (change with `EMBER_SHELL_TIMEOUT_MS`) and their output is cut at 100 KB. A one-shot prompt (`npm run dev -- "your prompt"`) or a script has nobody to ask, so writes and commands are refused unless you add `--allow-tools` (or set `EMBER_ALLOW_TOOLS=1`).
+
+Settings live in `agent/.env`, which the first-run setup writes for you (or copy `.env.example` and edit it by hand): `EMBER_MODEL` picks the local model (`qwen3.5:2b` today, `ember` once the fine-tuned model is packaged), and `EMBER_PROVIDER` switches to another provider (see below). Ember reads only `agent/.env`, never a `.env` in the folder you start it from. A few more settings:
+
+| Setting | What it does |
+|---|---|
+| `EMBER_ENV_FILE` | Use this settings file instead of `agent/.env` |
+| `EMBER_REFERENCE_DIR` | The folder with the reference notes; the MITRE CWE notes are in its `cwe` folder (default: `data/reference` in this repo) |
+| `OPENAI_REASONING_EFFORT` | How hard an OpenAI reasoning model thinks (for example `minimal`); servers on your computer default to `none` for speed |
 
 ### Use any model
 
@@ -95,11 +108,13 @@ Ember runs locally by default, but the agent works with any model. Pick one with
 | Provider | `EMBER_PROVIDER` | Settings |
 |---|---|---|
 | Local Ollama (default, no key, nothing leaves the machine) | `local` | `EMBER_MODEL`, `OLLAMA_BASE_URL` |
-| OpenAI, or any OpenAI-compatible endpoint (OpenRouter, Groq, LM Studio, vLLM, Ollama `/v1`) | `openai` | `OPENAI_API_KEY`, `OPENAI_BASE_URL` (default `https://api.openai.com/v1`), `OPENAI_MODEL` (default `gpt-5-mini`). No key needed when the URL is `localhost` or `127.0.0.1` |
+| OpenAI, or any OpenAI-compatible endpoint (OpenRouter, Groq, LM Studio, vLLM, Ollama `/v1`) | `openai` | `OPENAI_API_KEY`, `OPENAI_BASE_URL` (default `https://api.openai.com/v1`; must be `https://` unless it is `localhost` or `127.0.0.1`), `OPENAI_MODEL` (default `gpt-5-mini`). No key needed when the URL is `localhost` or `127.0.0.1` |
 | Anthropic | `anthropic` | `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL` |
 | Google Gemini | `gemini` | `GEMINI_API_KEY`, `GEMINI_MODEL` |
 
 Example: `npm run dev -- --provider openai --model gpt-5-mini`.
+
+The optional Claude-format proxies (`npm run proxy:ollama`, `npm run proxy:compat`) listen only on `127.0.0.1` and always need a session token: set `ANTHROPIC_AUTH_TOKEN`, or use the random token they print when they start. Clients send it as `x-api-key` (or `Authorization: Bearer`).
 
 Outputs from hosted models are never used as Ember training data.
 

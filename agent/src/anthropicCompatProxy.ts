@@ -1,8 +1,11 @@
-import { randomUUID, timingSafeEqual } from "node:crypto";
-import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { randomUUID } from "node:crypto";
+import { createServer, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
 
 import { FunctionCallingConfigMode, GoogleGenAI, createPartFromFunctionResponse } from "@google/genai";
-import { config as loadEnv } from "dotenv";
+import { loadAgentEnv } from "./envPath.js";
+import { CompatProxyError, guardRequest, listenMessage, readJsonBody, resolveProxyToken } from "./localProxyGuard.js";
+import { GEMINI_DEFAULT_BASE_URL } from "./providers.js";
 import { formatOpenAIAuthHint, resolveOpenAIAuth } from "../shared/openaiAuth.js";
 import {
   openAICompatibleMessagesToResponsesInput,
@@ -12,7 +15,8 @@ import {
 } from "../shared/openaiResponsesCompat.js";
 import { providerLabel, providerModelCatalog } from "../shared/providerModels.js";
 
-loadEnv({ quiet: true });
+// Settings come from agent/.env (or EMBER_ENV_FILE), never a .env in the launch folder.
+loadAgentEnv();
 
 type CompatProvider = "openai" | "gemini" | "groq" | "openrouter" | "ollama" | "copilot" | "zai";
 
@@ -89,27 +93,22 @@ const COPILOT_TOKEN =
   readConfiguredSecret(process.env.GITHUB_TOKEN) ||
   readConfiguredSecret(process.env.GH_TOKEN);
 const ZAI_API_KEY = readConfiguredSecret(process.env.ZAI_API_KEY);
-const LOCAL_PROXY_AUTH_TOKEN = readConfiguredSecret(process.env.ANTHROPIC_AUTH_TOKEN);
-const geminiClient = GEMINI_API_KEY ? new GoogleGenAI({ apiKey: GEMINI_API_KEY }) : null;
+// Always required: ANTHROPIC_AUTH_TOKEN (a placeholder value does not count), or a random token
+// printed once at start.
+const PROXY_TOKEN = resolveProxyToken({ ANTHROPIC_AUTH_TOKEN: readConfiguredSecret(process.env.ANTHROPIC_AUTH_TOKEN) });
+// An explicit base URL so GOOGLE_GEMINI_BASE_URL in the environment cannot redirect the key.
+const geminiClient = GEMINI_API_KEY
+  ? new GoogleGenAI({ apiKey: GEMINI_API_KEY, httpOptions: { baseUrl: GEMINI_DEFAULT_BASE_URL } })
+  : null;
 const OPENAI_AUTH = PROVIDER === "openai" ? resolveOpenAIAuth({ env: process.env }) : null;
-
-class CompatProxyError extends Error {
-  statusCode: number;
-  errorType: string;
-
-  constructor(message: string, statusCode = 500, errorType = "api_error") {
-    super(message);
-    this.name = "CompatProxyError";
-    this.statusCode = statusCode;
-    this.errorType = errorType;
-  }
-}
 
 assertProviderConfiguration();
 
 const server = createServer(async (req, res) => {
   try {
-    const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "127.0.0.1"}`);
+    // The Host header is checked below, never used to build URLs.
+    const url = new URL(req.url ?? "/", "http://127.0.0.1");
+    guardRequest(req, { port: listeningPort(), token: PROXY_TOKEN.token, pathname: url.pathname });
 
     if (req.method === "GET" && (url.pathname === "/health" || url.pathname === "/")) {
       return sendJson(res, 200, {
@@ -118,8 +117,6 @@ const server = createServer(async (req, res) => {
         model: ACTIVE_MODEL,
       });
     }
-
-    assertLocalProxyAuth(req);
 
     if (req.method === "GET" && url.pathname === "/v1/models") {
       return sendJson(res, 200, buildModelsPage());
@@ -131,14 +128,14 @@ const server = createServer(async (req, res) => {
     }
 
     if (req.method === "POST" && url.pathname === "/v1/messages/count_tokens") {
-      const body = (await readJson(req)) as AnthropicMessageRequest;
+      const body = asMessageRequest(await readJsonBody(req));
       return sendJson(res, 200, {
         input_tokens: estimateInputTokens(body),
       });
     }
 
     if (req.method === "POST" && url.pathname === "/v1/messages") {
-      const body = (await readJson(req)) as AnthropicMessageRequest;
+      const body = asMessageRequest(await readJsonBody(req));
       const result = await handleMessages(body);
       if (body.stream) {
         return sendMessageStream(res, result);
@@ -156,6 +153,11 @@ const server = createServer(async (req, res) => {
   } catch (error) {
     const statusCode = error instanceof CompatProxyError ? error.statusCode : 500;
     const errorType = error instanceof CompatProxyError ? error.errorType : "api_error";
+    if (statusCode === 413) {
+      // The rest of an oversized body is never read: close the connection after answering.
+      res.setHeader("Connection", "close");
+      res.on("finish", () => req.destroy());
+    }
     return sendJson(res, statusCode, {
       type: "error",
       error: {
@@ -166,9 +168,17 @@ const server = createServer(async (req, res) => {
   }
 });
 
+// A client that stalls mid-request should not hold a connection open forever.
+server.headersTimeout = 15_000;
+server.requestTimeout = 120_000;
+
+function listeningPort(): number {
+  return (server.address() as AddressInfo | null)?.port ?? PORT;
+}
+
 server.listen(PORT, "127.0.0.1", () => {
   process.stdout.write(
-    `Ember Anthropic-compatible proxy listening on http://127.0.0.1:${PORT} (${PROVIDER}:${ACTIVE_MODEL})\n`,
+    listenMessage("Ember Anthropic-compatible proxy", listeningPort(), `${PROVIDER}:${ACTIVE_MODEL}`, PROXY_TOKEN),
   );
 });
 
@@ -306,48 +316,6 @@ function assertProviderConfiguration(): void {
       "authentication_error",
     );
   }
-}
-
-function assertLocalProxyAuth(req: IncomingMessage): void {
-  if (!LOCAL_PROXY_AUTH_TOKEN) {
-    return;
-  }
-
-  const bearerHeader = req.headers.authorization?.trim() ?? "";
-  const apiKeyHeader = req.headers["x-api-key"];
-  const bearerToken = bearerHeader.toLowerCase().startsWith("bearer ")
-    ? bearerHeader.slice("bearer ".length).trim()
-    : "";
-  const apiKey =
-    typeof apiKeyHeader === "string"
-      ? apiKeyHeader.trim()
-      : Array.isArray(apiKeyHeader)
-        ? apiKeyHeader[0]?.trim() ?? ""
-        : "";
-
-  if (secureTokenMatch(bearerToken, LOCAL_PROXY_AUTH_TOKEN) || secureTokenMatch(apiKey, LOCAL_PROXY_AUTH_TOKEN)) {
-    return;
-  }
-
-  throw new CompatProxyError(
-    "Local compatibility proxy rejected the request because the session auth token was missing or invalid. Restart Ember and try again.",
-    401,
-    "authentication_error",
-  );
-}
-
-function secureTokenMatch(actual: string, expected: string): boolean {
-  if (!actual || !expected) {
-    return false;
-  }
-
-  const actualBuffer = Buffer.from(actual);
-  const expectedBuffer = Buffer.from(expected);
-  if (actualBuffer.length !== expectedBuffer.length) {
-    return false;
-  }
-
-  return timingSafeEqual(actualBuffer, expectedBuffer);
 }
 
 function normalizeBaseUrl(value: string): string {
@@ -1692,13 +1660,12 @@ function writeSse(res: ServerResponse, event: string, data: unknown) {
   res.write(`data: ${JSON.stringify(data)}\n\n`);
 }
 
-async function readJson(req: IncomingMessage): Promise<unknown> {
-  const chunks: Buffer[] = [];
-  for await (const chunk of req) {
-    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+/** Reject bodies that are not an object with a messages array, before touching their fields. */
+function asMessageRequest(body: unknown): AnthropicMessageRequest {
+  if (!isRecord(body) || !Array.isArray(body.messages)) {
+    throw new CompatProxyError("Body must be a JSON object with a 'messages' array", 400, "invalid_request_error");
   }
-  const text = Buffer.concat(chunks).toString("utf8");
-  return text.length > 0 ? JSON.parse(text) : null;
+  return body as unknown as AnthropicMessageRequest;
 }
 
 function sendJson(res: ServerResponse, statusCode: number, body: unknown) {

@@ -1,22 +1,17 @@
-import { existsSync, statSync } from "node:fs";
-import path from "node:path";
-
 import pc from "picocolors";
 
 import { CodingAgent } from "./agent.js";
-import { loadConfig, PROVIDERS } from "./config.js";
-import { applySetupResult, decideStartup, defaultEnvPath, NOT_CONFIGURED_MESSAGE } from "./setupLogic.js";
+import { parseArgs, toolsPreApproved } from "./args.js";
+import { loadConfig } from "./config.js";
+import { stripControl } from "./sanitize.js";
+import {
+  applySetupResult,
+  decideStartup,
+  defaultEnvPath,
+  NOT_CONFIGURED_MESSAGE,
+  SETUP_NEEDS_TERMINAL_MESSAGE,
+} from "./setupLogic.js";
 import { toolDefinitions } from "./tools.js";
-
-type ParsedArgs = {
-  cwd: string;
-  provider?: (typeof PROVIDERS)[number];
-  model?: string;
-  prompt?: string;
-  showHelp: boolean;
-  showTools: boolean;
-  forceSetup: boolean;
-};
 
 function printHelp(): void {
   process.stdout.write(`Ember agent\n\n`);
@@ -34,8 +29,11 @@ function printHelp(): void {
   process.stdout.write(`  --cwd    Set the workspace root\n`);
   process.stdout.write(`  --provider  local (default, Ollama on this machine), openai, anthropic or gemini\n`);
   process.stdout.write(`  --model  Override the model for the chosen provider\n`);
-  process.stdout.write(`  --setup  Run the first-run setup again (choose a provider, key and model)\n\n`);
+  process.stdout.write(`  --setup  Run the first-run setup again (choose a provider, key and model)\n`);
+  process.stdout.write(`  --allow-tools  Let a one-shot prompt write files and run commands without asking\n`);
+  process.stdout.write(`                 (same as EMBER_ALLOW_TOOLS=1; without it those calls are denied)\n\n`);
   process.stdout.write(`With nothing configured, Ember asks which model to use the first time it starts.\n`);
+  process.stdout.write(`In the interactive agent, every file write and shell command asks "Allow? [y/N]" first.\n`);
 }
 
 function printTools(): void {
@@ -43,71 +41,6 @@ function printTools(): void {
   for (const tool of toolDefinitions) {
     process.stdout.write(`- ${tool.name}: ${tool.description}\n`);
   }
-}
-
-function parseArgs(argv: string[]): ParsedArgs {
-  let cwd = process.cwd();
-  let provider: (typeof PROVIDERS)[number] | undefined;
-  let model: string | undefined;
-  const promptParts: string[] = [];
-  let showHelp = false;
-  let showTools = false;
-  let forceSetup = false;
-
-  for (let i = 0; i < argv.length; i += 1) {
-    const arg = argv[i];
-    if (arg === undefined) {
-      continue;
-    }
-    if (arg === "--help") {
-      showHelp = true;
-      continue;
-    }
-    if (arg === "--setup") {
-      forceSetup = true;
-      continue;
-    }
-    if (arg === "--tools") {
-      showTools = true;
-      continue;
-    }
-    if (arg === "--cwd") {
-      cwd = path.resolve(argv[i + 1] ?? cwd);
-      if (!existsSync(cwd) || !statSync(cwd).isDirectory()) {
-        throw new Error(`--cwd folder does not exist: ${cwd}`);
-      }
-      i += 1;
-      continue;
-    }
-    if (arg === "--provider") {
-      const next = argv[i + 1];
-      const match = PROVIDERS.find((p) => p === next);
-      if (match === undefined) {
-        throw new Error(`--provider must be one of ${PROVIDERS.join(", ")} (got ${JSON.stringify(next ?? "")})`);
-      }
-      provider = match;
-      i += 1;
-      continue;
-    }
-    if (arg === "--model") {
-      model = argv[i + 1];
-      i += 1;
-      continue;
-    }
-    promptParts.push(arg);
-  }
-
-  const parsed: ParsedArgs = { cwd, showHelp, showTools, forceSetup };
-  if (provider !== undefined) {
-    parsed.provider = provider;
-  }
-  if (model !== undefined) {
-    parsed.model = model;
-  }
-  if (promptParts.length > 0) {
-    parsed.prompt = promptParts.join(" ");
-  }
-  return parsed;
 }
 
 /** Show the setup screens, then use (and, only if the user agreed, save) the choice. */
@@ -129,7 +62,8 @@ async function runSetup(): Promise<boolean> {
 }
 
 async function main(): Promise<void> {
-  const { cwd, provider, model, prompt, showHelp, showTools, forceSetup } = parseArgs(process.argv.slice(2));
+  const args = parseArgs(process.argv.slice(2));
+  const { cwd, provider, model, prompt, showHelp, showTools, forceSetup } = args;
   if (showHelp) {
     printHelp();
     return;
@@ -149,6 +83,9 @@ async function main(): Promise<void> {
   if (decision === "fail") {
     throw new Error(NOT_CONFIGURED_MESSAGE);
   }
+  if (decision === "needs-terminal") {
+    throw new Error(SETUP_NEEDS_TERMINAL_MESSAGE);
+  }
   if (decision === "setup" && !(await runSetup())) {
     return;
   }
@@ -162,6 +99,7 @@ async function main(): Promise<void> {
           ...(model !== undefined ? { model } : {}),
         };
 
+  const preApproved = toolsPreApproved(args);
   for (;;) {
     const config = loadConfig(overrides);
     const agent = new CodingAgent({
@@ -171,11 +109,15 @@ async function main(): Promise<void> {
       cwd,
       ...(config.baseURL ? { baseURL: config.baseURL } : {}),
       ...(config.reasoningEffort ? { reasoningEffort: config.reasoningEffort } : {}),
+      // One-shot prompts and scripts have nobody to ask: write_file and run_shell are denied
+      // unless --allow-tools (or EMBER_ALLOW_TOOLS=1) said yes in advance. The REPL replaces
+      // this with its own y/N prompt.
+      confirmTool: async () => preApproved,
     });
 
     if (prompt) {
       const result = await agent.runTurn(prompt);
-      process.stdout.write(`${result.text}\n`);
+      process.stdout.write(`${stripControl(result.text)}\n`);
       return;
     }
 

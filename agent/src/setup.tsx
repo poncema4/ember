@@ -24,12 +24,15 @@ import {
   pullOllamaModel,
   pullPercent,
   formatBytes,
+  baseUrlProblem,
+  reusableSavedKey,
   validateApiKey,
   type FetchLike,
   type LocalModelOption,
   type PullProgress,
   type SetupResult,
 } from "./setupLogic.js";
+import { stripControl as clean } from "./sanitize.js";
 import { flame, glyph, productName, theme } from "./theme.js";
 
 type Hosted = Exclude<ProviderName, "local">;
@@ -45,7 +48,7 @@ export type SetupOptions = {
 
 type Screen =
   | { name: "provider" }
-  | { name: "baseURL"; provider: "openai" }
+  | { name: "baseURL"; provider: "openai"; error?: string }
   | { name: "key"; provider: Hosted; baseURL?: string; error?: string }
   | { name: "checkingKey"; provider: Hosted; baseURL?: string; key: string; typed: boolean }
   | { name: "hostedModel"; provider: Hosted; baseURL?: string; key: string; typed: boolean }
@@ -57,12 +60,6 @@ type Screen =
   | { name: "localModels"; options: LocalModelOption[]; notice?: string; error?: string }
   | { name: "confirmDownload"; model: string; options: LocalModelOption[] }
   | { name: "pulling"; model: string; options: LocalModelOption[] };
-
-// A placeholder such as "your_openai_api_key_here" copied from .env.example is not a key.
-function existingKey(env: NodeJS.ProcessEnv, provider: Hosted): string {
-  const v = env[providerChoice(provider).keyVar ?? ""]?.trim() ?? "";
-  return /^your_.*_here$/i.test(v) ? "" : v;
-}
 
 // --- small building blocks -----------------------------------------------------------------
 
@@ -95,7 +92,7 @@ function Hint({ children }: { children: React.ReactNode }) {
 }
 
 function ErrorLine({ text }: { text?: string | undefined }) {
-  return text ? <Text color={theme.unsafe}>{text}</Text> : null;
+  return text ? <Text color={theme.unsafe}>{clean(text)}</Text> : null;
 }
 
 type Item = { label: string; note?: string };
@@ -114,20 +111,21 @@ function SelectList({ items, onSelect, initial = 0 }: { items: Item[]; onSelect:
         <Text key={`${item.label}-${i}`}>
           <Text color={i === index ? theme.ember : theme.smoke}>{i === index ? glyph.prompt : "  "}</Text>
           <Text color={i === index ? theme.assistant : theme.ash} bold={i === index}>
-            {i + 1}. {item.label}
+            {i + 1}. {clean(item.label)}
           </Text>
-          {item.note ? <Text color={theme.ash}> · {item.note}</Text> : null}
+          {item.note ? <Text color={theme.ash}> · {clean(item.note)}</Text> : null}
         </Text>
       ))}
     </Box>
   );
 }
 
-/** A y/N question: only y answers yes. n, Enter or anything else answers no. */
+/** A y/N question: only y answers yes. n, Enter or any other key answers no. */
 function YesNo({ question, onAnswer }: { question: string; onAnswer: (yes: boolean) => void }) {
   useInput((value, key) => {
+    if (key.escape || (key.ctrl && value === "c")) return; // handled by the wizard (back / quit)
     if (value.toLowerCase() === "y") onAnswer(true);
-    else if (value.toLowerCase() === "n" || key.return) onAnswer(false);
+    else if (value || key.return) onAnswer(false);
   });
   return (
     <Text>
@@ -323,17 +321,16 @@ function Wizard({ options, onDone }: { options: SetupOptions; onDone: (r: SetupR
           <Text color={theme.ash}>
             Using another OpenAI-compatible server (OpenRouter, Groq, LM Studio...)? Type its address.
           </Text>
+          <ErrorLine text={screen.error} />
           <Prompt
             value={text}
             onChange={setText}
             placeholder={current}
             onSubmit={(v) => {
               const url = v.trim() || current;
-              try {
-                const u = new URL(url);
-                if (u.protocol !== "http:" && u.protocol !== "https:") throw new Error("bad protocol");
-              } catch {
-                setText("");
+              const problem = baseUrlProblem(url);
+              if (problem) {
+                go({ name: "baseURL", provider: "openai", error: problem });
                 return;
               }
               go({ name: "key", provider: "openai", baseURL: url.replace(/\/+$/, "") });
@@ -346,7 +343,8 @@ function Wizard({ options, onDone }: { options: SetupOptions; onDone: (r: SetupR
 
     case "key": {
       const c = providerChoice(screen.provider);
-      const saved = existingKey(options.env, screen.provider);
+      // A saved key is offered only for the provider's own server, never for a typed address.
+      const saved = reusableSavedKey(options.env, screen.provider, screen.baseURL);
       const keyOptional = screen.provider === "openai" && isLocalUrl(screen.baseURL ?? "");
       body = (
         <>
@@ -395,7 +393,7 @@ function Wizard({ options, onDone }: { options: SetupOptions; onDone: (r: SetupR
       const s = screen;
       body = (
         <>
-          <Text color={theme.safe}>Key accepted.</Text>
+          <Text color={theme.safe}>{screen.key ? "Key accepted." : "No key needed for a local server."}</Text>
           <Title>Which model?</Title>
           <SelectList
             items={[
@@ -452,7 +450,7 @@ function Wizard({ options, onDone }: { options: SetupOptions; onDone: (r: SetupR
       body = (
         <>
           <Title>
-            Ready: {providerChoice(r.provider).label} · {r.model}
+            Ready: {providerChoice(r.provider).label} · {clean(r.model)}
           </Title>
           <Text color={theme.ash}>
             Remember this choice in {options.envPath} so Ember starts with it next time? Say no to use it for this run only.
@@ -482,7 +480,7 @@ function Wizard({ options, onDone }: { options: SetupOptions; onDone: (r: SetupR
           <Text color={theme.assistant}>  2. Start it (open the Ollama app, or run `ollama serve`)</Text>
           <Text color={theme.assistant}>  3. Come back here and press r</Text>
           <Hint>
-            Tried {ollamaBase} ({screen.message}). Set OLLAMA_BASE_URL in agent/.env if Ollama runs elsewhere.
+            Tried {clean(ollamaBase)} ({clean(screen.message)}). Set OLLAMA_BASE_URL in agent/.env if Ollama runs elsewhere.
           </Hint>
           <RetryKey onRetry={() => go({ name: "ollamaCheck" })} />
         </>
@@ -495,7 +493,7 @@ function Wizard({ options, onDone }: { options: SetupOptions; onDone: (r: SetupR
         <>
           <Title>Which local model?</Title>
           <Text color={theme.ash}>Installed models start right away. Others need a download first (you will be asked).</Text>
-          {s.notice ? <Text color={theme.glow}>{s.notice}</Text> : null}
+          {s.notice ? <Text color={theme.glow}>{clean(s.notice)}</Text> : null}
           <ErrorLine text={s.error} />
           <SelectList
             items={[
@@ -526,9 +524,9 @@ function Wizard({ options, onDone }: { options: SetupOptions; onDone: (r: SetupR
       const s = screen;
       body = (
         <>
-          <Title>{s.model} is not on this computer yet</Title>
+          <Title>{clean(s.model)} is not on this computer yet</Title>
           <YesNo
-            question={`Download ${s.model} (${knownModelSize(s.model)})?`}
+            question={`Download ${clean(s.model)} (${knownModelSize(s.model)})?`}
             onAnswer={(yes) =>
               yes
                 ? go({ name: "pulling", model: s.model, options: s.options })
@@ -545,8 +543,8 @@ function Wizard({ options, onDone }: { options: SetupOptions; onDone: (r: SetupR
       const pct = progress ? pullPercent(progress) : null;
       body = (
         <>
-          <Title>Downloading {screen.model}</Title>
-          <Text color={theme.ash}>{progress?.status || "starting…"}</Text>
+          <Title>Downloading {clean(screen.model)}</Title>
+          <Text color={theme.ash}>{clean(progress?.status ?? "") || "starting…"}</Text>
           {pct !== null && progress ? (
             <Text>
               <Text color={theme.ember}>{progressBar(pct)}</Text>

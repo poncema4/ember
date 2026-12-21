@@ -50,6 +50,15 @@ test("openai provider: defaults, missing key, localhost placeholder key, bad URL
   assert.equal(loadConfig(undefined, { OPENAI_BASE_URL: "not a url" }).provider, "local");
 });
 
+test("openai provider: plain http is refused unless the server is on this machine", () => {
+  for (const base of ["http://api.example.com/v1", "http://192.168.1.5:1234/v1", "http://localhost.evil.com/v1"]) {
+    assert.throws(() => loadConfig({ provider: "openai" }, { OPENAI_API_KEY: "k", OPENAI_BASE_URL: base }), /https/, base);
+  }
+  for (const base of ["http://localhost:1234/v1", "http://127.0.0.1:11434/v1", "http://[::1]:8080/v1", "https://api.example.com/v1"]) {
+    assert.equal(loadConfig({ provider: "openai" }, { OPENAI_API_KEY: "k", OPENAI_BASE_URL: base }).baseURL, base, base);
+  }
+});
+
 test("openai provider: local servers default to reasoning_effort none; hosted stays unset unless configured", () => {
   const local = loadConfig({ provider: "openai" }, { OPENAI_BASE_URL: "http://127.0.0.1:11434/v1" });
   assert.equal(local.reasoningEffort, "none");
