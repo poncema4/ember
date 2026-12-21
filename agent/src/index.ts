@@ -21,8 +21,8 @@ function printHelp(): void {
   process.stdout.write(`  npm run dev\n`);
   process.stdout.write(`  npm run dev -- "summarize this project"\n`);
   process.stdout.write(`  npm run dev -- --model qwen3.5:2b      (local Ollama, the default)\n`);
-  process.stdout.write(`  npm run dev -- --provider gemini --model gemini-2.5-flash\n`);
-  process.stdout.write(`  npm run dev -- --provider openai --model gpt-5-mini\n`);
+  process.stdout.write(`  npm run dev -- --provider gemini --model gemini-helium\n`);
+  process.stdout.write(`  npm run dev -- --provider openai --model gpt-6.2-sol\n`);
   process.stdout.write(`  npm run dev -- --setup                 (pick a provider and model again)\n`);
   process.stdout.write(`    (any OpenAI-compatible server: set OPENAI_BASE_URL, e.g. OpenRouter, Groq, LM Studio, vLLM)\n\n`);
   process.stdout.write(`Flags:\n`);

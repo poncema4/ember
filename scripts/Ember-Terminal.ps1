@@ -4,7 +4,7 @@
 #
 #   scripts\Ember-Terminal.cmd         start Ember (first run: setup asks which model to use)
 #   scripts\Ember-Terminal.cmd --setup         choose the provider or model again
-#   scripts\Ember-Terminal.cmd --provider openai --model gpt-5-mini
+#   scripts\Ember-Terminal.cmd --provider openai --model gpt-6.2-sol
 #   scripts\Ember-Terminal.cmd --cwd ..\my-app      (a relative folder is read from where you started)
 #
 # Every argument is passed to the agent unchanged, except a relative --cwd (made full from the folder

@@ -83,12 +83,12 @@ The agent works with any of these providers. Pick one in setup or with `/model`;
 | Choice in setup | What you need | Default model | Key variable |
 |---|---|---|---|
 | Local model with Ollama | [Ollama](https://ollama.com/download) on this computer, no key | `qwen3.5:2b` (or the Ember size that fits) | none |
-| Anthropic (Claude) | an API key from [platform.claude.com](https://platform.claude.com/keys/api-keys) | `claude-sonnet-4-20250514` | `ANTHROPIC_API_KEY` |
+| Anthropic (Claude) | an API key from [platform.claude.com](https://platform.claude.com/keys/api-keys) | `claude-sonnet-5-5` | `ANTHROPIC_API_KEY` |
 | DeepSeek | an API key from [platform.deepseek.com](https://platform.deepseek.com/api_keys) | `deepseek-flash` | `DEEPSEEK_API_KEY` |
-| Gemini (Google) | an API key from [Google AI Studio](https://aistudio.google.com/apikey) | `gemini-2.5-flash` | `GEMINI_API_KEY` |
+| Gemini (Google) | an API key from [Google AI Studio](https://aistudio.google.com/apikey) | `gemini-helium` | `GEMINI_API_KEY` |
 | Groq | an API key from [console.groq.com](https://console.groq.com/keys) | `openai/gpt-oss-120b` | `GROQ_API_KEY` |
 | Kimi (Moonshot AI) | an API key from [platform.kimi.ai](https://platform.kimi.ai/console/api-keys) | `kimi-k3.1-pro` | `MOONSHOT_API_KEY` |
-| OpenAI (ChatGPT) | an API key from [platform.openai.com](https://platform.openai.com/api-keys) | `gpt-5-mini` | `OPENAI_API_KEY` |
+| OpenAI (ChatGPT) | an API key from [platform.openai.com](https://platform.openai.com/api-keys) | `gpt-6.2-sol` | `OPENAI_API_KEY` |
 | OpenRouter (Kimi, Qwen, DeepSeek, Llama and more with one key) | an API key from [openrouter.ai](https://openrouter.ai/settings/keys) | `moonshotai/kimi-k3.1-pro` | `OPENROUTER_API_KEY` |
 | Qwen (Alibaba Cloud Model Studio) | an API key for the international (Singapore) region from [Model Studio](https://modelstudio.console.alibabacloud.com/) | `qwen3.7-plus` | `DASHSCOPE_API_KEY` |
 | Other OpenAI-compatible server | its address (LM Studio, vLLM, a company gateway); a key unless it runs on this computer | you type it | `OPENAI_API_KEY` |
@@ -102,11 +102,11 @@ You can also set things by hand, with `--provider` and `--model` on the command 
 | Provider | `EMBER_PROVIDER` | Settings |
 |---|---|---|
 | Local Ollama (default; no key; nothing leaves the computer) | `local` | `EMBER_MODEL`, `OLLAMA_BASE_URL` (default `http://127.0.0.1:11434`) |
-| OpenAI, the presets above, or any OpenAI-compatible server (LM Studio, vLLM, Ollama's `/v1`) | `openai` | `OPENAI_BASE_URL` (default `https://api.openai.com/v1`), `OPENAI_MODEL` (default `gpt-5-mini`), and the key: the preset's variable for a preset address, `OPENAI_API_KEY` for OpenAI and any other server |
+| OpenAI, the presets above, or any OpenAI-compatible server (LM Studio, vLLM, Ollama's `/v1`) | `openai` | `OPENAI_BASE_URL` (default `https://api.openai.com/v1`), `OPENAI_MODEL` (default `gpt-6.2-sol`), and the key: the preset's variable for a preset address, `OPENAI_API_KEY` for OpenAI and any other server |
 | Anthropic | `anthropic` | `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL` |
 | Google Gemini | `gemini` | `GEMINI_API_KEY`, `GEMINI_MODEL` |
 
-Example: `npm run dev -- --provider openai --model gpt-5-mini`.
+Example: `npm run dev -- --provider openai --model gpt-6.2-sol`.
 
 - **Keys stay safe in transit.** `OPENAI_BASE_URL` must use `https://`, except for a server on your own computer (`localhost`, `127.0.0.1` or `::1`), which also needs no key. A saved key is only offered for, and only sent to, the provider it belongs to.
 - **Only `agent/.env` is read**, never a `.env` in the folder you start Ember from. `EMBER_ENV_FILE` points to a different settings file.

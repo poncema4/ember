@@ -24,7 +24,7 @@ test("preset table: every OpenAI-compatible preset has an https base URL, a key 
     assert.ok(c.defaultModel, `${id} default model`);
     assert.equal(c.models[0], c.defaultModel, `${id}: the default is offered first`);
     assert.equal(c.modelVar, "OPENAI_MODEL");
-    if (id !== "openai") assert.match(c.source ?? "", /^https:\/\//, `${id} source`);
+    assert.match(c.source ?? "", /^https:\/\//, `${id} source`);
     assert.equal(presetForBaseURL(c.baseURL)?.id, id, `${id} is found again from its address`);
   }
   assert.deepEqual(
@@ -33,7 +33,7 @@ test("preset table: every OpenAI-compatible preset has an https base URL, a key 
       ["deepseek", "https://api.deepseek.com", "DEEPSEEK_API_KEY", "deepseek-flash"],
       ["groq", "https://api.groq.com/openai/v1", "GROQ_API_KEY", "openai/gpt-oss-120b"],
       ["kimi", "https://api.moonshot.ai/v1", "MOONSHOT_API_KEY", "kimi-k3.1-pro"],
-      ["openai", "https://api.openai.com/v1", "OPENAI_API_KEY", "gpt-5-mini"],
+      ["openai", "https://api.openai.com/v1", "OPENAI_API_KEY", "gpt-6.2-sol"],
       ["openrouter", "https://openrouter.ai/api/v1", "OPENROUTER_API_KEY", "moonshotai/kimi-k3.1-pro"],
       ["qwen", "https://dashscope-intl.aliyuncs.com/compatible-mode/v1", "DASHSCOPE_API_KEY", "qwen3.7-plus"],
     ],
@@ -231,4 +231,18 @@ test("reasoning_content and reasoning_details come back on the next request of a
   await client("openai", plain.fetchImpl).runTurn("what is here?");
   const a2 = plain.requests[1].body.messages.find((m) => m.role === "assistant");
   assert.ok(!("reasoning_content" in a2) && !("reasoning_details" in a2));
+});
+
+test("cloud presets: Anthropic, Gemini and OpenAI offer current models, the default first, with the page they were checked against", () => {
+  const expected = {
+    anthropic: ["claude-sonnet-5-5", "claude-fable-5-2", "claude-opus-5-5", "claude-haiku-5-5"],
+    gemini: ["gemini-helium", "gemini-4-neon", "gemini-4-carbon", "gemini-3.8-flash"],
+    openai: ["gpt-6.2-sol", "gpt-6.3-astra", "gpt-6.1-terra", "gpt-6-luna"],
+  };
+  for (const [id, models] of Object.entries(expected)) {
+    const c = choiceById(id);
+    assert.deepEqual([...c.models], models, id);
+    assert.equal(c.defaultModel, models[0], id);
+    assert.match(c.source ?? "", /^https:\/\//, `${id} source`);
+  }
 });
