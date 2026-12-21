@@ -524,8 +524,10 @@ class Builder:
 
     def test_file(self) -> Path:
         """Every held-out test example (test.<source>.jsonl; the older combined test.baseline file is
-        not a source), in one file, the same for Ember and the plain base model."""
-        files = sorted(f for f in (self.data / "splits").glob("test.*.jsonl") if not f.name.startswith("test.baseline"))
+        not a source, and the out-of-distribution test.ood_* files are scored on their own), in one
+        file, the same for Ember and the plain base model."""
+        files = sorted(f for f in (self.data / "splits").glob("test.*.jsonl")
+                       if not f.name.startswith(("test.baseline", "test.ood_")))
         out = self.dir / "test.eval.jsonl"
         out.write_text("".join(f.read_text(encoding="utf-8") for f in files), encoding="utf-8")
         return out

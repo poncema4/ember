@@ -36,6 +36,7 @@ def test_build_merges_sources_and_refuses_one_sided_training_data(tmp_path):
     _write(splits, "train.b.jsonl", [SAFE])
     _write(splits, "test.a.jsonl", [UNSAFE])
     _write(splits, "test.baseline.jsonl", [UNSAFE, UNSAFE])  # combined eval file: ignored
+    _write(splits, "test.ood_agent.jsonl", [SAFE, UNSAFE])  # out-of-distribution test set: ignored
     rep = build(splits, tmp_path / "sft")
     assert rep["train"]["balance"] == {"code": {"safe": 1, "unsafe": 1}}
     assert rep["test"]["examples"] == 1 and rep["val"]["examples"] == 0

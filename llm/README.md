@@ -24,6 +24,7 @@ py -3.12 -m venv .venv
 | `ember/evaluate.py` | The prompt for each job (`build_prompt`, mirrored in `agent/src/securityPrompts.ts`) and the scorer |
 | `ember/fetch_data.py` | Downloads the approved sources at the versions pinned in `ember/data_pins.json` and builds the splits and the corpus |
 | `ember/datasets.py` | Converters from each labelled source to Ember's example format, with the split and de-duplication rules |
+| `ember/ood_agent.py` | Builds the out-of-distribution agent test set (test only, never trained on) from the CTF attacks and OpenAssistant prompts |
 | `ember/collect_mcp_tools.py` | Reads MCP tool descriptions from pinned commits of each repository through `gh api`; nothing is executed |
 | `ember/corpus.py` | Collects and cleans the pre-training corpus; stats and leak scan |
 | `ember/pretrain.py` | Continued pre-training with LoRA (resumable) |
@@ -44,7 +45,7 @@ py -3.12 -m venv .venv
 .venv/Scripts/python.exe -m ember.datasets <source> <raw_dir> <out_dir>
 ```
 
-`<source>` is `securecodepairs`, `gandalf`, `mcp_tools`, `zenodo_vuln_fn` or `zenodo_clean`. `fetch_data splits` needs the GitHub CLI signed in (`gh auth login`) for the MCP tool descriptions and the repository licenses; the other sources download without it. Each split file is JSON Lines: `{"job": "agent" | "code", "input": ..., "label": {"verdict": ..., "findings": [...]}, "source": ...}`.
+`<source>` is `securecodepairs`, `gandalf`, `mcp_tools`, `zenodo_vuln_fn` or `zenodo_clean`. The out-of-distribution agent test set is built on its own with `.venv/Scripts/python.exe -m ember.ood_agent build` (writes `../data/splits/test.ood_agent.jsonl`, which training and the combined score skip; see [../docs/EVALUATION.md](../docs/EVALUATION.md#out-of-distribution-agent-test)). `fetch_data splits` needs the GitHub CLI signed in (`gh auth login`) for the MCP tool descriptions and the repository licenses; the other sources download without it. Each split file is JSON Lines: `{"job": "agent" | "code", "input": ..., "label": {"verdict": ..., "findings": [...]}, "source": ...}`.
 
 ## Reference notes
 

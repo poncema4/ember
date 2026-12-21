@@ -263,6 +263,9 @@ def not_included(data: Path) -> list[dict]:
          "why": f"Older combined test files, kept for the history of earlier scores; they hold code inputs with "
                 f"comments that give the answer away or a stray line break. {BASELINE} replaces them.",
          "rebuild": "not needed"},
+        {"what": "data/splits/test.ood_agent.jsonl (out-of-distribution agent test set)",
+         "why": "A separate test-only check, not part of the combined score; built from its own pinned sources.",
+         "rebuild": "python -m ember.ood_agent build"},
         {"what": f"data/held/ ({held_summary(data)})", "why": "Not used for training or testing; noisy labels.",
          "rebuild": "python -m ember.fetch_data splits"},
         {"what": "data/sft/, data/sft-mini/ (chat-formatted fine-tuning sets)",

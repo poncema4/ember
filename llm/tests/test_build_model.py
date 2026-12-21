@@ -186,6 +186,7 @@ def test_test_file_uses_every_source_but_not_the_old_combined_file(tmp_path):
     (splits / "test.a.jsonl").write_text('{"x": 1}\n', encoding="utf-8")
     (splits / "test.b.jsonl").write_text('{"x": 2}\n', encoding="utf-8")
     (splits / "test.baseline.jsonl").write_text('{"x": 1}\n{"x": 2}\n', encoding="utf-8")
+    (splits / "test.ood_agent.jsonl").write_text('{"x": 7}\n', encoding="utf-8")  # scored on its own
     (splits / "train.a.jsonl").write_text('{"x": 9}\n', encoding="utf-8")
     assert b.test_file().read_text(encoding="utf-8").splitlines() == ['{"x": 1}', '{"x": 2}']
 

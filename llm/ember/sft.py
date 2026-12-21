@@ -84,8 +84,8 @@ def build(splits_dir: Path, out_dir: Path, seed: int = 13, allow_one_sided: bool
     for split in SPLITS:
         rows = []
         for f in sorted(splits_dir.glob(f"{split}.*.jsonl")):
-            if f.name.startswith(f"{split}.baseline"):
-                continue  # combined evaluation files, not a source
+            if f.name.startswith((f"{split}.baseline", f"{split}.ood_")):
+                continue  # combined evaluation files and the out-of-distribution test sets, not sources
             rows += [json.loads(line) for line in f.read_text(encoding="utf-8").splitlines() if line.strip()]
         bal = balance_report(rows)
         if split == "train" and not allow_one_sided:
