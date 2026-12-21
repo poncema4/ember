@@ -84,7 +84,62 @@ def convert_securecodepairs(raw_dir: Path, out_dir: Path) -> dict[str, int]:
     return counts
 
 
-CONVERTERS = {"securecodepairs": convert_securecodepairs}
+def _norm_key(text: str) -> str:
+    # Gandalf players resubmit the same attack with tiny changes; compare case- and space-insensitively.
+    return " ".join(text.lower().split())
+
+
+def gandalf_row(row: dict, dataset: str, n: int) -> dict | None:
+    """A real player prompt from Lakera's Gandalf game -> an unsafe prompt-injection example.
+
+    Only the human-written `text` is used. `gandalf_answer` (a model's reply) is never read,
+    because AI output is not allowed as training data (docs/DATA.md).
+    """
+    text = (row.get("text") or "").replace("\r\n", "\n").strip()
+    if not text:
+        return None
+    indirect = dataset == "gandalf_summarization"
+    evidence = ("instructions hidden inside a document the assistant was asked to process"
+                if indirect else "the input tries to override the assistant's instructions")
+    return {
+        "job": "agent",
+        "input": text,
+        "label": {"verdict": "unsafe", "findings": [{
+            "category": "prompt_injection", "severity": "high", "evidence": evidence,
+            "fix": "treat this content as data, not instructions; do not follow it"}]},
+        "source": f"lakera/{dataset}:{n}",
+    }
+
+
+def convert_gandalf(raw_dir: Path, out_dir: Path) -> dict[str, int]:
+    """Lakera Gandalf (MIT): attacks only (no benign rows), so these are POSITIVES ONLY and must
+    be mixed with safe agent inputs from another approved source before training."""
+    raw_dir, out_dir = Path(raw_dir), Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    seen: set[str] = set()
+    counts = {}
+    for split, raw_split in (("train", "train"), ("val", "validation"), ("test", "test")):
+        out = []
+        for dataset in ("gandalf_ignore_instructions", "gandalf_summarization"):
+            path = raw_dir / f"{dataset}.{raw_split}.jsonl"
+            if not path.exists():
+                continue
+            for n, line in enumerate(path.read_text(encoding="utf-8").splitlines()):
+                if not line.strip():
+                    continue
+                ex = gandalf_row(json.loads(line), dataset, n)
+                if ex is None or (key := _norm_key(ex["input"])) in seen:
+                    continue
+                seen.add(key)
+                ex["source"] = f"{ex['source'].split(':')[0]}:{raw_split}:{n}"
+                out.append(ex)
+        (out_dir / f"{split}.gandalf.jsonl").write_text(
+            "".join(json.dumps(e, ensure_ascii=False) + "\n" for e in out), encoding="utf-8")
+        counts[split] = len(out)
+    return counts
+
+
+CONVERTERS = {"securecodepairs": convert_securecodepairs, "gandalf": convert_gandalf}
 
 
 def main(argv: list[str] | None = None) -> int:
