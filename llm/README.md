@@ -129,7 +129,7 @@ python -m ember.fetch_release --tag ember-pro-20261222 --no-create
 ```
 
 ```
-python -m ember.data_release fetch                  # newest ember-data-YYYYMMDD release into data/ (SHA-256 checked)
+python -m ember.data_release fetch                  # newest ember-data-YYYYMMDD release of poncema4/ember-data into data/ (SHA-256 checked)
 python -m ember.data_release fetch --only splits-gandalf,eval-baseline
 python -m ember.data_release notices                # save third-party license files (needs gh signed in)
 python -m ember.data_release prepare --out ../output/data-release

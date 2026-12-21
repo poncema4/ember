@@ -5,10 +5,28 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-export type CweNote = { id: string; name: string; alsoKnownAs?: string; mitigation?: string };
+export type CweNote = {
+  id: string;
+  name: string;
+  alsoKnownAs?: string;
+  /** MITRE's first mitigation, shortened to whole sentences for the verdict card. */
+  mitigation?: string;
+  /** The same mitigation in full, for /explain. */
+  mitigationFull?: string;
+};
 
 const CWE_ID = /^CWE-[1-9][0-9]{0,3}$/;
 const MAX_MITIGATION_CHARS = 320;
+
+/** Shorten to whole sentences within the limit; a single long sentence is cut at a word and gets an ellipsis. */
+export function shortenToSentences(text: string, max: number = MAX_MITIGATION_CHARS): string {
+  if (text.length <= max) return text;
+  const head = text.slice(0, max);
+  const end = Math.max(head.lastIndexOf(". "), head.lastIndexOf("; "));
+  if (end >= 60) return head.slice(0, end + 1).trim();
+  const space = head.lastIndexOf(" ", max - 2);
+  return `${head.slice(0, space > 0 ? space : max - 1).trimEnd()}…`;
+}
 
 // EMBER_REFERENCE_DIR wins; otherwise <repo>/data/reference/cwe next to this agent folder.
 export function defaultCweDir(env: NodeJS.ProcessEnv = process.env): string {
@@ -33,8 +51,8 @@ export function parseCweNote(id: string, text: string): CweNote | null {
       .replace(/\s*\[REF-\d+\]/g, "")
       .replace(/\s+/g, " ")
       .trim();
-    if (m.length > MAX_MITIGATION_CHARS) m = `${m.slice(0, MAX_MITIGATION_CHARS - 1).trimEnd()}…`;
-    note.mitigation = m;
+    note.mitigationFull = m;
+    note.mitigation = shortenToSentences(m);
   }
   return note;
 }
