@@ -1,8 +1,9 @@
 # Ember clean-up: gives back all the disk space the PC builds used, once the models are on GitHub Releases.
 # One question, then everything Ember put on this PC is removed. Python, git, the GitHub CLI and
 # Ollama itself are never removed.
-#   Clean-Up.cmd               remove everything (asks once)
-#   Clean-Up.cmd -BetweenSizes only if the disk fills up mid-way: remove finished models, keep data and packages
+#   Clean-Up-Everything.cmd    after the last size is uploaded: remove everything Ember put on this PC (asks once)
+#   Clean-Up-Between-Sizes.cmd  (= Clean-Up.ps1 -BetweenSizes) between two sizes when the disk is tight: frees the
+#                              finished build, caches and Ollama models, keeps the data and Python packages
 # -OllamaCmd / -GhCmd exist for the sandbox test (llm/tests/test_cleanup_script.py), which passes fakes so a test can never
 # touch the real Ollama models or GitHub.
 param([switch]$BetweenSizes, [string]$OllamaCmd = 'ollama', [string]$GhCmd = 'gh')
@@ -109,19 +110,6 @@ if ($notUploaded.Count -gt 0) {
     if (-not (Ask-YesNo 'Remove them anyway?')) { Say 'Nothing removed.'; Wait-Close; exit 0 }
 }
 
-if ($BetweenSizes) {
-    if (-not (Ask-YesNo 'Remove the finished models and training files, keeping the data and packages for the next size?')) {
-        Say 'Nothing removed.'; Wait-Close; exit 0
-    }
-    Remove-Folder $Models
-    Remove-Folder $Output
-    Say ''
-    Say 'Done. The data and Python packages are kept, so the next size starts without re-downloading them.'
-    Wait-Close
-    exit 0
-}
-
-$total = $sizeModels + $sizeData + $sizeVenv + $sizeCache
 $ollamaModels = @()
 if (Get-Command $OllamaCmd -ErrorAction SilentlyContinue) {
     # The Ember models, plus the plain Qwen3.5 models a build pulled only to score Ember against. Any other
@@ -130,6 +118,27 @@ if (Get-Command $OllamaCmd -ErrorAction SilentlyContinue) {
         Select-String -Pattern '^(ember(?:-mini|-pro|-max)?(?::\S+)?|qwen3\.5:(?:0\.8b|2b|4b|9b))\s' |
         ForEach-Object { $_.Matches[0].Groups[1].Value })
 }
+if ($BetweenSizes) {
+    # Frees what the next size does not reuse: the finished build's models and output, the download caches
+    # and the Ollama models of finished sizes (their releases are on GitHub). The training data and the
+    # Python packages stay, so the next size starts without downloading them again.
+    $freed = $sizeModels + $sizeCache
+    Say 'Between sizes: this removes the finished models and training files, the download caches'
+    if ($ollamaModels.Count -gt 0) { Say ('and these Ollama models (' + ($ollamaModels -join ', ') + '; the Ember ones stay downloadable from GitHub).') }
+    Say 'The training data and Python packages stay for the next size.'
+    if (-not (Ask-YesNo ('Free about {0} now?' -f (GB $freed)))) { Say 'Nothing removed.'; Wait-Close; exit 0 }
+    Remove-Folder $Models
+    Remove-Folder $Output
+    Remove-Folder $PipCache
+    foreach ($d in $HfEntries) { Remove-Folder $d.FullName }
+    foreach ($m in $ollamaModels) { & $OllamaCmd rm $m | Out-Null; Say "  removed Ollama model $m" }
+    Say ''
+    Say ('Done: about {0} freed. Start the next size when you are ready.' -f (GB $freed))
+    Wait-Close
+    exit 0
+}
+
+$total = $sizeModels + $sizeData + $sizeVenv + $sizeCache
 Say 'This removes everything Ember put on this PC: models, training data, Python packages and download caches.'
 if ($ollamaModels.Count -gt 0) { Say ('It also removes these Ollama models (' + ($ollamaModels -join ', ') + '): the Ember models stay downloadable from GitHub, and the plain Qwen3.5 ones were only used to score Ember.') }
 Say 'Python, git, the GitHub CLI and Ollama stay installed.'
@@ -143,6 +152,14 @@ Remove-Folder $PipCache
 Remove-Folder $EmberLocal
 foreach ($d in $HfEntries) { Remove-Folder $d.FullName }
 foreach ($m in $ollamaModels) { & $OllamaCmd rm $m | Out-Null; Say "  removed Ollama model $m" }
+# The downloaded ZIPs of this repository (ember-main.zip, ember-main (1).zip, ...) in the Downloads folder.
+$Downloads = Join-Path $env:USERPROFILE 'Downloads'
+if (Test-Path -LiteralPath $Downloads) {
+    foreach ($z in @(Get-ChildItem -LiteralPath $Downloads -File -Filter 'ember-main*.zip' -ErrorAction SilentlyContinue)) {
+        Remove-Item -LiteralPath $z.FullName -Force -ErrorAction SilentlyContinue
+        Say "  removed $($z.FullName)"
+    }
+}
 
 Say ''
 Say ('Done: about {0} freed.' -f (GB $total))
