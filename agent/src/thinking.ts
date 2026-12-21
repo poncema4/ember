@@ -64,8 +64,8 @@ export function spinnerFrames(env: NodeJS.ProcessEnv = process.env, platform: No
   return env.WT_SESSION || env.TERM_PROGRAM || env.TERM ? STAR_FRAMES : ASCII_FRAMES;
 }
 
-/** How often the spark moves, in milliseconds: a steady beat, so it breathes rather than jumps. */
-export const SPINNER_INTERVAL_MS = 100;
+/** How often the spark moves, in milliseconds: a steady, unhurried beat (a full grow-and-shrink takes 1.2 s). */
+export const SPINNER_INTERVAL_MS = 150;
 
 /** A random verb from the list for a new task, never the same as the previous task's. */
 export function nextVerb(previous: string | null, random: () => number = Math.random, verbs: readonly string[] = THINKING_VERBS): string {

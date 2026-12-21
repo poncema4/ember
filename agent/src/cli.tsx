@@ -365,7 +365,7 @@ export function finishedLine(task: Task, end: number, stopped = false): string {
 /**
  * The status line while the model works: an animated spark, the task's word and its real elapsed
  * time ("✶ Pondering… 4s"), then what a scan is on and, when Esc stops it, a short hint. Only the
- * spark moves (a steady 100 ms beat) and the seconds tick; the word stays for the whole task. Its
+ * spark moves (a steady 150 ms beat) and the seconds tick; the word stays for the whole task. Its
  * timer lives here, so only this line redraws, and it stops when the line unmounts.
  */
 export function ThinkingStatus({
