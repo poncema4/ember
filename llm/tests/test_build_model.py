@@ -183,7 +183,21 @@ def test_score_table_and_report(tmp_path):
         {"event": "eval", "step": 0, "val_loss": 2.5}, {"event": "eval", "step": 9, "val_loss": 2.1},
         {"event": "done", "tokens": 163840, "seconds": 600}]), encoding="utf-8")
     text = b.report({"built": "2026-12-22T10:00:00", "quant": "Q8_0"})
-    assert "2.500 -> 2.100" in text and "163,840 tokens" in text and "scores better" in text
+    assert "2.500 to 2.100" in text and "163,840 tokens" in text and "more often than plain `qwen3.5:2b`" in text
+    # the same sections, in the same order, for every size
+    heads = [l for l in text.splitlines() if l.startswith("#")]
+    assert heads == ["# Ember (2B), 2026-12-22", "## Run it", "## Scores on 10 held-out tests", "## How it was built",
+                     "## Notes", "## Files"]
+    assert "python -m ember.fetch_release --size ember" in text
+
+
+def test_published_logs_and_scores_carry_no_local_paths(tmp_path):
+    root = str(bm.ROOT)
+    log = json.dumps({"event": "start", "args": {"data": root + "\\data\\sft-ember", "lr": 0.0002}, "base": root + "/models/hf/x"})
+    out = bm.repo_relative_jsonl(log + "\nnot json\n")
+    rec = json.loads(out.strip())
+    assert rec["args"]["data"] == "data/sft-ember" and rec["base"] == "models/hf/x" and rec["args"]["lr"] == 0.0002
+    assert root not in out
 
 
 def test_package_and_output_without_ollama(tmp_path, monkeypatch):

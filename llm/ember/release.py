@@ -20,7 +20,7 @@ from datetime import date
 from pathlib import Path
 
 PART_BYTES = 1_900_000_000  # under GitHub's 2 GiB limit per release file
-EXTRA_FILES = ("Modelfile", "report.md", "scores.json")
+EXTRA_FILES = ("Modelfile", "report.md", "scores.json", "pretrain_log.jsonl", "finetune_log.jsonl")
 
 
 def sha256_file(path: Path) -> str:
