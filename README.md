@@ -71,7 +71,7 @@ npm run dev
 
 You don't need to edit any files. The first time you run `npm run dev`, Ember asks which model you want to use:
 
-1. **Local model with Ollama** (the default). Free and private: the model runs on your own computer and nothing leaves it. Ember checks that [Ollama](https://ollama.com/download) is running; if it isn't, it tells you how to install and start it, and you press `r` to try again. Then it shows the models already on your computer plus the recommended one (`qwen3.5:2b`). If the model you pick isn't downloaded yet, Ember asks first, for example "Download qwen3.5:2b (about 2.7 GB)? [y/N]". It downloads only if you press `y`, with a progress bar you can cancel with Ctrl+C. Any other key (`n`, Enter or anything else) means no and takes you back to the list.
+1. **Local model with Ollama** (the default). Free and private: the model runs on your own computer and nothing leaves it. Ember checks that [Ollama](https://ollama.com/download) is running; if it isn't, it tells you how to install and start it, and you press `r` to try again. Then it looks at your computer (RAM, and NVIDIA GPU memory when there is one) and shows a line such as "16 GB RAM, no NVIDIA GPU -> ember (2B)". The Ember size that fits your computer is listed first, marked "recommended for this computer", followed by the other Ember sizes (see [Ember sizes](#ember-sizes)), the base model `qwen3.5:2b` and any other models already on your computer. Sizes you don't have yet are labelled "not installed: download about 2 GB?". If an Ember size isn't available to download yet, Ember says so and takes you back to the list. If the model you pick isn't downloaded yet, Ember asks first, for example "Download qwen3.5:2b (about 2.7 GB)? [y/N]". It downloads only if you press `y`, with a progress bar you can cancel with Ctrl+C. Any other key (`n`, Enter or anything else) means no and takes you back to the list.
 2. **OpenAI / ChatGPT**, **Anthropic / Claude** or **Google / Gemini**. Paste your API key (it stays hidden while you type). Ember checks the key with one small request and asks again if it doesn't work. Then pick a model from the list or type another name. For OpenAI you can also enter the address of any OpenAI-compatible server (OpenRouter, Groq, LM Studio and others), or press Enter for OpenAI itself. The address must start with `https://`, except for a server on your own computer (`localhost` or `127.0.0.1`), and a key saved for OpenAI is never reused for a different address.
 
 At the end Ember asks whether to remember your choice, and separately whether to save your API key, for next time. Both answers default to no. If you say yes, they are written to `agent/.env`, a file that stays on your computer and is never committed to git. If you say no, the choice is used for this run only and Ember asks again next time.
@@ -86,6 +86,7 @@ Inside the agent:
 | `/review <file>` | Secure code review of a file in the workspace, with CWE findings and fixes. If the MITRE CWE notes are built (`python -m ember.reference`, see `llm/README.md`), each CWE finding also shows MITRE's official name and recommended mitigation |
 | `/tools` | Lists the tools the model can use |
 | `/model` | Picks a different provider or model (runs setup again) |
+| `/mode quick` or `/mode deep` | Switches between Quick and Deep mode (see below); `/mode` alone shows the current one |
 | `/clear` | Starts a new conversation |
 | `/help` | Lists these commands |
 | `/exit` | Quits (Esc works too) |
@@ -98,8 +99,31 @@ Settings live in `agent/.env`, which the first-run setup writes for you (or copy
 | Setting | What it does |
 |---|---|
 | `EMBER_ENV_FILE` | Use this settings file instead of `agent/.env` |
+| `EMBER_MODE` | `quick` (the default) or `deep`; same as `--deep` on the command line |
 | `EMBER_REFERENCE_DIR` | The folder with the reference notes; the MITRE CWE notes are in its `cwe` folder (default: `data/reference` in this repo) |
 | `OPENAI_REASONING_EFFORT` | How hard an OpenAI reasoning model thinks (for example `minimal`); servers on your computer default to `none` for speed |
+
+### Quick and Deep mode
+
+Ember answers in one of two modes. The current one is shown in the header.
+
+- **Quick** (the default): the model answers straight away with its short JSON verdict. Best for checking many inputs fast.
+- **Deep**: the model thinks before it answers and gets more room to do so. Slower, but more careful, which helps on tricky code or long prompts. On local models (Ember and Qwen through Ollama, or a local OpenAI-compatible server) this turns the model's thinking on.
+
+Start in Deep mode with `npm run dev -- --deep` or `EMBER_MODE=deep`, or switch at any time with `/mode deep` and `/mode quick`. `/check`, `/review` and normal chat all use the current mode.
+
+### Ember sizes
+
+Ember comes in four sizes, all run through Ollama. Setup recommends one for your computer:
+
+| Model | Size | Memory to run | Recommended for |
+|---|---|---|---|
+| `ember-mini` | 0.8B | about 1 GB | under 8 GB of RAM |
+| `ember` | 2B | about 2 GB | 8 to 16 GB of RAM (the default) |
+| `ember-pro` | 4B | about 3 GB | more than 16 GB of RAM, or an NVIDIA GPU with 6 GB+ |
+| `ember-max` | 9B | about 6 GB | 32 GB+ of RAM, or an NVIDIA GPU with 12 GB+ |
+
+GPU memory is read with `nvidia-smi` when it is installed; without it Ember goes by RAM alone.
 
 ### Use any model
 

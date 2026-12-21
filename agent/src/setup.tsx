@@ -6,6 +6,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Box, render, Text, useApp, useInput } from "ink";
 import TextInput from "ink-text-input";
 
+import { deviceSummary, freeRamGB, recommendSize, type DeviceInfo, type EmberModel } from "./device.js";
 import type { ProviderName } from "./providers.js";
 import {
   DEFAULT_BASE_URLS,
@@ -18,6 +19,8 @@ import {
   knownModelSize,
   listOllamaModels,
   localModelOptions,
+  localOptionNote,
+  pullFailureMessage,
   maskKey,
   progressBar,
   providerChoice,
@@ -44,7 +47,23 @@ export type SetupOptions = {
   /** Terminal streams; tests pass fakes. Defaults to the process's own. */
   stdin?: NodeJS.ReadStream;
   stdout?: NodeJS.WriteStream;
+  /**
+   * Looks at this computer (RAM, GPU) so the local list can put the right Ember size first.
+   * The app passes detectDevice from device.ts; tests pass a fake. Left out, no size is recommended.
+   */
+  detectDevice?: () => Promise<DeviceInfo>;
 };
+
+type DeviceAdvice = { model: EmberModel; summary: string; hint?: string };
+
+/** The recommendation and the line shown above the local model list. */
+export function deviceAdvice(device: DeviceInfo): DeviceAdvice {
+  const rec = recommendSize(device);
+  const free = freeRamGB(device);
+  const advice: DeviceAdvice = { model: rec.model, summary: `This computer: ${deviceSummary(device, rec)}. ${rec.reason}.` };
+  if (free > 0 && free < 2) advice.hint = `Only ${free} GB of RAM is free right now; closing other apps helps.`;
+  return advice;
+}
 
 type Screen =
   | { name: "provider" }
@@ -170,6 +189,9 @@ function Wizard({ options, onDone }: { options: SetupOptions; onDone: (r: SetupR
   const [text, setText] = useState("");
   const [progress, setProgress] = useState<PullProgress | null>(null);
   const pullAbort = useRef<AbortController | null>(null);
+  const advice = useRef<DeviceAdvice | null>(null);
+  const modelOptions = (installed: Parameters<typeof localModelOptions>[0]) =>
+    localModelOptions(installed, advice.current?.model);
   const ollamaBase = (options.env.OLLAMA_BASE_URL?.trim() || DEFAULT_BASE_URLS.local).replace(/\/+$/, "");
   const fetchOpt = options.fetchImpl ? { fetchImpl: options.fetchImpl } : {};
 
@@ -215,7 +237,17 @@ function Wizard({ options, onDone }: { options: SetupOptions; onDone: (r: SetupR
     }
     if (screen.name === "ollamaCheck") {
       void (async () => {
+        const detecting =
+          options.detectDevice && !advice.current
+            ? options
+                .detectDevice()
+                .then((d) => {
+                  advice.current = deviceAdvice(d);
+                })
+                .catch(() => {})
+            : Promise.resolve();
         const status = await checkOllama(ollamaBase, fetchOpt);
+        await detecting;
         if (cancelled) return;
         if (!status.ok) {
           go({ name: "ollamaDown", message: status.message });
@@ -223,7 +255,7 @@ function Wizard({ options, onDone }: { options: SetupOptions; onDone: (r: SetupR
         }
         try {
           const installed = await listOllamaModels(ollamaBase, fetchOpt);
-          if (!cancelled) go({ name: "localModels", options: localModelOptions(installed) });
+          if (!cancelled) go({ name: "localModels", options: modelOptions(installed) });
         } catch (error) {
           if (!cancelled) go({ name: "ollamaDown", message: error instanceof Error ? error.message : String(error) });
         }
@@ -245,15 +277,11 @@ function Wizard({ options, onDone }: { options: SetupOptions; onDone: (r: SetupR
           if (cancelled) return;
           const aborted = controller.signal.aborted;
           const installed = await listOllamaModels(ollamaBase, fetchOpt).catch(() => null);
-          const opts = installed ? localModelOptions(installed) : screen.options;
+          const opts = installed ? modelOptions(installed) : screen.options;
           go(
             aborted
               ? { name: "localModels", options: opts, notice: `Download of ${model} cancelled.` }
-              : {
-                  name: "localModels",
-                  options: opts,
-                  error: `Download failed: ${error instanceof Error ? error.message : String(error)}`,
-                },
+              : { name: "localModels", options: opts, error: pullFailureMessage(model, error) },
           );
         })
         .finally(() => {
@@ -492,6 +520,8 @@ function Wizard({ options, onDone }: { options: SetupOptions; onDone: (r: SetupR
       body = (
         <>
           <Title>Which local model?</Title>
+          {advice.current ? <Text color={theme.glow}>{clean(advice.current.summary)}</Text> : null}
+          {advice.current?.hint ? <Text color={theme.ash}>{clean(advice.current.hint)}</Text> : null}
           <Text color={theme.ash}>Installed models start right away. Others need a download first (you will be asked).</Text>
           {s.notice ? <Text color={theme.glow}>{clean(s.notice)}</Text> : null}
           <ErrorLine text={s.error} />
@@ -499,7 +529,7 @@ function Wizard({ options, onDone }: { options: SetupOptions; onDone: (r: SetupR
             items={[
               ...s.options.map((o) => ({
                 label: o.name,
-                note: o.installed ? o.note : [o.note, `not downloaded, ${knownModelSize(o.name)}`].filter(Boolean).join(", "),
+                note: localOptionNote(o),
               })),
               { label: "Type another model name (for example qwen3:4b)" },
             ]}

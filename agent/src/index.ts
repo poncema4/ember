@@ -3,6 +3,8 @@ import pc from "picocolors";
 import { CodingAgent } from "./agent.js";
 import { parseArgs, toolsPreApproved } from "./args.js";
 import { loadConfig } from "./config.js";
+import { detectDevice } from "./device.js";
+import { resolveMode } from "./mode.js";
 import { stripControl } from "./sanitize.js";
 import {
   applySetupResult,
@@ -30,6 +32,8 @@ function printHelp(): void {
   process.stdout.write(`  --provider  local (default, Ollama on this machine), openai, anthropic or gemini\n`);
   process.stdout.write(`  --model  Override the model for the chosen provider\n`);
   process.stdout.write(`  --setup  Run the first-run setup again (choose a provider, key and model)\n`);
+  process.stdout.write(`  --deep   Deep mode: the model thinks before answering (slower, more careful;\n`);
+  process.stdout.write(`           same as EMBER_MODE=deep). Quick is the default; switch inside with /mode\n`);
   process.stdout.write(`  --allow-tools  Let a one-shot prompt write files and run commands without asking\n`);
   process.stdout.write(`                 (same as EMBER_ALLOW_TOOLS=1; without it those calls are denied)\n\n`);
   process.stdout.write(`With nothing configured, Ember asks which model to use the first time it starts.\n`);
@@ -47,7 +51,7 @@ function printTools(): void {
 async function runSetup(): Promise<boolean> {
   const { runSetupWizard } = await import("./setup.js");
   const envPath = defaultEnvPath();
-  const result = await runSetupWizard({ env: process.env, envPath });
+  const result = await runSetupWizard({ env: process.env, envPath, detectDevice: () => detectDevice() });
   if (!result) {
     process.stdout.write(`${pc.yellow("Setup cancelled. Nothing was saved.")}\n`);
     return false;
@@ -100,6 +104,7 @@ async function main(): Promise<void> {
         };
 
   const preApproved = toolsPreApproved(args);
+  let mode = resolveMode({ deepFlag: args.deep });
   for (;;) {
     const config = loadConfig(overrides);
     const agent = new CodingAgent({
@@ -113,6 +118,7 @@ async function main(): Promise<void> {
       // unless --allow-tools (or EMBER_ALLOW_TOOLS=1) said yes in advance. The REPL replaces
       // this with its own y/N prompt.
       confirmTool: async () => preApproved,
+      mode,
     });
 
     if (prompt) {
@@ -127,6 +133,7 @@ async function main(): Promise<void> {
       model: config.model,
       cwd,
     });
+    mode = agent.mode; // a /mode switch carries over to the next model
     // /model inside the REPL: rerun setup, then start a fresh REPL on the new choice
     // (or on the old one if setup was cancelled).
     if (reason !== "setup") {

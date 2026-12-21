@@ -9,6 +9,7 @@ import path from "node:path";
 
 import { parse as parseDotenv } from "dotenv";
 
+import { EMBER_SIZES, emberSize, isEmberSizeName, type EmberModel } from "./device.js";
 import { defaultEnvPath } from "./envPath.js";
 import type { ProviderName } from "./providers.js";
 import { redactSecret } from "./sanitize.js";
@@ -452,6 +453,10 @@ export const KNOWN_MODEL_SIZES: Record<string, string> = {
   "qwen2.5-coder:7b": "about 4.7 GB",
   "llama3.2:3b": "about 2.0 GB",
   "nomic-embed-text:latest": "about 274 MB",
+  "ember-mini:latest": "about 1 GB",
+  "ember:latest": "about 2 GB",
+  "ember-pro:latest": "about 3 GB",
+  "ember-max:latest": "about 6 GB",
 };
 
 export function knownModelSize(model: string): string {
@@ -468,8 +473,15 @@ export function isEmbeddingModel(name: string): boolean {
   return /embed|(^|[/:])bge[-:]|minilm|arctic-embed/i.test(name);
 }
 
-/** `ember` first when installed (Ember's own model), then the default, then other chat models. */
-export function localModelOptions(installed: readonly InstalledModel[]): LocalModelOption[] {
+/**
+ * The local models setup offers.
+ * Without a device recommendation: `ember` first when installed, then the default, then other
+ * installed chat models.
+ * With one (`recommended`, from recommendSize): the recommended Ember size first, marked
+ * "recommended for this computer", then the other Ember sizes, the base model and the other
+ * installed chat models. Ember sizes that are not installed are offered for download (asked first).
+ */
+export function localModelOptions(installed: readonly InstalledModel[], recommended?: EmberModel): LocalModelOption[] {
   const options: LocalModelOption[] = [];
   const add = (name: string, note: string) => {
     if (isEmbeddingModel(name)) return;
@@ -477,11 +489,33 @@ export function localModelOptions(installed: readonly InstalledModel[]): LocalMo
     const isIn = isModelInstalled(name, installed);
     options.push({ name, installed: isIn, note: isIn ? `installed${note ? `, ${note}` : ""}` : note });
   };
+  if (recommended) {
+    add(recommended, `recommended for this computer, ${emberSize(recommended).params}`);
+    for (const s of EMBER_SIZES) add(s.model, `Ember ${s.params}`);
+    add(RECOMMENDED_LOCAL_MODEL, "base model");
+    for (const m of installed) add(m.name, m.size ? formatBytes(m.size) : "");
+    return options;
+  }
   const emberInstalled = isModelInstalled("ember", installed);
   if (emberInstalled) add("ember", "recommended, Ember's own model");
   add(RECOMMENDED_LOCAL_MODEL, emberInstalled ? "base model" : "recommended");
   for (const m of installed) add(m.name, m.size ? formatBytes(m.size) : "");
   return options;
+}
+
+/** The note shown next to a model in the list ("not installed: download about 2 GB?" when missing). */
+export function localOptionNote(o: LocalModelOption): string {
+  if (o.installed) return o.note;
+  return [o.note, `not installed: download ${knownModelSize(o.name)}?`].filter(Boolean).join(", ");
+}
+
+export const EMBER_NOT_PUBLISHED_MESSAGE =
+  "This Ember size isn't available to download yet. Pick another model (qwen3.5:2b works today).";
+
+/** What to say when a download fails. A failed Ember size gets a clear "not available yet" message. */
+export function pullFailureMessage(model: string, error: unknown): string {
+  if (isEmberSizeName(model)) return EMBER_NOT_PUBLISHED_MESSAGE;
+  return `Download failed: ${error instanceof Error ? error.message : String(error)}`;
 }
 
 export function formatBytes(n: number): string {
