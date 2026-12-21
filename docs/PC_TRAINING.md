@@ -33,20 +33,13 @@ Ember Mini (Qwen3.5 0.8B) has no shortcut file; open the `pc` folder, click the 
 
 One build at a time: the GPU's memory is shared, so run the sizes one after another (for example `Ember.cmd`, then `Ember-Pro.cmd` when it has finished). The tools, the Python packages and the data from the first build are reused by every later build. A second build started while one is running stops right away with the message "Another Ember build is already running on this computer" (the lock is per user, so it also covers a second extracted copy of the repo, and it is released the moment the running build ends, even after a crash).
 
-## Freeing the disk space afterwards
+## Freeing the disk space
 
-Everything a build downloads or writes stays inside the Ember folder (`data`, `models`, `output`, `.venv-pc`), apart from two download caches in your user folder (pip and Hugging Face).
+Everything a build downloads or writes stays inside the Ember folder (`data`, `models`, `output`, `.venv-pc`), apart from the pip and Hugging Face download caches in your user folder and the models Ollama keeps. Two files in the `pc` folder give that space back. Both check each built model against the repository's GitHub Releases first, name any model that is not uploaded yet and ask before removing it (run that size's `.cmd` again and answer **y** at the end to upload it; the build is not repeated). Both refuse to run while a build is in progress.
 
-The simple order when building several sizes: build and upload each size one after another without cleaning up in between, then double-click `pc\Clean-Up.cmd` once after the last upload. Nothing is downloaded twice that way, because every build reuses the data and Python packages of the first.
+**`Clean-Up-Between-Sizes.cmd`, after a size is uploaded and before the next one.** One question, **Free about N GB now? [y/N]**, then it removes everything the next size does not reuse: the finished build's models and output folder (base model download, trained copies, GGUF, upload parts), the pip cache, the Qwen3.5 and hub-kernel entries in the Hugging Face cache, and the finished sizes' models in Ollama (`ember-mini`, `ember`, `ember-pro`, `ember-max`, and the plain `qwen3.5:0.8b`, `2b`, `4b`, `9b` pulled only to score Ember against). The training data and the Python packages stay, so the next size starts without downloading them again. The same file works after any size.
 
-`pc\Clean-Up.cmd` is one question:
-
-- It shows how much space the models, training data, Python packages and download caches use, and checks each built model against the repository's GitHub Releases. A model that is not uploaded yet is named, and the script asks before removing it (run that size's `.cmd` again and answer **y** at the end to upload it; the build is not repeated).
-- **Free about N GB now? [y/N]** removes everything Ember put on the PC: the models, training files, data and Python packages, the pip cache, the Qwen3.5 and hub-kernel entries in the Hugging Face cache, Ember's lock folder in `%LOCALAPPDATA%`, the Ember models in Ollama (`ember-mini`, `ember`, `ember-pro`, `ember-max`) and the plain Qwen3.5 models a build pulled only to score Ember against (`qwen3.5:0.8b`, `2b`, `4b`, `9b`). Other Hugging Face downloads, other Ollama models, and Python, git, the GitHub CLI and Ollama themselves stay.
-- It then offers to delete the Ember folder itself (the scripts, a few MB); the folder disappears a few seconds after the window closes.
-- It refuses to run while a build is in progress.
-
-Only if the disk fills up in the middle of a run of sizes: open the `pc` folder, click the address bar, type `cmd`, press Enter and run `Clean-Up.cmd -BetweenSizes`. That removes the finished models and training files and keeps the data and Python packages, so the next size still starts without re-downloading them.
+**`Clean-Up-Everything.cmd`, once, after the last size is uploaded.** One question, then it removes everything Ember put on the PC: the models, output, training data and Python packages, the pip cache, the Qwen3.5 and hub-kernel Hugging Face entries, Ember's lock folder in `%LOCALAPPDATA%`, the Ember and plain Qwen3.5 models in Ollama, and the downloaded `ember-main*.zip` files in your Downloads folder. It then offers to delete the Ember folder itself; the folder disappears a few seconds after the window closes. Other Hugging Face downloads, other Ollama models, other files in Downloads, and Python, git, the GitHub CLI and Ollama themselves stay.
 
 The models remain downloadable from the repository's Releases page.
 

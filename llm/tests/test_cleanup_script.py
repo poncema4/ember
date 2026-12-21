@@ -17,14 +17,15 @@ PC = Path(__file__).resolve().parents[2] / "pc"
 def _sandbox(tmp_path: Path) -> dict:
     repo = tmp_path / "repo"
     (repo / "pc").mkdir(parents=True)
-    for f in ("Clean-Up.ps1", "Clean-Up.cmd"):
+    for f in ("Clean-Up.ps1", "Clean-Up-Everything.cmd", "Clean-Up-Between-Sizes.cmd"):
         shutil.copy(PC / f, repo / "pc" / f)
     files = ["repo/models/build/x/a.bin", "repo/output/ember/ember.q8_0.gguf", "repo/output/pro/ember-pro.Q4_K_M.gguf",
              "repo/data/raw/d.json", "repo/.venv-pc/Lib/p.py", "repo/llm/.venv/Lib/q.py", "repo/agent/node_modules/m/i.js",
              "repo/llm/ember/keep.py", "lad/pip/Cache/c", "lad/ember/one-build-at-a-time.lock",
              "home/.cache/huggingface/hub/models--Qwen--Qwen3.5-2B/w",
              "home/.cache/huggingface/hub/kernels--kernels-community--fla/k",
-             "home/.cache/huggingface/hub/models--someone--else/w"]
+             "home/.cache/huggingface/hub/models--someone--else/w", "home/Downloads/ember-main (1).zip",
+             "home/Downloads/ember-main.zip", "home/Downloads/other.zip"]
     for f in files:
         p = tmp_path / f
         p.parent.mkdir(parents=True, exist_ok=True)
@@ -60,6 +61,8 @@ def test_one_answer_removes_everything_but_unrelated_caches(tmp_path):
         assert not (tmp_path / gone).exists(), gone
     assert (tmp_path / "home/.cache/huggingface/hub/models--someone--else/w").exists()
     assert (sb["repo"] / "pc" / "Clean-Up.ps1").exists()
+    assert not (tmp_path / "home/Downloads/ember-main.zip").exists() and not (tmp_path / "home/Downloads/ember-main (1).zip").exists()
+    assert (tmp_path / "home/Downloads/other.zip").exists()
     assert (sb["repo"] / "llm" / "ember" / "keep.py").exists(), "source code is never removed"
     calls = sb["log"].read_text()
     assert "ollama rm ember-pro:latest" in calls and "ollama rm qwen3.5:2b" in calls
@@ -77,9 +80,21 @@ def test_no_keeps_everything(tmp_path):
 
 def test_between_sizes_keeps_data_and_packages(tmp_path):
     sb = _sandbox(tmp_path)
-    _run(sb, "y\ny\n\n", "-BetweenSizes")
+    out = _run(sb, "y\ny\n\n", "-BetweenSizes")  # remove the not-uploaded pro anyway, then free
     assert not (tmp_path / "repo/models").exists() and not (tmp_path / "repo/output").exists()
+    assert not (tmp_path / "lad/pip/Cache").exists()
+    assert not (tmp_path / "home/.cache/huggingface/hub/models--Qwen--Qwen3.5-2B").exists()
+    assert (tmp_path / "home/.cache/huggingface/hub/models--someone--else/w").exists()
     assert (tmp_path / "repo/data/raw/d.json").exists() and (tmp_path / "repo/.venv-pc/Lib/p.py").exists()
+    assert (tmp_path / "repo/llm/.venv/Lib/q.py").exists() and (tmp_path / "lad/ember").exists()
+    calls = sb["log"].read_text()
+    assert "ollama rm ember-pro:latest" in calls and "ollama rm qwen3.5:2b" in calls and "rm nomic" not in calls
+    assert "freed" in out
+
+
+def test_between_sizes_wrapper_passes_the_switch():
+    cmd = (PC / "Clean-Up-Between-Sizes.cmd").read_bytes()
+    assert b"-BetweenSizes" in cmd and b"\r\n" in cmd and all(c < 128 for c in cmd)
 
 
 def test_refuses_while_a_build_holds_the_lock(tmp_path):
