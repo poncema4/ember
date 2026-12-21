@@ -32,6 +32,7 @@ py -3.12 -m venv .venv
 | `ember/package.py` | Merge, convert to GGUF, write the Modelfile, `ollama create` |
 | `ember/build_model.py` | The whole build in one command, used by `pc/*.cmd` |
 | `ember/release.py`, `ember/fetch_release.py` | Cut a model into parts for GitHub Releases; download, check and install it elsewhere |
+| `ember/data_release.py` | Pack the license-cleared processed data for a GitHub Release with its license files and NOTICE.md; download, check and unpack it into `data/` elsewhere |
 | `ember/reference.py` | Builds the MITRE CWE reference notes |
 | `ember/memory_store.py`, `ember/ollama_client.py`, `ember/cli.py` | Retrieval over the reference notes and a terminal chat with Ollama |
 | `baby/` | A tiny GPT written from scratch, for learning how these models work inside |
@@ -124,6 +125,13 @@ Runs every stage on an NVIDIA GPU computer and skips finished stages on a rerun.
 ```
 python -m ember.fetch_release --size pro            # newest ember-pro-YYYYMMDD release: download, check, ollama create
 python -m ember.fetch_release --tag ember-pro-20261222 --no-create
+```
+
+```
+python -m ember.data_release fetch                  # newest ember-data-YYYYMMDD release into data/ (SHA-256 checked)
+python -m ember.data_release fetch --only splits-gandalf,eval-baseline
+python -m ember.data_release notices                # save third-party license files (needs gh signed in)
+python -m ember.data_release prepare --out ../output/data-release
 ```
 
 ## The baby GPT (`baby/`)

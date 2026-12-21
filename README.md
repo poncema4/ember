@@ -154,7 +154,7 @@ What this shows:
 | [docs/MODELS.md](docs/MODELS.md) | Sizes, base models, memory to run and to train, how setup recommends a size, Quick and Deep mode, using other models |
 | [docs/TRAINING.md](docs/TRAINING.md) | How Ember is trained: the corpus, continued pre-training, fine-tuning, packaging, the commands |
 | [docs/EVALUATION.md](docs/EVALUATION.md) | The test sets, the metrics, the scoring command and every measured result |
-| [docs/DATA.md](docs/DATA.md) | Every data source with its license, origin, counts and status |
+| [docs/DATA.md](docs/DATA.md) | Every data source with its license, origin, counts and status, and what the data release holds |
 | [docs/PC_TRAINING.md](docs/PC_TRAINING.md) | Building a model with one double-click on a Windows PC with an NVIDIA GPU |
 | [llm/README.md](llm/README.md) | Developer reference for the Python side (modules and commands) |
 
@@ -163,7 +163,7 @@ What this shows:
 - Only public data whose license allows commercial use and whose origin is documented ([docs/DATA.md](docs/DATA.md)).
 - No AI-generated data and no output from AI assistants, in training or in the test sets.
 - No personal data.
-- Data and model files are downloaded and built locally; they are never committed to this repository.
+- Data and model files are never committed to this repository. Finished models are published as GitHub Releases, and so is the processed data whose licenses allow it: a release named `ember-data-YYYYMMDD` holds the labelled train/validation/test splits, the held-out test files, the pre-training corpus and the CWE reference notes, each archive with its sources' license and notice files and a `NOTICE.md` for the whole release. `python -m ember.data_release fetch` (from `llm/`) downloads it, checks every SHA-256 and unpacks it into `data/`, so a build or a test run does not have to collect the data again. Raw downloads are not published; `python -m ember.fetch_data splits` and `corpus` rebuild them. What is in the release and why: [docs/DATA.md](docs/DATA.md#data-release).
 
 ## Layout
 
