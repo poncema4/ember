@@ -16,19 +16,22 @@ from pathlib import Path
 
 from .findings import normalize_category
 
-# Comments that give the answer away ("// Vulnerable", "# Secure: uses params", "/* insecure */").
-# They end at a real newline, a literal "\n" sequence some rows contain, or "*/".
+# Comments that give the answer away ("// Vulnerable", "# Secure: uses params", "/* insecure */",
+# "<!-- Vulnerable -->", Razor "@* Secure *@"). Block comments may span lines. Line comments
+# (#, //, --) count only at the start of a line or after whitespace, so "http://safe.example"
+# is left alone; they end at a real newline or a literal "\n" sequence some rows contain.
 _LEAK_WORDS = r"(?:vulnerable|vulnerability|insecure|secure|unsafe|safe|fixed|fix|bad|good|vuln)\b"
-LEAK_RE = re.compile(
-    r"[ \t]*(?:#|//|--|/\*)[ \t]*" + _LEAK_WORDS + r"(?:[^\n*]|\*(?!/))*?(?:\*/|(?=\\n)|(?=\n)|$)",
-    re.I,
-)
+_BLOCK = (r"(?:/\*[ \t]*{w}.*?\*/|<!--[ \t]*{w}.*?-->|@\*[ \t]*{w}.*?\*@"  # C, HTML, Razor
+          r"|\{{#[ \t]*{w}.*?#\}}|\{{\{{--[ \t]*{w}.*?--\}}\}})").format(w=_LEAK_WORDS)  # Jinja, Blade
+_LINE = r"(?:(?<=[ \t])|^)(?:#|//|--)[ \t]*" + _LEAK_WORDS + r"[^\n]*?(?=\\n|\n|$)"
+LEAK_RE = re.compile(r"[ \t]*(?:" + _BLOCK + "|" + _LINE + ")", re.I | re.S | re.M)
 SEVERITY = {"critical": "high", "high": "high", "medium": "medium", "moderate": "medium", "low": "low"}
 
 
 def strip_label_comments(code: str) -> str:
     out = LEAK_RE.sub("", code)
-    return "\n".join(line.rstrip() for line in out.splitlines()).strip("\n")
+    # split on "\n" only: splitlines() would also break on "\r", "\x0c" etc. and change the code
+    return "\n".join(line.rstrip(" \t") for line in out.split("\n")).strip("\n")
 
 
 def _code_input(row: dict, code: str) -> str:
@@ -59,7 +62,8 @@ def securecodepairs_rows(row: dict) -> list[dict]:
 
 
 def convert_securecodepairs(raw_dir: Path, out_dir: Path) -> dict[str, int]:
-    """Keep the dataset's own splits; drop later-split rows whose input already appeared earlier."""
+    """Keep the dataset's own splits. A pair is dropped whole when either side already appeared
+    (in an earlier split or earlier in the same one), so no split holds half a pair."""
     raw_dir, out_dir = Path(raw_dir), Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     seen: set[str] = set()
@@ -69,11 +73,11 @@ def convert_securecodepairs(raw_dir: Path, out_dir: Path) -> dict[str, int]:
         for line in (raw_dir / fname).read_text(encoding="utf-8").splitlines():
             if not line.strip():
                 continue
-            for ex in securecodepairs_rows(json.loads(line)):
-                if ex["input"] in seen:
-                    continue
-                seen.add(ex["input"])
-                out.append(ex)
+            pair = securecodepairs_rows(json.loads(line))
+            if not pair or any(ex["input"] in seen for ex in pair):
+                continue
+            seen.update(ex["input"] for ex in pair)
+            out.extend(pair)
         path = out_dir / f"{split}.securecodepairs.jsonl"
         path.write_text("".join(json.dumps(e, ensure_ascii=False) + "\n" for e in out), encoding="utf-8")
         counts[split] = len(out)

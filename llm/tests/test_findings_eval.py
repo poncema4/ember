@@ -26,6 +26,30 @@ def test_parse_rejects_unusable_replies():
     assert parse_reply('{"verdict": "unsafe", "findings": [{"category": "made_up"}]}').findings == []
 
 
+def test_parse_tester_regressions():
+    braces = '{"verdict":"unsafe","findings":[{"category":"CWE-89","evidence":"if (a) { b"}]}'
+    assert parse_reply(braces).categories == {"CWE-89"}  # braces inside strings
+    example_then_answer = 'Example: {"x":{"verdict":"safe"}} final {"verdict":"unsafe","findings":[]}'
+    assert parse_reply(example_then_answer).verdict == "unsafe"  # last answer wins, nested ignored
+    trailing = '{"verdict":"unsafe","findings":[{"category":"CWE-89","verdict":"safe"}],}'
+    assert parse_reply(trailing).verdict == "unsafe"  # a finding is never the answer
+    assert parse_reply('{"verdict":"unsafe","findings":5}').findings == []
+    assert parse_reply('{"verdict":"Unsafe."}').verdict == "unsafe"
+    assert parse_reply(b'{"verdict":"safe"}').verdict == "safe"
+    assert parse_reply("[" * 5000 + "{" * 5000) is None  # degenerate input: no crash
+    assert normalize_category("CWE-0") is None and normalize_category("CWE-٨٩") is None
+
+
+def test_score_normalizes_gold_labels_and_rejects_bad_ones(tmp_path):
+    ex = [{"job": "code", "input": "a", "label": {"verdict": "Unsafe", "findings": [{"category": "cwe-089"}]}}]
+    r = score(ex, lambda job, text: '{"verdict":"unsafe","findings":[{"category":"CWE-89"}]}')
+    assert r["overall"]["recall"] == 1.0 and r["overall"]["category_hit"] == 1.0
+    bad = tmp_path / "bad.jsonl"
+    bad.write_text(json.dumps({"job": "code", "input": "x", "label": {"findings": None}}), encoding="utf-8")
+    with pytest.raises(ValueError, match="verdict"):
+        load_examples(bad)
+
+
 def test_normalize_category():
     assert normalize_category("CWE-022") == "CWE-22"
     assert normalize_category("tool-poisoning") == "tool_poisoning"
