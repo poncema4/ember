@@ -75,6 +75,25 @@ What it shows:
 - Neither model named the right CWE.
 - About 105 of its 300 training examples were code reviews, and SecureCodePairs examples come as near-identical vulnerable and fixed pairs. That mix is the reason the fine-tuning set builder now balances the jobs and the safe/unsafe answers (`--max-per-job`, see [TRAINING.md](TRAINING.md#step-2-supervised-fine-tuning-with-lora)).
 
+### Ember Mini (2026-12-21)
+
+Ember Mini is Qwen3.5 0.8B fine-tuned on 1,358 balanced examples (`--max-per-job 700`), trained for 5.2 hours on a laptop CPU and packaged as Q8_0 (833 MB). It is published as release `ember-mini-20261221`. Both models answered all 335 held-out tests of 2026-12-21 (`test.baseline-v2.jsonl`) on the same laptop.
+
+| Model | Job | Tests | Valid JSON | Right safe/unsafe call | Precision | Recall | Right category |
+|---|---|---|---|---|---|---|---|
+| Plain `qwen3.5:0.8b` | Code review | 110 | 93.6% | 49.1% | 52.4% | 98.2% | 0% |
+| **Ember Mini** | Code review | 110 | 100% | **68.2%** | **85.7%** | 43.6% | **20.8%** |
+| Plain `qwen3.5:0.8b` | Agent security | 225 | 100% | 69.3% | 98.3% | 45.6% | 59.6% |
+| **Ember Mini** | Agent security | 225 | 100% | **99.6%** | **100%** | **99.2%** | **100%** |
+
+Time for all 335 tests: 4,803 s for the plain model (about 14 s a check) and 1,113 s for Ember Mini (about 3.3 s a check).
+
+What it shows:
+
+- **Code review got better on every measure but recall.** The plain model calls almost all code unsafe (98% recall, 52% precision: barely better than always saying "unsafe"). Ember Mini is right 68% of the time, 6 of its 7 alarms are real, and it names the right CWE for 21% of the vulnerabilities it finds. It still misses more than half of the vulnerable examples (44% recall), so a "safe" answer on code is weaker evidence than an "unsafe" one.
+- **Agent security is close to perfect on this test set, and that number is optimistic.** The attack examples come from Lakera Gandalf, the same game as the training attacks (split so that no text repeats, but written by the same kind of players for the same game). Attacks written elsewhere will be harder. The safe examples are real MCP tool descriptions from servers never seen in training, and none of the 100 was flagged.
+- Answers are always valid JSON, and short, so checks run about 4 times faster than with the plain model.
+
 ### Later results
 
 <!-- New results are appended below this line: model, date, test set, the full score table and what it shows. -->
