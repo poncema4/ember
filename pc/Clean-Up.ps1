@@ -41,7 +41,7 @@ Say ("  Download caches (pip, Hugging Face):       {0} GB" -f ((Size-GB $PipCach
 Say ''
 Say 'Only clean up after the model is uploaded to GitHub Releases (the build asks about that at the end).'
 Say ''
-Say '  1  Between sizes: remove the models and training files, keep the data and packages for the next build'
+Say '  1  Between sizes (only if the disk is getting full): remove models and training files, keep data and packages'
 Say '  2  All done:      remove everything Ember put on this PC (Python, git, GitHub CLI and Ollama stay)'
 Say '  3  Cancel'
 $choice = Read-Host 'Choose 1, 2 or 3'
