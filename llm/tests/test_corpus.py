@@ -333,3 +333,29 @@ def test_cli_build_and_stats(tmp_path, raw, capsys):
     assert main(["stats", "--out", str(out)]) == 0
     printed = capsys.readouterr().out
     assert "cwe" in printed and "capec" in printed and "total" in printed
+
+
+def test_email_addresses_are_replaced():
+    text = "Reported by jane.doe+sec@gmail.com and Bob <bob_smith@corp.example.co.uk>; see git@github.com, vïctïm@example.com."
+    out = corpus.scrub_emails(text)
+    assert "gmail" not in out and "bob_smith" not in out and out.count("<email>") == 4
+    for keep in ("npm install lodash@4.17.21", "@scope/pkg", "user@host", "a @ b.com", "https://x.org/@user", "then use@app.after_request a"):
+        assert corpus.scrub_emails(keep) == keep
+
+
+def test_build_scrubs_emails_and_records_the_corpus_version(tmp_path, raw):
+    pages = raw / "nvd" / "pages"
+    pages.mkdir(parents=True)
+    rec = {"id": "CVE-2030-0001", "published": "2030-01-01", "status": "Analyzed",
+           "description": "Overflow in the parser found by "
+           "reporter@example.com allows attackers to crash the service with a long header value.",
+           "cwes": ["CWE-120"], "products": []}
+    (pages / "nvd-99999.jsonl").write_text(json.dumps(rec) + "\n", encoding="utf-8")
+    m = build(raw, tmp_path / "out")
+    assert m["corpus_version"] == corpus.CORPUS_VERSION
+    text = "".join(p.read_text(encoding="utf-8") for p in (tmp_path / "out").rglob("*.txt"))
+    assert "reporter@example.com" not in text and "<email>" in text
+    from ember.fetch_data import corpus_present
+    assert corpus_present(tmp_path / "out")
+    (tmp_path / "out" / "manifest.json").write_text("{}", encoding="utf-8")
+    assert not corpus_present(tmp_path / "out")  # an older corpus is built again

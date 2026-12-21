@@ -37,11 +37,18 @@ ADVICE_FOUND = [
     "/* sanitize before rendering */",
     "<!-- escaped by the template engine -->",
     "-- parameterized query",
+    # vulnerability-class hints found by the independent review (2026-12-21)
+    "// timing", "// constant-time", "// SSRF", "# leaks internal fields",
+    "// Keep default hostname verification; implement proper cert pinning",
+    "// POST + CSRF token for state changes; SameSite=Strict",
+    "// reject xsi:type / known types only", "// reject queries exceeding depth 10 / complexity 1000",
+    "// server-only log", "// server-only", "// strict schema", "// rotate",
+    "// injected at build from local.properties",
 ]
 ORDINARY = [
     "# loop over users", "// TODO: refactor", "// read input", "# build the response",
     "/* helper for dates */", "-- select active rows", "// export const API_URL = '/api';",
-    "# returns the user's display name", "// see RFC 6265",
+    "# returns the user's display name", "// see RFC 6265", "# application.properties",
 ]
 
 
@@ -62,8 +69,40 @@ def test_advice_strip_never_touches_code():
                  'url = "http://safe.example/never"', "i-- ; // ok", "safe = validate(x)  # count",
                  "q = '--never'"):
         assert strip_label_comments(code) == code
-    # a literal "\n" ends a line comment, as in the dataset's escaped rows; the code after it stays
-    assert strip_label_comments(r"// Never log secrets\nLog.d(x)") == r"\nLog.d(x)"
+    # a whole-line comment in an escaped row takes its literal "\n" with it; the code after it stays
+    assert strip_label_comments(r"// Never log secrets\nLog.d(x)", "Kotlin") == "Log.d(x)"
+    assert strip_label_comments(r"Log.d(x)  // Secure: no secret\nf()", "Kotlin") == r"Log.d(x)\nf()"
+
+
+# The reviewer's cases: code that only looks like a comment, per language.
+@pytest.mark.parametrize("lang, code", [
+    ("YAML", "args: [curl, -k, --insecure, https://x]"),
+    ("Python", "avg = total // safe_count"),
+    ("Python", 'print("a // safe b")'),
+    ("Python", 'url = "https://example.com/page#safe"'),
+    ("Python", 'pat = re.compile(r"^ #\\s*secure")'),
+    ("JavaScript", 'app.use("/static/*", serve)\nconst x = 1;'),
+    ("Rust", 'let s = r"// insecure"; let c = \'#\';'),
+    ("C#", 'var p = @"C:\\dir\\"; var q = "// unsafe";'),
+    ("Go", "s := `/* vulnerable */`"),
+    ("Java", 'String u = "http://a/b"; // read config'),
+])
+def test_code_that_looks_like_a_comment_is_kept(lang, code):
+    assert strip_label_comments(code, lang) == code
+
+
+def test_strings_hide_comment_markers_from_later_comments():
+    code = 'app.use("/static/*", serve) /* insecure: no auth */\nnext()'
+    assert strip_label_comments(code, "JavaScript") == 'app.use("/static/*", serve)\nnext()'
+    assert strip_label_comments('x = "#"  # vulnerable: concat\ny', "Python") == 'x = "#"\ny'
+    assert strip_label_comments("a/* fixed */b", "C") == "a b"
+
+
+def test_removal_guard_refuses_to_change_code(monkeypatch):
+    from ember import comments
+    monkeypatch.setattr(comments, "code_tokens", lambda code, lang=None: [code])  # any change looks like code
+    with pytest.raises(ValueError, match="would change the code"):
+        comments.strip_hint_comments("x = 1  # vulnerable", "Python")
 
 
 def test_zenodo_flattened_function_with_an_advice_comment_is_dropped():

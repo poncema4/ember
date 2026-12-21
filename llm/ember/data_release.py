@@ -41,6 +41,16 @@ HOSTS = {"api.github.com", "github.com", "objects.githubusercontent.com", "relea
 RAW_HOSTS = {"raw.githubusercontent.com"}
 SAFE_FILE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 SAFE_PART = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]*$")
+# Windows device names: a file called CON, NUL or COM1 (with any extension) cannot be written safely
+WINDOWS_RESERVED = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
+VERSIONS_MEMBER = "splits/converter_versions.json"
+SHA256 = re.compile(r"^[0-9a-f]{64}$")
+
+
+def part_ok(part: str) -> bool:
+    """One path component: plain characters, not '.' or '..', not a Windows device name."""
+    return bool(SAFE_PART.match(part or "")) and part not in (".", "..") \
+        and part.split(".")[0].upper() not in WINDOWS_RESERVED
 ALLOWED_TOP = {"splits", "pretrain", "reference", "notices"}
 VERIFIED = "2026-12-21"
 PERMISSIVE = {"MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "0BSD", "Unlicense", "CC0-1.0", "Zlib"}
@@ -150,7 +160,8 @@ SOURCES: dict[str, dict] = {
         "license": "NVD: US public domain (Title 17 USC), notice requested; CVE descriptions: CVE Terms of Use",
         "read_at": "nvd.nist.gov developer pages (Getting Started, FAQ) and www.cve.org/Legal/TermsOfUse",
         "origin": "CVE descriptions by the CVE numbering authorities; CWE and product data by NIST analysts.",
-        "changes": "Rejected records and repeated descriptions dropped; fields written as plain text.",
+        "changes": "Rejected records and repeated descriptions dropped; fields written as plain text; email "
+                   "addresses replaced with <email>.",
         "notice": "This product uses data from the NVD API but is not endorsed or certified by the NVD. " + CVE_NOTICE,
     },
     "ghsa": {
@@ -160,7 +171,8 @@ SOURCES: dict[str, dict] = {
         "read_at": "github.com/github/advisory-database README and LICENSE.md; GitHub Terms for Additional "
                    "Products and Features, Advisory Database section",
         "origin": "Written by maintainers and reporters, reviewed by GitHub.",
-        "changes": "Fields extracted and written as plain text; advisories that repeat NVD text dropped. Each "
+        "changes": "Fields extracted and written as plain text; advisories that repeat NVD text dropped; email "
+                   "addresses replaced with <email>. Each "
                    "document links its advisory.",
         "notice": "GitHub Advisory Database (https://github.com/advisories), licensed under CC BY 4.0 "
                   "(https://creativecommons.org/licenses/by/4.0/). Modified as described above. Advisory text that "
@@ -172,7 +184,7 @@ SOURCES: dict[str, dict] = {
         "license": "CWE Terms of Use (research, development and commercial use; keep MITRE's copyright and the license)",
         "read_at": "https://cwe.mitre.org/about/termsofuse.html",
         "origin": "MITRE, hand-curated.",
-        "changes": "Entries written as plain text.",
+        "changes": "Entries written as plain text; email addresses replaced with <email>.",
         "notice": "See pretrain/cwe/NOTICE.md (copyright line and license, also the first block of every shard).",
     },
     "capec": {
@@ -181,7 +193,7 @@ SOURCES: dict[str, dict] = {
         "license": "CAPEC Terms of Use (same terms as CWE)",
         "read_at": "https://capec.mitre.org/about/termsofuse.html",
         "origin": "MITRE, hand-curated.",
-        "changes": "Entries written as plain text.",
+        "changes": "Entries written as plain text; email addresses replaced with <email>.",
         "notice": "See pretrain/capec/NOTICE.md (copyright line and license, also in every document).",
     },
     "attack": {
@@ -190,7 +202,7 @@ SOURCES: dict[str, dict] = {
         "license": "ATT&CK Terms of Use (research, development and commercial use; keep MITRE's copyright and the license)",
         "read_at": "https://attack.mitre.org/resources/legal-and-branding/terms-of-use/ and the repository's LICENSE.txt",
         "origin": "MITRE, hand-curated.",
-        "changes": "Entries written as plain text.",
+        "changes": "Entries written as plain text; email addresses replaced with <email>.",
         "notice": "See pretrain/attack/NOTICE.md (copyright line and license, also in every document).",
     },
     "cwe_reference": {
@@ -205,10 +217,9 @@ SOURCES: dict[str, dict] = {
 }
 
 LABELLED = ("securecodepairs", "gandalf", "mcp_tools", "zenodo_clean")
-# The combined held-out test file. The older test.baseline.jsonl and test.baseline-v2.jsonl stay on the
-# computer that scored with them; they still hold two test inputs with advice comments, so they are
-# not published.
-BASELINE = "test.baseline-v3.jsonl"
+# The combined held-out test file. The older test.baseline*.jsonl files stay on the computer that
+# scored with them; they hold test inputs from older converters, so they are not published.
+BASELINE = "test.baseline-v4.jsonl"
 
 # (asset name, sources, member paths relative to data/ or a folder ending in "/")
 ASSETS: list[tuple[str, tuple[str, ...], list[str]]] = [
@@ -220,36 +231,58 @@ ASSETS: list[tuple[str, tuple[str, ...], list[str]]] = [
     ("reference-cwe", ("cwe_reference",), ["reference/cwe/"]),
 ]
 
-NOT_INCLUDED = [
-    {"what": "data/raw/ (every raw download)",
-     "why": "Raw files hold columns and rows that are not cleared: the Gandalf model answers, Zenodo code from "
-            "repositories without a permissive license, SecureCodePairs agent trajectories. Only processed, "
-            "checked files are published.",
-     "rebuild": "python -m ember.fetch_data splits; python -m ember.fetch_data corpus"},
-    {"what": "data/splits/test.baseline.jsonl and test.baseline-v2.jsonl",
-     "why": "Older combined test files, kept for the history of earlier scores; they hold two code inputs "
-            "with comments that give the answer away. test.baseline-v3.jsonl replaces them.",
-     "rebuild": "not needed"},
-    {"what": "data/held/ (all 511 Zenodo pairs)", "why": "Not used for training or testing; noisy labels.",
-     "rebuild": "python -m ember.fetch_data splits"},
-    {"what": "data/sft/, data/sft-mini/ (chat-formatted fine-tuning sets)",
-     "why": "Built in seconds from the published splits; publishing the splits keeps one source of truth.",
-     "rebuild": "python -m ember.sft ../data/splits ../data/sft-mini --max-per-job 700"},
-    {"what": "data/baby/input.txt", "why": "Toy text for the tiny GPT demo, not part of Ember's data.",
-     "rebuild": "see llm/baby"},
-]
+def held_summary(data: Path) -> str:
+    """'508 Zenodo pairs from 15 repositories; 393 of them from semplon/genixcms', read from data/held."""
+    from collections import Counter
+
+    repos: Counter = Counter()
+    for sp in SPLITS:
+        f = Path(data) / "held" / f"{sp}.zenodo_vuln_fn.jsonl"
+        if f.exists():
+            for r in read_jsonl(f):
+                parts = str(r.get("source", "")).split(":")
+                if (r.get("label") or {}).get("verdict") == "unsafe" and len(parts) > 2:
+                    repos[parts[2].split("@")[0]] += 1
+    if not repos:
+        return "the Zenodo pairs"
+    top, top_n = repos.most_common(1)[0]
+    return (f"{sum(repos.values())} Zenodo pairs from {len(repos)} repositories; {top_n} of them from {top}")
+
+
+def not_included(data: Path) -> list[dict]:
+    return [
+        {"what": "data/raw/ (every raw download)",
+         "why": "Raw files hold columns and rows that are not cleared: the Gandalf model answers, Zenodo code from "
+                "repositories without a permissive license, SecureCodePairs agent trajectories. Only processed, "
+                "checked files are published.",
+         "rebuild": "python -m ember.fetch_data splits; python -m ember.fetch_data corpus"},
+        {"what": "data/splits/test.baseline.jsonl, test.baseline-v2.jsonl, test.baseline-v3.jsonl",
+         "why": f"Older combined test files, kept for the history of earlier scores; they hold code inputs with "
+                f"comments that give the answer away or a stray line break. {BASELINE} replaces them.",
+         "rebuild": "not needed"},
+        {"what": f"data/held/ ({held_summary(data)})", "why": "Not used for training or testing; noisy labels.",
+         "rebuild": "python -m ember.fetch_data splits"},
+        {"what": "data/sft/, data/sft-mini/ (chat-formatted fine-tuning sets)",
+         "why": "Built in seconds from the published splits; publishing the splits keeps one source of truth.",
+         "rebuild": "python -m ember.sft ../data/splits ../data/sft-mini --max-per-job 700"},
+        {"what": "data/baby/input.txt", "why": "Toy text for the tiny GPT demo, not part of Ember's data.",
+         "rebuild": "see llm/baby"},
+    ]
 
 
 # ----------------------------------------------------------------------------- hint and row checks
 
-# Comments that carry advice about the answer even when the hint word is not the first word
-# ("// Store only a secure cookie", "# never log full body"). The converters strip these
-# (datasets.strip_advice_comments); this scan is a separate, deliberately wider check on the output.
+# Two checks on every published code input, both on the comments the language-aware scanner finds
+# (ember/comments.py), so text inside string literals is not mistaken for a comment:
+#  1. the converter's own rule finds nothing left to strip (strip_label_comments changes nothing);
+#  2. a separate, deliberately wider word list finds no comment that talks about the answer
+#     ("never", "always", "avoid", vulnerability-class names), even where the converter's rule
+#     would let it through.
 _ADVICE_WORDS = re.compile(
     r"\b(?:vulnerab\w*|insecure|unsafe|safe(?:ly|r)?|secure(?:ly)?|fixed|fix(?:es)?|patch(?:ed)?|bad|good|vuln\w*|"
-    r"exploit\w*|sanitiz\w*|never|always|don'?t|avoid|cwe-?\d+)\b", re.I)
-_COMMENT = re.compile(r"/\*.*?\*/|<!--.*?-->|@\*.*?\*@|\{#.*?#\}|(?:(?<=[ \t])|^)(?:#|//|--)[^\n]*", re.S | re.M)
-_PREPROCESSOR = re.compile(r"#\s*(?:include|define|if|ifdef|ifndef|endif|else|elif|pragma|import|undef)\b")
+    r"exploit\w*|sanitiz\w*|escap\w*|never|always|don'?t|avoid\w*|cwe-?\d+|timing|constant[- ]time|ssrf|csrf|"
+    r"xss|sqli|xxe|rce|idor|inject\w*|leak\w*|pinn\w*|samesite|traversal|reject\w*|strict\w*|rotat\w*|\w+-only|"
+    r"whitelist\w*|allowlist\w*|throttl\w*|hard-?cod\w*|plaintext)\b", re.I)
 
 
 def code_of(row: dict) -> str:
@@ -257,32 +290,33 @@ def code_of(row: dict) -> str:
     return row["input"].split("\n", 1)[1] if "\n" in row["input"] else ""
 
 
-def advice_comments(code: str) -> list[str]:
-    hits = []
-    for m in _COMMENT.finditer(code):
-        c = m.group(0)
-        if _PREPROCESSOR.match(c):
-            continue
-        if _ADVICE_WORDS.search(c):
-            hits.append(c[:160])
-    return hits
+def advice_comments(code: str, language: str | None = None) -> list[str]:
+    from .comments import comments
+
+    return [c[:160] for c in comments(code, language) if _ADVICE_WORDS.search(c)]
 
 
 def leak_scan(rows_by_file: dict[str, list[dict]]) -> dict:
-    from .datasets import LEAK_RE
+    from .comments import language_of
+    from .datasets import strip_label_comments
 
     out = {"code_rows_scanned": 0, "label_comment_hits": [], "advice_comment_hits": []}
-    seen = set()  # the baseline files repeat the test rows; report each hit once
+    seen = set()  # the combined test file repeats the test rows; report each hit once
     for fname, rows in rows_by_file.items():
         for r in rows:
             if r.get("job") != "code":
                 continue
             out["code_rows_scanned"] += 1
-            code = code_of(r)
-            if (m := LEAK_RE.search(code)) and ("L", r["input"]) not in seen:
+            code, lang = code_of(r), language_of(r["input"])
+            try:
+                left = strip_label_comments(code, lang) != code
+                why = "the converter's rule would still remove a comment"
+            except ValueError as e:
+                left, why = True, str(e)
+            if left and ("L", r["input"]) not in seen:
                 seen.add(("L", r["input"]))
-                out["label_comment_hits"].append({"file": fname, "source": r["source"], "text": m.group(0).strip()[:160]})
-            for c in advice_comments(code):
+                out["label_comment_hits"].append({"file": fname, "source": r["source"], "text": why})
+            for c in advice_comments(code, lang):
                 if ("A", r["input"], c) in seen:
                     continue
                 seen.add(("A", r["input"], c))
@@ -384,7 +418,7 @@ def license_paths(tree_paths: list[str], used_paths: list[str]) -> list[str]:
 
 def _safe_rel(path: str) -> bool:
     parts = path.split("/")
-    return bool(parts) and all(SAFE_PART.match(x) and x not in (".", "..") for x in parts)
+    return bool(parts) and all(part_ok(x) for x in parts)
 
 
 def _save_files(repo: str, sha: str, paths: list[str], out: Path, download) -> list[str]:
@@ -524,7 +558,7 @@ def _expand(data: Path, pattern: str) -> list[tuple[str, Path]]:
     return [(pattern, f)]
 
 
-def notice_md(tag: str, notices: dict, assets: list[dict]) -> str:
+def notice_md(tag: str, notices: dict, assets: list[dict], excluded: list[dict]) -> str:
     lines = [f"# Ember data release {tag}: notices and attribution", "",
              "Processed security data used to build and test Ember (https://github.com/poncema4/ember). Each "
              "source keeps its own license; the terms below were read at the source on "
@@ -548,7 +582,7 @@ def notice_md(tag: str, notices: dict, assets: list[dict]) -> str:
                                     f"tools come from (all listed in notices/{name}/index.json)"]
                 lines.append(f"| {full} | {info['sha'][:12]} | {info['license']} | {', '.join(files)} |")
     lines += ["", "## Not included", ""]
-    lines += [f"- {n['what']}: {n['why']} Rebuild: `{n['rebuild']}`" for n in NOT_INCLUDED]
+    lines += [f"- {n['what']}: {n['why']} Rebuild: `{n['rebuild']}`" for n in excluded]
     return "\n".join(lines) + "\n"
 
 
@@ -564,6 +598,14 @@ def prepare(data: Path, out: Path, tag: str | None = None, part_bytes: int = PAR
     if stale:
         raise ValueError(f"splits built by an older converter {stale} (now {CONVERTER_VERSIONS}); "
                          "run `python -m ember.fetch_data splits` first")
+    from .corpus import CORPUS_VERSION
+
+    pm = data / "pretrain" / "manifest.json"
+    corpus_version = json.loads(pm.read_text(encoding="utf-8")).get("corpus_version", 1) if pm.exists() else 0
+    if corpus_version < CORPUS_VERSION:
+        raise ValueError(f"the pre-training corpus was built by an older builder (version {corpus_version}, now "
+                         f"{CORPUS_VERSION}: email addresses replaced); run `python -m ember.fetch_data corpus` first")
+    versions = split_versions(data / "splits")
     notices = load_notices(data)
     split_rows: dict[str, list[dict]] = {}
     plans = []
@@ -598,7 +640,7 @@ def prepare(data: Path, out: Path, tag: str | None = None, part_bytes: int = PAR
     for name, sources, files, notice_files in plans:
         assets.append({"file": f"{name}.tar.gz", "sources": list(sources),
                        "_members": files + notice_files})
-    notice = notice_md(tag, notices, assets)
+    notice = notice_md(tag, notices, assets, not_included(data))
     (out / "NOTICE.md").write_text(notice, encoding="utf-8")
     entries = []
     for a in assets:
@@ -615,6 +657,8 @@ def prepare(data: Path, out: Path, tag: str | None = None, part_bytes: int = PAR
             [{"file": a["file"], **whole}]
         if len(parts) > 1:
             arc_path.unlink()
+        if any(m[0] == VERSIONS_MEMBER for m in members):
+            a["converter_versions"] = {s: versions[s] for s in a["sources"]}
         entries.append({**a, **whole, "parts": parts,
                         "license": "; ".join(SOURCES[s]["license"] for s in a["sources"]),
                         "license_read_at": "; ".join(SOURCES[s]["read_at"] for s in a["sources"]),
@@ -623,7 +667,7 @@ def prepare(data: Path, out: Path, tag: str | None = None, part_bytes: int = PAR
     manifest = {"name": NAME, "tag": tag, "created": date.today().isoformat(), "files": entries,
                 "examples": counts, "leak_scan": {**scan, "split_overlap": overlap,
                                                    "allowed_comment_hints": bool(allow_comment_hints)},
-                "not_included": NOT_INCLUDED, "notice": "NOTICE.md"}
+                "not_included": not_included(data), "notice": "NOTICE.md"}
     (out / "manifest.json").write_text(json.dumps(manifest, indent=1), encoding="utf-8")
     return manifest
 
@@ -634,26 +678,44 @@ def safe_member(path: str) -> bool:
     if not isinstance(path, str) or "\\" in path or ":" in path or path.startswith("/"):
         return False
     parts = path.split("/")
-    return parts[0] in ALLOWED_TOP and len(parts) >= 2 and all(SAFE_PART.match(p) and p not in (".", "..") for p in parts)
+    return parts[0] in ALLOWED_TOP and len(parts) >= 2 and all(part_ok(p) for p in parts)
+
+
+def _sized(entry: object, what: str) -> None:
+    """A manifest entry must carry a whole-number size and a SHA-256."""
+    if not isinstance(entry, dict) or not isinstance(entry.get("bytes"), int) or entry["bytes"] < 0 \
+            or not SHA256.match(str(entry.get("sha256", ""))):
+        raise ValueError(f"manifest entry for {what} has no valid size or SHA-256")
 
 
 def check_manifest(m: dict) -> None:
-    if m.get("name") != NAME or not m.get("files"):
-        raise ValueError(f"not an Ember data manifest: {m.get('name')!r}")
+    if not isinstance(m, dict) or m.get("name") != NAME or not isinstance(m.get("files"), list) or not m["files"]:
+        raise ValueError(f"not an Ember data manifest: {m.get('name') if isinstance(m, dict) else m!r}")
     seen: dict[str, str] = {}
     for f in m["files"]:
-        if not SAFE_FILE.match(f.get("file", "")) or not f["file"].endswith(".tar.gz"):
-            raise ValueError(f"unsafe archive name in manifest: {f.get('file')!r}")
-        for p in f.get("parts", []):
-            if not SAFE_FILE.match(p.get("file", "")) or not p["file"].startswith(f["file"]):
-                raise ValueError(f"unsafe part name in manifest: {p.get('file')!r}")
-        if not f.get("parts") or not f.get("members"):
+        if not isinstance(f, dict) or not SAFE_FILE.match(str(f.get("file", ""))) or not f["file"].endswith(".tar.gz") \
+                or not part_ok(f["file"]):
+            raise ValueError(f"unsafe archive name in manifest: {f.get('file') if isinstance(f, dict) else f!r}")
+        _sized(f, f["file"])
+        if not isinstance(f.get("parts"), list) or not f["parts"] or not isinstance(f.get("members"), list) \
+                or not f["members"]:
             raise ValueError(f"{f['file']}: no parts or no files listed")
+        for p in f["parts"]:
+            name = p.get("file", "") if isinstance(p, dict) else ""
+            if not SAFE_FILE.match(str(name)) or not name.startswith(f["file"]) or not part_ok(name):
+                raise ValueError(f"unsafe part name in manifest: {name!r}")
+            _sized(p, name)
         for mem in f["members"]:
-            if not safe_member(mem.get("path", "")):
-                raise ValueError(f"unsafe path in manifest: {mem.get('path')!r}")
-            if seen.setdefault(mem["path"], mem["sha256"]) != mem["sha256"]:
-                raise ValueError(f"{mem['path']} is listed twice with different contents")
+            path = mem.get("path", "") if isinstance(mem, dict) else ""
+            if not safe_member(path):
+                raise ValueError(f"unsafe path in manifest: {path!r}")
+            _sized(mem, path)
+            if seen.setdefault(path, mem["sha256"]) != mem["sha256"] and path != VERSIONS_MEMBER:
+                raise ValueError(f"{path} is listed twice with different contents")
+        versions = f.get("converter_versions", {})
+        if not isinstance(versions, dict) or any(k not in LABELLED or not isinstance(v, int)
+                                                 for k, v in versions.items()):
+            raise ValueError(f"{f['file']}: bad converter_versions {versions!r}")
 
 
 def tag_pattern() -> re.Pattern:
@@ -668,19 +730,39 @@ def pick_release(releases: list[dict]) -> dict:
     return max(hits, key=lambda r: (r.get("published_at") or "", r["tag_name"]))
 
 
-def _present(data: Path, members: list[dict]) -> bool:
+def _present(data: Path, members: list[dict], versions: dict | None = None) -> bool:
+    from .fetch_data import split_versions
+
     for mem in members:
+        if mem["path"] == VERSIONS_MEMBER:
+            continue  # merged per source, compared below
         f = Path(data) / mem["path"]
         if not f.exists() or f.stat().st_size != mem["bytes"] or sha256_file(f) != mem["sha256"]:
             return False
-    return True
+    local = split_versions(Path(data) / "splits")
+    return all(local[s] == v for s, v in (versions or {}).items())
 
 
-def extract(archive: Path, members: list[dict], data: Path, force: bool = False) -> dict:
-    """Unpack only the listed regular files, each checked against its SHA-256, into data/."""
+def _merge_versions(data: Path, versions: dict) -> None:
+    from .fetch_data import VERSIONS_FILE, split_versions
+
+    merged = {**split_versions(Path(data) / "splits"), **versions}
+    f = Path(data) / "splits" / VERSIONS_FILE
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(json.dumps(merged, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+
+
+def extract(archive: Path, members: list[dict], data: Path, force: bool = False,
+            versions: dict | None = None) -> dict:
+    """Unpack only the listed regular files, each checked against its SHA-256, into data/.
+
+    The archive's converter_versions.json is not copied: the versions of this archive's sources are
+    merged into the local file, and only when every split file of the archive was written or already
+    matched. A kept local split file (it differs, no --force) leaves its source's version untouched,
+    so a later build still sees the local splits as what they are."""
     want = {m["path"]: m for m in members}
     data = Path(data).resolve()
-    done = {"written": 0, "same": 0, "kept_local": []}
+    done = {"written": 0, "same": 0, "kept_local": [], "versions": "none in this archive"}
     seen = set()
     with tarfile.open(archive, mode="r|gz") as tf:
         for ti in tf:
@@ -709,6 +791,9 @@ def extract(archive: Path, members: list[dict], data: Path, force: bool = False)
                 tmp.unlink(missing_ok=True)
                 raise ValueError(f"{ti.name}: size or SHA-256 differs from the manifest")
             seen.add(ti.name)
+            if ti.name == VERSIONS_MEMBER:
+                tmp.unlink()
+                continue
             if dest.exists() and dest.stat().st_size == got and sha256_file(dest) == mem["sha256"]:
                 tmp.unlink()
                 done["same"] += 1
@@ -721,6 +806,15 @@ def extract(archive: Path, members: list[dict], data: Path, force: bool = False)
     missing = set(want) - seen
     if missing:
         raise ValueError(f"{archive.name}: missing {sorted(missing)[:3]}")
+    if versions:
+        kept_splits = [k for k in done["kept_local"] if k.startswith("splits/") and k.endswith(".jsonl")]
+        if kept_splits:
+            done["versions"] = (f"not recorded: {len(kept_splits)} local split files differ and were kept; "
+                                "use --force to take the release's files, or rebuild with "
+                                "`python -m ember.fetch_data splits`")
+        else:
+            _merge_versions(data, versions)
+            done["versions"] = f"recorded {versions}"
     return done
 
 
@@ -761,14 +855,16 @@ def fetch(tag: str | None = None, data: Path | None = None, repo: str = REPO, on
         short = f["file"].removesuffix(".tar.gz")
         if only and short not in only:
             continue
-        if _present(data, f["members"]):
+        if _present(data, f["members"], f.get("converter_versions")):
             report[short] = "present"
             continue
         for p in f["parts"]:
             get(p["file"], "sha256:" + p["sha256"])
         archive = join_parts({"gguf": f["file"], "bytes": f["bytes"], "sha256": f["sha256"], "parts": f["parts"]},
                              work, work / f["file"])
-        r = extract(archive, f["members"], data, force)
+        r = extract(archive, f["members"], data, force, f.get("converter_versions"))
+        if r["versions"].startswith("not recorded"):
+            log(f"  {short}: converter version {r['versions']}")
         report[short] = "installed" if not r["kept_local"] else f"installed; kept {len(r['kept_local'])} local files"
         if r["kept_local"]:
             log(f"  {short}: kept your own copy of {len(r['kept_local'])} files that differ (use --force to replace)")

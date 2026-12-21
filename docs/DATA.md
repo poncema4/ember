@@ -17,23 +17,32 @@ Counts are examples after conversion, as training / validation / test (splits of
 
 **MCP repositories** (tools collected): modelcontextprotocol/servers (67), github/github-mcp-server (158), microsoft/playwright-mcp (72), microsoft/azure-devops-mcp (46), awslabs/mcp (371), microsoft/mcp Azure MCP consolidated tools (195), googleapis/genai-toolbox prebuilt configs (190), redis/mcp-redis (54), chroma-core/chroma-mcp (13), cloudflare/mcp-server-cloudflare (13), exa-labs/exa-mcp-server (7), docker/hub-mcp (13). modelcontextprotocol/servers lists both MIT and Apache-2.0 during a license change; both are permissive. All 56 per-server LICENSE files in awslabs/mcp are Apache-2.0.
 
-### Advice comments stripped from 2026-12-21
+### Comments that give the answer away
 
-Comments that give the answer away are removed from every code input; the code text itself is not changed. Until 2026-12-20 only comments that start with a hint word were removed (`// Vulnerable`, `# secure`). From 2026-12-21 advice comments are removed as well, wherever the telling word sits: a comment is removed when it holds a word that only security advice uses (sanitize, escape, parameterize, validate, redact, secure, safe, vulnerable, insecure, fixed, patched, avoid and similar), or a rule word (never, always, must, should, do not) together with a security term (log, secret, token, client, browser, trust and similar). Ordinary comments (`# loop over users`, `// TODO: refactor`) and preprocessor lines (`#define SAFE_LEN 64`) stay. The rule is `strip_label_comments` in `llm/ember/datasets.py`.
+Comments that give the answer away are removed from every code input; nothing else in the code changes. The rule is `strip_label_comments` in `llm/ember/datasets.py`, with the comment scanner in `llm/ember/comments.py`:
 
-This changed 9 SecureCodePairs examples, all the fixed (safe) side of a pair: SCP-000043, SCP-000176, SCP-000290, SCP-000343, SCP-000397, SCP-000402 and SCP-000420 in training, SCP-000180 and SCP-000387 in test. For example, `// Never log secrets; use redacted identifiers` was removed from SCP-000397. Which examples are in which split did not change, and no Zenodo example in the cleaned subset changed. In the unused set of all Zenodo pairs, 3 pairs whose code was flattened onto one line behind an advice comment are now dropped, because the comment cannot be cut out without guessing where it ends.
+- **Where a comment is.** The scanner uses each language's own comment syntax and skips string and character literals: `#` in Python, Ruby and YAML; `//` and `/* */` in C-like languages; `#` and `//` in PHP; template comments (`<!-- -->`, `@* *@`, `{# #}`, `{{-- --}}`) everywhere. So `total // safe_count` in Python, `print("a // safe b")`, `curl -k --insecure` and a URL's `#safe` are code. Two kinds of annotation inside text are also read as comments, because the dataset authors put hints there too: a `# ...` comment after whitespace in configuration text inside a C-like example (an `application.properties` or Kubernetes YAML snippet), and a line comment inside a multi-line string (a GraphQL schema in a JavaScript template literal). A quote that is never closed on its line (a typo in a few dataset rows) is read as code.
+- **Which comments go.** A comment that starts with a verdict word (`// Vulnerable`, `# secure`); a comment holding a word that only security advice or a vulnerability name uses (sanitize, escape, validate, redact, avoid, SSRF, CSRF, XSS, injection, leak, timing, constant-time, pinning, SameSite, server-only, reject, strict, rotate and similar); or a rule word (never, always, must, should, do not) together with a security term (log, secret, token, client, browser, trust and similar). Ordinary comments (`# loop over users`, `// TODO: refactor`, `# application.properties`) and preprocessor lines (`#define SAFE_LEN 64`) stay. When an ordinary comment holds a second, hinting comment (`# No NetworkPolicy defined  # Vulnerable: ...`), only the second one goes.
+- **The code is checked.** After the comments are removed, every token that is not a comment must be exactly the original's; otherwise the converter stops (SecureCodePairs) or drops the pair (Zenodo). Where a whole-line comment in an escaped row is removed, its literal `\n` line break goes with it, so no stray `\n` is left at the start of the code.
+
+**What this changed on 2026-12-21.** Until 2026-12-20 only comments starting with a verdict word were removed. The wider rules changed 24 SecureCodePairs inputs (19 in training, 3 in validation, 2 in test) in two steps, and no example moved between training, validation and test:
+
+- Advice comments (converter version 2): 9 fixed (safe) inputs, SCP-000043, SCP-000176, SCP-000290, SCP-000343, SCP-000397, SCP-000402 and SCP-000420 in training, SCP-000180 and SCP-000387 in test. For example, `// Never log secrets; use redacted identifiers` was removed from SCP-000397.
+- Vulnerability-class words, the language-aware scanner and the stray `\n` (converter version 3): 20 inputs, 16 in training (SCP-000019, 000037, 000119, 000343, 000397, 000398, 000402, 000420, 000432, 000448, 000453, 000461, 000467, 000479, and both sides of 000473), 3 in validation (SCP-000032, both sides of 000458) and 1 in test (SCP-000387). SCP-000343, 000387, 000397, 000402 and 000420 had already changed in version 2 and here only lost the stray `\n`. For example, `// SSRF` was removed from SCP-000461 and `// constant-time` from SCP-000473.
+
+No example in the cleaned Zenodo subset changed. The unused set of all Zenodo pairs (below) changed slightly, because functions flattened onto one line with a hint comment are dropped (the comment cannot be cut out without guessing where it ends) and the scanner no longer mistakes a `#` inside a string for a comment.
 
 `data/splits/converter_versions.json` records which version of each converter built the splits (`CONVERTER_VERSIONS` in `llm/ember/datasets.py`). `python -m ember.fetch_data splits` and the one-command build convert a source again when its splits are older than its converter, so an existing data folder picks up a converter change on its next build.
 
 ### How the Zenodo pairs are cleaned
 
-The full Zenodo set gives 511 vulnerable/fixed pairs from 15 repositories with a permissive license. Its file of fixed code is misaligned for most rows, so pairs are rebuilt within the same repository and CVE by function name and token overlap; unmatched rows, test code, flattened code with answer-revealing comments and the labels NVD-CWE-Other and NVD-CWE-noinfo are dropped. Those 511 pairs are kept aside and not used directly: a CWE label belongs to the whole fix commit, so functions the fix only touched carry it too, and 395 of the 511 come from one repository.
+The full Zenodo set gives 509 vulnerable/fixed pairs from 15 repositories with a permissive license. Its file of fixed code is misaligned for most rows, so pairs are rebuilt within the same repository and CVE by function name and token overlap; unmatched rows, test code, flattened code with answer-revealing comments and the labels NVD-CWE-Other and NVD-CWE-noinfo are dropped. Those 509 pairs are kept aside and not used directly: a CWE label belongs to the whole fix commit, so functions the fix only touched carry it too, and 395 of the 509 come from one repository (semplon/genixcms). The data release reads these numbers from `data/held/` when it is built.
 
-The cleaned subset keeps a pair only when the code that changed between the vulnerable and fixed function mentions something tied to its CWE: SQL text, binding or escaping for CWE-89, escaping or HTML output for CWE-79, file paths for CWE-22, command execution for CWE-78, and similar word lists for CWE-601, 352, 330, 326, 190, 93 and 444 (`ZENODO_CWE_DIFF` in `llm/ember/datasets.py`). CWEs too broad to check from a code change (CWE-20, 200, 254, 264, 212, 362) are dropped. Then near-duplicates are dropped and each repository keeps at most 25 pairs. Of the 511 pairs, 254 were dropped because the change does not touch the CWE, 204 because only cosmetic tokens changed, and 31 for a CWE without a rule. The code text itself is unchanged. The 3 pairs from minified drawio code carry the weakest link between the change and its CWE.
+The cleaned subset keeps a pair only when the code that changed between the vulnerable and fixed function mentions something tied to its CWE: SQL text, binding or escaping for CWE-89, escaping or HTML output for CWE-79, file paths for CWE-22, command execution for CWE-78, and similar word lists for CWE-601, 352, 330, 326, 190, 93 and 444 (`ZENODO_CWE_DIFF` in `llm/ember/datasets.py`). CWEs too broad to check from a code change (CWE-20, 200, 254, 264, 212, 362) are dropped. Then near-duplicates are dropped and each repository keeps at most 25 pairs. Of the 509 pairs, 253 were dropped because the change does not touch the CWE, 204 because only cosmetic tokens changed, and 30 for a CWE without a rule; 22 are kept. The code text itself is unchanged. The 3 pairs from minified drawio code carry the weakest link between the change and its CWE.
 
 ## Pre-training text
 
-Plain text for continued pre-training ([TRAINING.md](TRAINING.md#step-1-continued-pre-training)), built 2026-12-20. Token counts are characters divided by 4 (an approximation).
+Plain text for continued pre-training ([TRAINING.md](TRAINING.md#step-1-continued-pre-training)), built 2026-12-20 and rebuilt 2026-12-21 with every email address in the document text replaced by `<email>` (advisories sometimes name their reporters by address; about 4,100 addresses in the GitHub advisories and 560 in NVD). The corpus manifest records the builder version (`corpus_version`), and a corpus from an older builder is built again. Token counts are characters divided by 4 (an approximation).
 
 | Source | Documents | Approximate tokens | License (date checked) | Origin | Attribution | In the data release |
 |---|---|---|---|---|---|---|
@@ -53,7 +62,7 @@ Plain text for continued pre-training ([TRAINING.md](TRAINING.md#step-1-continue
 
 | Source | Why not |
 |---|---|
-| Zenodo 13870382, all 511 pairs | Labels are noisy and one repository dominates; only the cleaned subset above is used |
+| Zenodo 13870382, all 509 pairs | Labels are noisy and one repository dominates; only the cleaned subset above is used |
 | [CyberNative/Code_Vulnerability_Security_DPO](https://huggingface.co/datasets/CyberNative/Code_Vulnerability_Security_DPO) | Generated by an AI model (deepseek-coder-33b, per its own card) |
 | [deepset/prompt-injections](https://huggingface.co/datasets/deepset/prompt-injections) | The card lists Apache-2.0 and CC BY 4.0 (2026-12-20) but does not document how the data was collected |
 | jayavibhav/prompt-injection | No license listed, origin unknown |
@@ -66,12 +75,12 @@ Plain text for continued pre-training ([TRAINING.md](TRAINING.md#step-1-continue
 
 ## Data release
 
-The processed data is published as a GitHub Release of this repository named `ember-data-YYYYMMDD`, so a build or a test run on another computer does not have to collect it again. `python -m ember.data_release fetch` (from `llm/`) downloads the newest one, checks every file's SHA-256 against the release's `manifest.json` and unpacks it into `data/`; `--only splits-gandalf,pretrain-nvd` takes a subset, and a local file that differs is kept unless `--force` is given. No GitHub account is needed.
+The processed data is published as a GitHub Release of this repository named `ember-data-YYYYMMDD`, so a build or a test run on another computer does not have to collect it again. `python -m ember.data_release fetch` (from `llm/`) downloads the newest one, checks every file's SHA-256 against the release's `manifest.json` and unpacks it into `data/`; `--only splits-gandalf,pretrain-nvd` takes a subset, and a local file that differs is kept unless `--force` is given. The release's converter versions are recorded in `data/splits/converter_versions.json` only for the sources whose split files were all taken from the release (written or already identical); a source whose local split files were kept keeps its own version, so a later build still rebuilds it if it is older. No GitHub account is needed.
 
 | Archive | Contents |
 |---|---|
 | `splits-securecodepairs`, `splits-gandalf`, `splits-mcp_tools`, `splits-zenodo_clean` | `data/splits/{train,val,test}.<source>.jsonl` and `data/splits/converter_versions.json`, with each source's license and notice files under `data/notices/<source>/` |
-| `eval-baseline` | The combined held-out test file `test.baseline-v3.jsonl` (all 335 test examples), with the license files of the four labelled sources |
+| `eval-baseline` | The combined held-out test file `test.baseline-v4.jsonl` (all 335 test examples), with the license files of the four labelled sources |
 | `pretrain-cwe`, `pretrain-capec`, `pretrain-attack`, `pretrain-ghsa`, `pretrain-nvd` | `data/pretrain/<source>/` (shards and `NOTICE.md`) and `data/pretrain/manifest.json` |
 | `reference-cwe` | `data/reference/cwe/` |
 
@@ -82,7 +91,7 @@ Not published, and how to rebuild it:
 | Not published | Why | Rebuild (from `llm/`) |
 |---|---|---|
 | `data/raw/` | Raw downloads hold columns and rows that are not cleared: the Gandalf model answers, Zenodo code from repositories without a permissive license, the SecureCodePairs agent trajectories | `python -m ember.fetch_data splits`, `python -m ember.fetch_data corpus` |
-| `data/splits/test.baseline.jsonl`, `test.baseline-v2.jsonl` | Earlier combined test files, kept on the computer that scored with them; two of their code inputs still carry advice comments | Not needed: `test.baseline-v3.jsonl` replaces them |
+| `data/splits/test.baseline.jsonl`, `test.baseline-v2.jsonl`, `test.baseline-v3.jsonl` | Earlier combined test files, kept on the computer that scored with them; their code inputs come from older converters | Not needed: `test.baseline-v4.jsonl` replaces them |
 | `data/held/` (all Zenodo pairs) | Not used for training or testing | `python -m ember.fetch_data splits` |
 | `data/sft/`, `data/sft-mini/` | Built in seconds from the published splits | `python -m ember.sft ../data/splits ../data/sft-mini --max-per-job 700` |
 | `data/baby/` | Toy text for the tiny GPT demo, not Ember data | see `llm/baby` |
@@ -91,15 +100,15 @@ The release is built with `python -m ember.data_release prepare --out <folder>`,
 
 - a row comes from a source that is not cleared for that archive, or has a field other than `job`, `input`, `label` and `source` (so a model-output column cannot slip in);
 - an MCP or Zenodo row's repository has no permissive license or no saved license file;
-- a code comment survives that gives the answer away: both the converters' own hint pattern and a wider scan of every comment for advice words (`never`, `avoid`, `secure`, `fixed` and similar) anywhere in the comment;
+- a code comment survives that gives the answer away: on the comments the language-aware scanner finds, the converter's own rule must find nothing left to remove, and a separate, wider word list (`never`, `always`, `avoid`, `secure`, `fixed`, vulnerability-class names and similar) must find nothing either;
 - an input appears in more than one of train, validation and test;
-- a source's splits were built by an older converter than the current one.
+- a source's splits were built by an older converter than the current one, or the pre-training corpus by an older corpus builder (before email addresses were replaced).
 
-The archives are reproducible: the same `data/` gives byte-identical archives. An archive larger than 1.9 GB is cut into parts the way model releases are.
+The archives are reproducible: the same `data/` and the same `--tag` give byte-identical archives (the tag is written into `NOTICE.md`, which every archive holds). An archive larger than 1.9 GB is cut into parts the way model releases are.
 
 ## Rules
 
 - Commercial-use license and documented origin, checked at the source and recorded here with the date.
 - No AI-generated data, and no output from AI assistants or hosted models, in training or test data.
-- No personal data.
+- No personal data is collected on purpose. Email addresses in the upstream advisory text (NVD, GitHub advisories, MITRE) are replaced with `<email>` when the corpus is built. The Gandalf examples are prompts players typed into a game; Lakera filtered one of the two sets for personal data, and one prompt in the other names a public figure's office address as part of an impersonation attempt, which is kept as the attack it is.
 - Test examples are never used in training.

@@ -162,8 +162,8 @@ What this shows:
 
 - Only public data whose license allows commercial use and whose origin is documented ([docs/DATA.md](docs/DATA.md)).
 - No AI-generated data and no output from AI assistants, in training or in the test sets.
-- No personal data.
-- Data and model files are never committed to this repository. Finished models are published as GitHub Releases, and so is the processed data whose licenses allow it: a release named `ember-data-YYYYMMDD` holds the labelled train/validation/test splits, the held-out test files, the pre-training corpus and the CWE reference notes, each archive with its sources' license and notice files and a `NOTICE.md` for the whole release. `python -m ember.data_release fetch` (from `llm/`) downloads it, checks every SHA-256 and unpacks it into `data/`, so a build or a test run does not have to collect the data again. Raw downloads are not published; `python -m ember.fetch_data splits` and `corpus` rebuild them. What is in the release and why: [docs/DATA.md](docs/DATA.md#data-release).
+- No personal data collected on purpose; email addresses in upstream advisory text are replaced with `<email>` ([docs/DATA.md](docs/DATA.md#rules)).
+- Data and model files are never committed to this repository. Finished models are published as GitHub Releases, and so is the processed data whose licenses allow it: a release named `ember-data-YYYYMMDD` holds the labelled train/validation/test splits, the combined held-out test file, the pre-training corpus and the CWE reference notes, each archive with its sources' license and notice files and a `NOTICE.md` for the whole release. `python -m ember.data_release fetch` (from `llm/`) downloads it, checks every SHA-256 and unpacks it into `data/`, so a build or a test run does not have to collect the data again. Raw downloads are not published; `python -m ember.fetch_data splits` and `corpus` rebuild them. What is in the release and why: [docs/DATA.md](docs/DATA.md#data-release).
 
 ## Layout
 

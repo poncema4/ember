@@ -403,6 +403,18 @@ def clean_doc(text: str, markup: bool = False) -> str:
     return "\n".join(lines)
 
 
+# Advisories sometimes name their reporters by email address. Every address is replaced with
+# <email> when the corpus is built, so the published text holds no personal email addresses.
+EMAIL = re.compile(r"(?<![\w.%+-])\w[\w.%+-]*@[\w-]+(?:\.[\w-]+)*\.[A-Za-z]{2,}\b")
+# Bump when what build() writes changes; fetch_data.corpus_present() treats an older corpus as missing.
+# 2 (2026-12-21): email addresses replaced with <email>.
+CORPUS_VERSION = 2
+
+
+def scrub_emails(text: str) -> str:
+    return EMAIL.sub("<email>", text)
+
+
 def norm_key(text: str) -> bytes:
     """Dedup key: case-folded text with whitespace collapsed."""
     return hashlib.sha1(re.sub(r"\s+", " ", text).strip().casefold().encode("utf-8")).digest()[:12]
@@ -737,8 +749,8 @@ def build(raw: Path, out: Path, only: list[str] | None = None, max_shard_chars: 
         w = ShardWriter(out / key, key, src.notice, max_shard_chars)
         docs = chars = empty = dup = 0
         for doc, main in it:
-            text = clean_doc(doc, markup=(key == "ghsa"))
-            main_clean = clean_doc(main, markup=(key == "ghsa"))
+            text = scrub_emails(clean_doc(doc, markup=(key == "ghsa")))
+            main_clean = scrub_emails(clean_doc(main, markup=(key == "ghsa")))
             if len(text) < MIN_DOC_CHARS or len(main_clean) < MIN_MAIN_CHARS:
                 empty += 1
                 continue
@@ -767,7 +779,9 @@ def build(raw: Path, out: Path, only: list[str] | None = None, max_shard_chars: 
     totals["rough_tokens"] = totals["characters"] // 4
     manifest = {"description": "Ember continued pre-training corpus (plain security text). Each shard: one "
                                "document per blank-line-separated block; the first block is the license notice.",
-                "updated": date.today().isoformat(), "sources": entries, "totals": totals,
+                "updated": date.today().isoformat(), "corpus_version": CORPUS_VERSION,
+                "emails": "every email address in document text is replaced with <email>",
+                "sources": entries, "totals": totals,
                 "not_included": NOT_INCLUDED}
     out.mkdir(parents=True, exist_ok=True)
     _write_atomic(manifest_path, json.dumps(manifest, indent=2, ensure_ascii=False) + "\n")
