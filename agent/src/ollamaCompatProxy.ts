@@ -101,7 +101,7 @@ const PRIORITY_TOOLS = new Set([
 ]);
 
 const OLLAMA_AGENT_PREFIX = [
-  "You are Claw Dev running with a local Ollama model.",
+  "You are Ember running with a local Ollama model.",
   "Use tools decisively for coding tasks instead of over-explaining.",
   "Prefer concrete file and shell actions over long narration.",
   "Keep plain-text replies concise unless the user explicitly asks for depth.",
@@ -586,7 +586,7 @@ function buildModelInfo(id: string) {
   return {
     type: "model",
     id,
-    display_name: `${id} (Ollama via Claw Dev proxy)`,
+    display_name: `${id} (Ollama via Ember proxy)`,
     created_at: "2026-04-01T00:00:00Z",
   };
 }
@@ -613,7 +613,7 @@ function assertLocalProxyAuth(req: IncomingMessage): void {
   }
 
   throw new CompatProxyError(
-    "Local Ollama proxy rejected the request because the session auth token was missing or invalid. Restart Claw Dev and try again.",
+    "Local Ollama proxy rejected the request because the session auth token was missing or invalid. Restart Ember and try again.",
     401,
     "authentication_error",
   );

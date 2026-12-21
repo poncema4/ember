@@ -55,3 +55,12 @@ Reche my thy frost me bord to wild, and is a chall.
 | `ember/ollama_client.py` | Talks to the local Ollama server: `/api/embed` for search vectors, `/api/chat` for answers |
 | `ember/memory_store.py` | Splits the reference notes in `data/reference/` into chunks, embeds them with `nomic-embed-text`, and finds the closest ones to a question (cosine similarity) |
 | `ember/cli.py` | `python -m ember.cli index`, `ask "..."`, `chat`; `--no-memory` to compare, `--show` to see what was retrieved |
+| `ember/findings.py` | Ember's one output format for both jobs (`verdict` + `findings`) and a forgiving parser for model replies |
+| `ember/evaluate.py` | Scores a model on a held-out test file: format, accuracy, precision, recall, category hits, per job |
+| `ember/datasets.py` | Converts approved datasets (see `docs/DATA.md`) into Ember's example format; strips comments like `// Vulnerable` that would give the answer away |
+
+Build the code-review splits (after downloading SecureCodePairs into `data/raw/securecodepairs/`):
+
+```
+.venv/Scripts/python.exe -m ember.datasets securecodepairs ../data/raw/securecodepairs ../data/splits
+```

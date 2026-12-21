@@ -8,7 +8,7 @@
 | 1 | Baby LLM from scratch | A tiny GPT (0.8M parameters) trained on Tiny Shakespeare on the laptop CPU, to learn how models work. Learning only. | in progress |
 | 2 | Playground | Qwen3.5 2B in Ollama, used from the terminal agent and the `ember` CLI | next |
 | 3 | Retrieval | A local reference library (CWE entries, vulnerability classes) that Ember searches before answering | started (code) |
-| 4 | Datasets | Collect licensed public datasets for both jobs, check and record each license, convert them to one findings format, split into train / validation / test | |
+| 4 | Datasets | Collect licensed public datasets for both jobs, check and record each license, convert them to one findings format, split into train / validation / test | in progress: SecureCodePairs converted (620 / 112 / 110 examples, answer-hint comments stripped); agent-security data still being checked |
 | 5 | Baseline | Score plain Qwen3.5 2B on the test split, so we can measure what fine-tuning adds | |
 | 6 | Fine-tune | LoRA fine-tune into Ember (a short CPU run, or a free Colab GPU) | |
 | 7 | Package | `ollama run ember` (Modelfile + GGUF), wired into the agent with retrieval | |
