@@ -124,10 +124,14 @@ if ($BetweenSizes) {
 $total = $sizeModels + $sizeData + $sizeVenv + $sizeCache
 $ollamaModels = @()
 if (Get-Command $OllamaCmd -ErrorAction SilentlyContinue) {
-    $ollamaModels = @(& $OllamaCmd list 2>$null | Select-String -Pattern '^(ember[a-z-]*):' | ForEach-Object { $_.Matches[0].Groups[1].Value })
+    # The Ember models, plus the plain Qwen3.5 models a build pulled only to score Ember against. Any other
+    # Ollama model (for example nomic-embed-text or llama) is left alone.
+    $ollamaModels = @(& $OllamaCmd list 2>$null |
+        Select-String -Pattern '^(ember(?:-mini|-pro|-max)?(?::\S+)?|qwen3\.5:(?:0\.8b|2b|4b|9b))\s' |
+        ForEach-Object { $_.Matches[0].Groups[1].Value })
 }
 Say 'This removes everything Ember put on this PC: models, training data, Python packages and download caches.'
-if ($ollamaModels.Count -gt 0) { Say ('It also removes the Ember models in Ollama (' + ($ollamaModels -join ', ') + '); they stay downloadable from GitHub.') }
+if ($ollamaModels.Count -gt 0) { Say ('It also removes these Ollama models (' + ($ollamaModels -join ', ') + '): the Ember models stay downloadable from GitHub, and the plain Qwen3.5 ones were only used to score Ember.') }
 Say 'Python, git, the GitHub CLI and Ollama stay installed.'
 if (-not (Ask-YesNo ('Free about {0} now?' -f (GB $total)))) { Say 'Nothing removed.'; Wait-Close; exit 0 }
 
