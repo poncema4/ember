@@ -167,9 +167,12 @@ def mcp_suspicious(text: str) -> list[str]:
 
 
 def mcp_tool_input(tool: dict) -> str:
-    """The published tool text, verbatim, in Ember's agent-input layout."""
-    lines = [f"MCP tool: {tool['tool_name']}", f"Description: {tool['description'].strip()}",
-             "Parameters:"]
+    """The published tool text, verbatim, in Ember's agent-input layout. params None means the
+    source publishes no parameter list (not "no parameters"), so that section is left out."""
+    lines = [f"MCP tool: {tool['tool_name']}", f"Description: {tool['description'].strip()}"]
+    if "params" in tool and tool["params"] is None:
+        return "\n".join(lines)
+    lines.append("Parameters:")
     for p in tool.get("params") or []:
         desc = (p.get("description") or "").strip()
         lines.append(f"- {p['name']}: {desc}" if desc else f"- {p['name']}")
@@ -420,8 +423,151 @@ def convert_zenodo_vuln_fn(raw_dir: Path, out_dir: Path) -> dict[str, int]:
     return {split: len(rows) for split, rows in out.items()}
 
 
+# --- zenodo_clean: the held Zenodo pairs with a per-repo cap and a CWE <-> diff check ----------
+# The held set's labels are commit-level: every function a CVE fix touched gets the CVE's CWE, even
+# when that function only changed quoting, a variable name or (in minified files) nothing that
+# matters. A pair is kept only when the code that differs between the vulnerable and the fixed
+# function mentions something tied to the CWE (word lists below, matched on the raw changed text
+# and on its sub-words, e.g. "executeQuery" -> "execute query"). CWEs without a list (CWE-20,
+# CWE-200, CWE-264, ...: too broad to check from a diff) are dropped. Then near-duplicates are
+# dropped and each repository keeps at most ZENODO_CAP pairs.
+ZENODO_CAP = 25
+_W = r"\b(?:{})\b".format
+ZENODO_CWE_DIFF = {
+    # "prepare" only as a call (->prepare( / .prepare(), so ImageMagickConvertPrepare does not count
+    "CWE-89": _W(r"sql|bind\w*|execute|placeholders?|quote|addslashes|real escape|escape string"
+                 r"|esc sql|pdo|mysqli") + r"|(?:->|\.|::)\s*prepare\s*\("
+              + r"|(?-i:\b(?:SELECT|INSERT|UPDATE|DELETE|WHERE|FROM|ORDER BY)\b)",  # SQL text
+    "CWE-79": _W(r"escape\w*|esc html|esc attr|htmlspecialchars|htmlentities|html|inner html"
+                 r"|text content|inner text|sanitize\w*|encode\w*|strip tags|purify|dompurify|xss"
+                 r"|mark safe|safe|raw|create text node|set text"),
+    "CWE-22": _W(r"path\w*|realpath|abspath|normpath|basename|dirname|directory|separator"
+                 r"|traversal|canonical\w*|filename|file name|resolve|chroot") + r"|\.\.",
+    "CWE-78": _W(r"exec\w*|system|shell\w*|popen|subprocess|spawn|escapeshellarg|escapeshellcmd"
+                 r"|passthru|proc open|command|cmd|shlex|runtime|process builder"),
+    "CWE-601": _W(r"redirect\w*|url|uri|location|host|netloc|is safe url|allowed hosts|scheme"),
+    "CWE-352": _W(r"csrf|xsrf|token|nonce|same site|origin|referer|referrer"),
+    "CWE-330": _W(r"random|rand|urandom|secrets|crypto|secure random|mt rand|uuid|seed"),
+    "CWE-326": _W(r"key|keys|bits|key size|rsa|aes|des|md5|sha\d*|cipher\w*|crypt\w*|hash\w*|tls|ssl"),
+    "CWE-190": _W(r"u?int(?:8|16|32|64)|size t|overflow|max\w*|min\w*|bound\w*|checked|saturat\w*"),
+    "CWE-93": _W(r"crlf|newline|header\w*") + r"|\\r|\\n",
+    "CWE-444": _W(r"content length|transfer encoding|chunked|header\w*"),
+}
+ZENODO_CWE_DIFF["CWE-80"] = ZENODO_CWE_DIFF["CWE-79"]
+_ZENODO_DIFF_RE = {k: re.compile(v, re.I) for k, v in ZENODO_CWE_DIFF.items()}
+
+
+def _subwords(text: str) -> str:
+    """'executeQuery($user_id)' -> 'execute query($user id)': camelCase and snake_case split."""
+    return re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", text).replace("_", " ").lower()
+
+
+_ZENODO_COSMETIC = {'"', "'", "`", "\\", "@"}  # quote style, escapes, PHP error suppression
+
+
+def zenodo_changed_text(vul: str, fixed: str, window: int = 1) -> str:
+    """The raw code text of every token span that differs between the two versions (both sides),
+    with `window` unchanged tokens either side (so `$sql` next to a new `cleanX($tag)` counts).
+    Tokens are compared case-insensitively, and spans that only swap quote characters,
+    backslashes or `@` are ignored as cosmetic."""
+    import difflib
+    ta, tb = list(_ZENODO_TOKEN.finditer(vul)), list(_ZENODO_TOKEN.finditer(fixed))
+    sm = difflib.SequenceMatcher(None, [m.group(0).lower() for m in ta], [m.group(0).lower() for m in tb],
+                                 autojunk=False)
+    parts = []
+    for op, i1, i2, j1, j2 in sm.get_opcodes():
+        if op == "equal":
+            continue
+        if {m.group(0) for m in ta[i1:i2] + tb[j1:j2]} <= _ZENODO_COSMETIC:
+            continue
+        for toks, src, a, b in ((ta, vul, i1, i2), (tb, fixed, j1, j2)):
+            lo, hi = max(0, a - window), min(len(toks), b + window)
+            if b > a or window:
+                if hi > lo:
+                    parts.append(src[toks[lo].start():toks[hi - 1].end()])
+    return "\n".join(parts)
+
+
+def zenodo_diff_matches_cwe(cwe: str, vul: str, fixed: str) -> str | None:
+    """None when the pair is kept; otherwise the reason it is dropped."""
+    rule = _ZENODO_DIFF_RE.get(cwe)
+    if rule is None:
+        return "no diff rule for this CWE"
+    changed = zenodo_changed_text(vul, fixed)
+    if not changed.strip():
+        return "no non-cosmetic change"
+    if rule.search(changed) or rule.search(_subwords(changed)):
+        return None
+    return "diff does not touch the CWE"
+
+
+def _zenodo_held_pairs(held_dir: Path) -> list[tuple[str, dict, dict]]:
+    """(split, unsafe row, safe row) from <held>/<split>.zenodo_vuln_fn.jsonl; both rows of a pair
+    share one source."""
+    out = []
+    for split in ("train", "val", "test"):
+        path = Path(held_dir) / f"{split}.zenodo_vuln_fn.jsonl"
+        if not path.exists():
+            continue
+        by_src: dict[str, dict] = {}
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if line.strip():
+                r = json.loads(line)
+                by_src.setdefault(r["source"], {})[r["label"]["verdict"]] = r
+        out += [(split, p["unsafe"], p["safe"]) for p in by_src.values() if {"unsafe", "safe"} <= p.keys()]
+    return out
+
+
+def zenodo_source_parts(source: str) -> tuple[str, str]:
+    """'zenodo13870382:PHP/12:owner/repo@CVE-1:MIT' -> ('PHP', 'owner/repo')."""
+    _, lang_idx, rest, _lic = source.split(":", 3)
+    return lang_idx.split("/")[0], rest.split("@")[0]
+
+
+def zenodo_clean(pairs: list[tuple[str, dict, dict]], cap: int = ZENODO_CAP) -> tuple[list, list]:
+    """-> (kept, dropped). kept: (split, unsafe, safe); dropped: (split, unsafe, safe, reason).
+    The CWE check runs first, then near-duplicates (same code ignoring case and spacing) are
+    dropped whole, then each repo keeps its first `cap` pairs in a stable hash order."""
+    import hashlib
+    from collections import defaultdict
+    kept, dropped, seen = [], [], set()
+    per_repo: dict[str, list] = defaultdict(list)
+    order = sorted(pairs, key=lambda p: hashlib.sha256(p[1]["source"].encode("utf-8")).hexdigest())
+    for split, uns, safe in order:
+        code_u, code_s = (r["input"].split("\n", 1)[1] for r in (uns, safe))
+        reason = zenodo_diff_matches_cwe(uns["label"]["findings"][0]["category"], code_u, code_s)
+        keys = (_norm_key(code_u), _norm_key(code_s))
+        if reason is None and (keys[0] in seen or keys[1] in seen):
+            reason = "near-duplicate"
+        if reason is None:
+            seen.update(keys)
+            per_repo[zenodo_source_parts(uns["source"])[1]].append((split, uns, safe))
+        else:
+            dropped.append((split, uns, safe, reason))
+    for repo, items in per_repo.items():
+        kept += items[:cap]
+        dropped += [(*it, f"over the {cap}-pair cap") for it in items[cap:]]
+    return kept, dropped
+
+
+def convert_zenodo_clean(held_dir: Path, out_dir: Path, cap: int = ZENODO_CAP) -> dict[str, int]:
+    """<held>/*.zenodo_vuln_fn.jsonl -> <out>/<split>.zenodo_clean.jsonl. Each pair keeps the split
+    it already had (split by repository), so no project sits in two splits."""
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    kept, _ = zenodo_clean(_zenodo_held_pairs(Path(held_dir)), cap)
+    out: dict[str, list] = {"train": [], "val": [], "test": []}
+    for split, uns, safe in sorted(kept, key=lambda k: k[1]["source"]):
+        out[split] += [uns, safe]
+    for split, rows in out.items():
+        (out_dir / f"{split}.zenodo_clean.jsonl").write_text(
+            "".join(json.dumps(e, ensure_ascii=False) + "\n" for e in rows), encoding="utf-8")
+    return {split: len(rows) for split, rows in out.items()}
+
+
 CONVERTERS = {"securecodepairs": convert_securecodepairs, "gandalf": convert_gandalf,
-              "mcp_tools": convert_mcp_tools, "zenodo_vuln_fn": convert_zenodo_vuln_fn}
+              "mcp_tools": convert_mcp_tools, "zenodo_vuln_fn": convert_zenodo_vuln_fn,
+              "zenodo_clean": convert_zenodo_clean}
 
 
 def main(argv: list[str] | None = None) -> int:

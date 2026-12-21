@@ -183,3 +183,101 @@ def test_collect_skips_non_permissive_licenses_and_pins_the_commit(tmp_path, mon
     assert fetched == [("ok/mit", "a" * 40, "pkg/__toolsnaps__/x.snap")]
     row = json.loads((tmp_path / "tools.jsonl").read_text(encoding="utf-8"))
     assert row["license"] == "MIT" and row["sha"] == "a" * 40 and row["path"].endswith("x.snap")
+
+
+PY_DOC = '''
+import x  # don't break on this apostrophe
+
+@mcp.tool(name='KendraQuery')
+async def kendra_query(
+    query: str = Field(..., description='The search query.'),
+    region: Optional[str] = None,  # it's optional
+) -> Dict[str, Any]:
+    """Query an index.
+
+    # Notes
+        Indented line kept relative.
+    """
+    return {}
+
+@mcp.tool
+def plain(a: int) -> int:
+    r"""Raw \\d docstring."""
+    return a
+
+@mcp.tool()
+def computed() -> str:
+    return "no docstring"
+'''
+
+
+def test_py_docstrings_field_defaults_and_comments_inside_strings():
+    found, dropped = PyFile(PY_DOC).tools()
+    by = {t["tool_name"]: t for t in found}
+    # the docstring is the published description (inspect.cleandoc); "# Notes" is NOT a comment
+    assert by["KendraQuery"]["description"] == "Query an index.\n\n# Notes\n    Indented line kept relative."
+    assert by["KendraQuery"]["params"] == [{"name": "query", "description": "The search query."},
+                                           {"name": "region", "description": ""}]
+    assert by["plain"]["description"] == "Raw \\d docstring."
+    assert [d["tool_name"] for d in dropped] == ["computed"]
+
+
+def test_json_tool_lists_keep_unknown_params_as_none():
+    text = json.dumps({"tools": [
+        {"name": "a", "description": "Lists A", "inputSchema": {"properties": {"q": {"description": "Q"}}}},
+        {"name": "b", "description": "Gets B"}, "junk"]})
+    assert cmt.parse_json_tools(text, "tools") == [
+        {"tool_name": "a", "description": "Lists A", "params": [{"name": "q", "description": "Q"}]},
+        {"tool_name": "b", "description": "Gets B", "params": None}]
+    tool = {"repo": "r/r", "sha": "1" * 40, "tool_name": "b", "description": "Gets B", "params": None}
+    assert mcp_tools_row(tool)["input"] == "MCP tool: b\nDescription: Gets B"  # no invented "(none)"
+
+
+TOOLBOX = '''# Copyright
+kind: source
+name: src
+description: not a tool
+---
+kind: tool
+name: execute_sql
+type: x
+description: Use this tool to execute sql.
+parameters:
+  - name: sql
+    type: string
+    description: The sql to execute.
+  - name: limit
+    type: integer
+---
+kind: tool
+name: ask
+description: |
+  Use this tool to ask,
+  across lines.
+---
+kind: tool
+name: quoted
+description: "Say \\"hi\\""
+---
+kind: tool
+name: folded
+description: >
+  Folded text is never guessed.
+---
+kind: tool
+name: wrapped
+description: A plain scalar
+  that continues.
+'''
+
+
+def test_toolbox_yaml_reads_tools_exactly_or_drops_them():
+    found, dropped = cmt.parse_toolbox_yaml(TOOLBOX)
+    by = {t["tool_name"]: t for t in found}
+    assert set(by) == {"execute_sql", "ask", "quoted"}
+    assert by["execute_sql"] == {"tool_name": "execute_sql", "description": "Use this tool to execute sql.",
+                                 "params": [{"name": "sql", "description": "The sql to execute."},
+                                            {"name": "limit", "description": ""}]}
+    assert by["ask"]["description"] == "Use this tool to ask,\nacross lines.\n" and by["ask"]["params"] is None
+    assert by["quoted"]["description"] == 'Say "hi"'
+    assert sorted(d["tool_name"] for d in dropped) == ["folded", "wrapped"]
