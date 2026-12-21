@@ -15,9 +15,9 @@ Both training steps use **LoRA**: the base model's weights stay frozen and a sma
 
 - Every source is public, has a license that allows commercial use, and has a documented origin. Each one is recorded with its license, where it came from and when it was checked in [DATA.md](DATA.md).
 - **No AI-generated data.** A dataset produced by an AI model is not used, and no output of an AI assistant or hosted model is ever used as training data. Where a source mixes human text with model output (Lakera's Gandalf data has a model-answer column), only the human-written part is read.
-- **No personal data.**
+- **No personal data collected on purpose.** Email addresses in the advisory text of the pre-training corpus (NVD, GitHub advisories) are replaced with `<email>` when the corpus is built ([DATA.md](DATA.md#rules)).
 - Licenses that require attribution get it: MITRE's copyright notice is in every MITRE document and every corpus shard, and each GitHub advisory links back to its page.
-- Data is downloaded and built locally and is never committed. The labelled sources are pinned to exact versions in `llm/ember/data_pins.json`, so a rebuild on another computer produces the same training, validation and test splits.
+- Data is downloaded and built locally and is never committed; the processed data whose licenses allow it is published as a GitHub Release ([DATA.md](DATA.md#data-release)). The labelled sources are pinned to exact versions in `llm/ember/data_pins.json`, so a rebuild on another computer produces the same training, validation and test splits.
 
 ## Step 1: continued pre-training
 
