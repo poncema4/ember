@@ -82,6 +82,9 @@ NEED_GITHUB = ("GitHub sign-in is needed: the safe agent-security examples (real
                "through the GitHub CLI, and a model trained on attacks only learns to call everything unsafe. "
                "Run `gh auth login` (free account; it opens the browser), then run the same script again. "
                "Everything downloaded so far is kept.")
+# How each size is named in release titles and reports (the Ollama name stays ember-mini, ember, ...).
+DISPLAY_NAMES = {"mini": "Ember Mini (0.8B)", "ember": "Ember (2B)", "pro": "Ember Pro (4B)", "max": "Ember Max (9B)"}
+
 STAGES = ["check", "data", "base", "pretrain", "sft", "finetune", "tools", "package", "evaluate", "output"]
 
 
@@ -558,8 +561,8 @@ class Builder:
         pre = read_log(self.pretrain_dir / "train_log.jsonl")
         ft = read_log(self.ft_dir / "train_log.jsonl")
         data = self.state["done"].get("data", {})
-        lines = [f"# {self.s.name} ({self.size}, {self.mode} build)", "",
-                 f"Built {info['built'][:10]} from {self.s.hf_id} (Apache-2.0). GGUF: {info['quant']}."
+        lines = [f"# {DISPLAY_NAMES[self.size]}, {info['built'][:10]}", "",
+                 f"Base model: {self.s.hf_id} (Apache-2.0). {self.mode.capitalize()} build. GGUF: {info['quant']}."
                  + (" Trained with a 4-bit base (QLoRA)." if self.use_4bit else ""), ""]
         if scores:
             lines += [f"## Scores on {scores['examples']} held-out test examples", "",

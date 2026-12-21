@@ -24,6 +24,8 @@ $Venv = Join-Path $Repo '.venv-pc'
 $Py = Join-Path $Venv 'Scripts\python.exe'
 $Names = @{ mini = 'ember-mini'; ember = 'ember'; pro = 'ember-pro'; max = 'ember-max' }
 $Name = $Names[$Size]
+# Release title, the same style for every size: 'Ember Pro (4B) <em dash> 2026-12-21' (the dash is written as [char]0x2014 to keep this file ASCII).
+$Titles = @{ mini = 'Ember Mini (0.8B)'; ember = 'Ember (2B)'; pro = 'Ember Pro (4B)'; max = 'Ember Max (9B)' }
 $Mode = if ($Full) { 'full' } else { 'quick' }
 # Inside the repo folder (git-ignored), not on the Desktop: a OneDrive-synced Desktop would upload the multi-GB model.
 $Out = Join-Path $Repo "output\$Size"
@@ -293,7 +295,7 @@ if ($LASTEXITCODE -eq 0) {
 else {
     # A draft is invisible to the laptop's fetch_release until every part is up and checked.
     Say "Creating draft release $Tag and uploading $($Files.Count) files (a few GB can take a while)..."
-    & gh release create $Tag @Files --repo $GitHubRepo --draft --title "$Name ($Size, $Mode build) $(Get-Date -Format 'yyyy-MM-dd')" --notes-file (Join-Path $Out 'report.md')
+    & gh release create $Tag @Files --repo $GitHubRepo --draft --title "$($Titles[$Size]) $([char]0x2014) $(Get-Date -Format 'yyyy-MM-dd')" --notes-file (Join-Path $Out 'report.md')
 }
 if ($LASTEXITCODE -ne 0) { Stop-With $Retry }
 Say 'Checking that every file arrived with the right size...'
