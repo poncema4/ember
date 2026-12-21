@@ -252,7 +252,7 @@ if ($BuildCode -ne 0) {
 Step 'Done'
 if ($HaveOllama) {
     $listed = (& ollama list 2>$null) -join "`n"
-    if ($listed -match [regex]::Escape($Name)) { Say "The model is in Ollama: try it with  ollama run $Name" }
+    if ($listed -match [regex]::Escape($Name)) { Say "The model is in Ollama: try it with  ollama run $Name --think=false" }
 }
 Say "Everything is in $Out"
 Say '  the .gguf model file, the Modelfile, report.md (scores and training summary), scores.json, logs'
