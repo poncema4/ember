@@ -1,6 +1,8 @@
 // Commands, the thinking status, /model switching and API-key safety. Fake terminal, fake agent,
 // injected fetch and exec: no real keys, no network, no real icacls.
 
+import "./testEnv.mjs";
+import { system32Exe } from "../src/envPath.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
@@ -534,7 +536,7 @@ test("saving: the .env file is limited to the current user (icacls / chmod 600) 
     execFileSyncImpl: (file, args, opts) => calls.push({ file, args, opts }),
   });
   assert.deepEqual(calls, [
-    { file: "icacls", args: ["C:\\ember\\agent\\.env", "/inheritance:r", "/grant:r", "marco:F"], opts: { stdio: "ignore", windowsHide: true } },
+    { file: system32Exe("icacls.exe"), args: ["C:\\ember\\agent\\.env", "/inheritance:r", "/grant:r", "marco:F"], opts: { stdio: "ignore", windowsHide: true } },
   ]);
   const modes = [];
   restrictToCurrentUser("/home/u/agent/.env", { platform: "linux", chmodSyncImpl: (f, m) => modes.push([f, m]) });

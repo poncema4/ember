@@ -20,5 +20,6 @@ export function sandboxedEnv(base = process.env, dir = mkdtempSync(path.join(os.
     XDG_CACHE_HOME: path.join(home, ".cache"),
   };
   for (const k of Object.keys(env)) if (/_API_KEY$/.test(k)) delete env[k];
+  delete env.EMBER_KEYS_FILE; // the child works out its own keys file inside the sandbox
   return env;
 }

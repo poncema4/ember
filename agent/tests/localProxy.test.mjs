@@ -2,6 +2,7 @@
 // model here: every request below is either rejected at the door or answered locally
 // (count_tokens, /v1/models). OLLAMA_BASE_URL points at a closed port.
 
+import "./testEnv.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";

@@ -3,6 +3,7 @@
 // Fake terminal, fake fetch, fake icacls, sandboxed APPDATA / HOME / XDG_CONFIG_HOME: no network,
 // no real keys, nothing outside a temporary folder is touched.
 
+import "./testEnv.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
@@ -17,7 +18,7 @@ import { CHANGE_PROVIDER, Repl, TYPE_MODEL } from "../src/cli.tsx";
 import { runSetupWizard } from "../src/setup.tsx";
 import { CodingAgent } from "../src/agent.ts";
 import { loadConfig } from "../src/config.ts";
-import { REPO_DIR, isInsideRepo, keysInFile, loadAgentEnv, userKeysPath } from "../src/envPath.ts";
+import { REPO_DIR, isInsideRepo, keysInFile, loadAgentEnv, system32Exe, userKeysPath } from "../src/envPath.ts";
 import { MAX_MODEL_PAGES, curatedModels, listModelsFor, listProviderModels, nextPageUrl } from "../src/modelList.ts";
 import { choiceById } from "../src/presets.ts";
 import { runReplSession } from "../src/session.ts";
@@ -181,11 +182,11 @@ test("/model: a long list scrolls and every model can be picked, including the l
   const m = await openModelMenu(agent, { listModels: async () => ({ models, source: "live", note: "25 models." }) });
   assert.match(m.screen(), /↓ \d+ more/, "the rest is one key away, not cut off");
   // Up from the first entry wraps to Change provider, then Type a model name, then the last model.
-  for (let i = 0; i < 3; i++) {
+  // Each step waits until the cursor (›) is on the expected entry, so a busy machine cannot merge keys.
+  for (const at of [/› 27\. Change provider/, /› 26\. Type a model name/, /› 25\. model-25/]) {
     m.stdin.write("\u001b[A");
-    await sleep(80);
+    await until(() => at.test(m.screen()), `the cursor on ${at}`);
   }
-  assert.match(m.screen(), /model-25/);
   m.stdin.write("\r");
   await until(() => agent.model === "model-25", "the switch");
   assert.match(m.screen(), /Switched to model-25/);
@@ -210,7 +211,7 @@ test("/model: Type a model name… switches to a model the list does not show (c
   m.stdin.write("\r");
   await until(() => agent.model === "claude-fable-5-2", "the switch");
   assert.match(m.screen(), /Switched to claude-fable-5-2 for this session/);
-  assert.match(m.screen(), /anthropic · claude-fable-5-2/);
+  assert.match(m.screen(), /claude-fable-5-2 · quick mode/, "the model line shows the new model");
   m.app.unmount();
 });
 
@@ -398,7 +399,7 @@ test("saving fails closed: no lock means no file; a path inside the repository i
     // The lock on Windows is icacls with an argument list (no shell), on the keys file itself.
     const calls = [];
     writeUserKeys(keysPath, { OPENAI_API_KEY: "sk-test-1234567890" }, (p) => restrictToCurrentUser(p, { platform: "win32", username: "u", execFileSyncImpl: (f, a) => calls.push([f, a]) }), path.join(sb.dir, "repo"));
-    assert.equal(calls[0][0], "icacls");
+    assert.equal(calls[0][0], system32Exe("icacls.exe"), "icacls by its full System32 path");
     assert.deepEqual(calls[0][1].slice(1), ["/inheritance:r", "/grant:r", "u:F"]);
     // A keys path inside the repository is refused, whatever APPDATA says.
     const repo = path.join(sb.dir, "repo");
@@ -448,11 +449,11 @@ test("a key in an older agent/.env: one line offers to move it; --move-keys move
     assert.match(notice, /npm run dev -- --move-keys/);
     assert.ok(!notice.includes("sk-legacy-key-000001"), "the notice never shows the key");
     const moved = moveLegacyKeys(legacy, keysPath, noRestrict, path.join(sb.dir, "repo"));
-    assert.deepEqual(moved, ["OPENAI_API_KEY"]);
+    assert.deepEqual(moved, { moved: ["OPENAI_API_KEY"], alreadySaved: [] });
     assert.deepEqual(keysInFile(keysPath), { OPENAI_API_KEY: "sk-legacy-key-000001" });
     assert.equal(readFileSync(legacy, "utf8"), "EMBER_PROVIDER=openai\r\n# keep me\r\n");
     assert.equal(legacyKeysNotice(legacy, keysPath), null, "nothing more to offer");
-    assert.deepEqual(moveLegacyKeys(legacy, keysPath, noRestrict, path.join(sb.dir, "repo")), []);
+    assert.deepEqual(moveLegacyKeys(legacy, keysPath, noRestrict, path.join(sb.dir, "repo")), { moved: [], alreadySaved: [] });
     assert.equal(removeEnvKeys("A=1\nB_API_KEY=x\n", ["B_API_KEY"]), "A=1\n");
     // A placeholder copied from .env.example is not a key: no notice, nothing to move.
     writeFileSync(legacy, "OPENAI_API_KEY=your_openai_api_key_here\n");
@@ -511,4 +512,113 @@ test("a spawned app reads keys only from its sandbox, never from the profile it 
     await new Promise((r) => server.close(r));
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+// ---------------------------------------------------------------------------------------------
+// Review fixes: one small test each
+// ---------------------------------------------------------------------------------------------
+
+test("review 1: a key saved on disk is redacted even when the environment overrides it; *_API_KEY values too", async () => {
+  const { redactApiKeys } = await import("../src/sanitize.ts");
+  const sb = sandbox();
+  try {
+    const keysPath = path.join(sb.dir, "keys.env");
+    writeFileSync(keysPath, "OPENAI_API_KEY=sk-old-in-keys-file-0001\n");
+    const legacy = path.join(sb.dir, "agent.env");
+    writeFileSync(legacy, "GEMINI_API_KEY=AIza-old-in-agent-env-0002\n");
+    loadAgentEnv({ ...sb.env, EMBER_KEYS_FILE: keysPath, EMBER_ENV_FILE: legacy, OPENAI_API_KEY: "sk-new-from-shell-0003", GEMINI_API_KEY: "AIza-new-0004" });
+    const out = redactApiKeys("old sk-old-in-keys-file-0001 and AIza-old-in-agent-env-0002", {});
+    assert.equal(out, "old [redacted] and [redacted]");
+    assert.equal(redactApiKeys("X_API_KEY=abc123def456\nY_API_KEY: 'zz99zz99zz'\n", {}), "X_API_KEY=[redacted]\nY_API_KEY: '[redacted]'\n");
+    assert.equal(redactApiKeys("OPENAI_API_KEY=your_openai_api_key_here k = os.environ.get('MY_API_KEY')", {}), "OPENAI_API_KEY=your_openai_api_key_here k = os.environ.get('MY_API_KEY')");
+  } finally {
+    sb.cleanup();
+  }
+});
+
+test("review 2: --move-keys handles KEY: value lines, and reports a key the keys file already had", () => {
+  const sb = sandbox();
+  try {
+    const keysPath = path.join(sb.dir, "user", "keys.env");
+    mkdirSync(path.dirname(keysPath));
+    writeFileSync(keysPath, "GEMINI_API_KEY=AIza-already-saved-0001\n");
+    const legacy = path.join(sb.dir, "agent.env");
+    writeFileSync(legacy, "OPENAI_API_KEY: sk-colon-form-000001\nGEMINI_API_KEY=AIza-older-0002\nEMBER_PROVIDER=openai\n");
+    const r = moveLegacyKeys(legacy, keysPath, noRestrict, path.join(sb.dir, "repo"));
+    assert.deepEqual(r, { moved: ["OPENAI_API_KEY"], alreadySaved: ["GEMINI_API_KEY"] });
+    assert.equal(readFileSync(legacy, "utf8"), "EMBER_PROVIDER=openai\n");
+    assert.deepEqual(keysInFile(keysPath), { GEMINI_API_KEY: "AIza-already-saved-0001", OPENAI_API_KEY: "sk-colon-form-000001" });
+  } finally {
+    sb.cleanup();
+  }
+});
+
+test("review 3+4: icacls, whoami and taskkill by full System32 path; the grant is the user's SID", async () => {
+  const { currentWindowsAccount } = await import("../src/setupLogic.ts");
+  const env = { SystemRoot: "C:\\Windows", USERNAME: "u", USERDOMAIN: "PC" };
+  const calls = [];
+  const exec = (file, args) => {
+    calls.push([file, args]);
+    if (file.endsWith("whoami.exe")) return '"pc\\u","S-1-5-21-1-2-3-1001"\r\n';
+  };
+  restrictToCurrentUser("C:\\x\\keys.env", { platform: "win32", env, execFileSyncImpl: exec });
+  assert.deepEqual(calls, [
+    ["C:\\Windows\\System32\\whoami.exe", ["/user", "/fo", "csv", "/nh"]],
+    ["C:\\Windows\\System32\\icacls.exe", ["C:\\x\\keys.env", "/inheritance:r", "/grant:r", "*S-1-5-21-1-2-3-1001:F"]],
+  ]);
+  // No whoami answer: DOMAIN\user, never a bare name another account could share.
+  assert.equal(currentWindowsAccount(() => { throw new Error("no whoami"); }, env), "PC\\u");
+  const tools = readFileSync(path.join(REPO_DIR, "agent", "src", "tools.ts"), "utf8");
+  assert.match(tools, /system32Exe\("taskkill\.exe"\)/);
+  assert.doesNotMatch(tools, /execFileSync\("taskkill"/);
+});
+
+test("review 5: a junction into the repository counts as inside it", { skip: process.platform !== "win32" && "Windows junctions" }, async () => {
+  const { symlinkSync } = await import("node:fs");
+  const sb = sandbox();
+  try {
+    const repo = path.join(sb.dir, "repo");
+    mkdirSync(path.join(repo, "agent"), { recursive: true });
+    const link = path.join(sb.dir, "looks-outside");
+    symlinkSync(repo, link, "junction");
+    assert.equal(isInsideRepo(path.join(link, "agent", "keys.env"), repo), true);
+    assert.throws(() => writeUserKeys(path.join(link, "agent", "keys.env"), { OPENAI_API_KEY: "sk-test-1234567890" }, noRestrict, repo), /inside the repository/);
+    assert.equal(existsSync(path.join(repo, "agent", "keys.env")), false);
+  } finally {
+    sb.cleanup();
+  }
+});
+
+test("review 6: a settings file that cannot be locked (exFAT) is still saved; the keys file must be", () => {
+  const sb = sandbox();
+  try {
+    const envPath = path.join(sb.dir, "settings.env");
+    const keysPath = path.join(sb.dir, "user", "keys.env");
+    const lockOnlyKeys = (p) => {
+      if (!path.basename(p).includes("keys.env")) throw new Error("no ACLs on this drive");
+    };
+    const r = { provider: "openai", model: "gpt-6.2-sol", apiKey: "sk-key-1234567890", saveChoice: true, saveKey: true };
+    saveSetupResult(r, { env: { ...sb.env }, envPath, keysPath, restrict: lockOnlyKeys, repoDir: path.join(sb.dir, "repo") });
+    assert.match(readFileSync(envPath, "utf8"), /^EMBER_PROVIDER=openai$/m);
+    const failAll = () => {
+      throw new Error("no ACLs");
+    };
+    const keys2 = path.join(sb.dir, "user2", "keys.env");
+    assert.throws(() => saveSetupResult(r, { env: { ...sb.env }, envPath, keysPath: keys2, restrict: failAll, repoDir: path.join(sb.dir, "repo") }), /no ACLs/);
+    assert.equal(existsSync(keys2), false);
+  } finally {
+    sb.cleanup();
+  }
+});
+
+test("review 7: the crash handler redacts keys", () => {
+  const index = readFileSync(path.join(REPO_DIR, "agent", "src", "index.ts"), "utf8");
+  assert.match(index, /main\(\)\.catch[\s\S]*redactApiKeys\(error instanceof Error/);
+});
+
+test("review 8: EMBER_KEYS_FILE (tests) wins; an injected environment never falls back to the real home folder", () => {
+  assert.equal(userKeysPath({ EMBER_KEYS_FILE: path.join(os.tmpdir(), "k.env") }), path.join(os.tmpdir(), "k.env"));
+  assert.throws(() => userKeysPath({}, "win32"), /No per-user folder/);
+  assert.throws(() => userKeysPath({}, "linux"), /No per-user folder/);
+  assert.equal(userKeysPath(), process.env.EMBER_KEYS_FILE, "the shared test setup points the real lookup at a temporary file");
 });

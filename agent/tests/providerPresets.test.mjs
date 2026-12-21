@@ -2,6 +2,7 @@
 // config reads it back, and the exact request each preset sends. Fetch is always a fake: no real
 // network, no real keys.
 
+import "./testEnv.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";

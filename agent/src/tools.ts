@@ -4,6 +4,7 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 
+import { system32Exe } from "./envPath.js";
 import { redactApiKeys } from "./sanitize.js";
 
 const execFileAsync = promisify(execFile);
@@ -173,7 +174,7 @@ function killTree(pid: number | undefined): void {
   if (pid === undefined) return;
   if (process.platform === "win32") {
     try {
-      execFileSync("taskkill", ["/pid", String(pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
+      execFileSync(system32Exe("taskkill.exe"), ["/pid", String(pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
     } catch {
       // already gone
     }
@@ -313,9 +314,10 @@ export async function executeTool(
     }
     if (!allowed) return { isError: true, content: DENIED_MESSAGE };
   }
-  // A tool result goes to the model (and so to its provider). An API key from the environment or
-  // agent/.env that shows up in it (a read of .env, a search hit, a command's output) is replaced
-  // with [redacted] first, so no key is ever sent to a model.
+  // A tool result goes to the model (and so to its provider). Before it is sent, redactApiKeys
+  // replaces every key Ember knows (the environment, plus the keys saved in the per-user keys file
+  // and agent/.env, remembered at startup) and the value of any *_API_KEY= or *_API_KEY: line
+  // (a read of a .env file, a search hit, a command's output) with [redacted].
   try {
     const result = await handler(input, cwd);
     return { ...result, content: redactApiKeys(result.content) };

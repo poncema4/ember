@@ -1,6 +1,7 @@
 // The setup screens, driven with fake keystrokes in a fake terminal, plus the no-terminal start.
 // Ollama is a fake node:http server; hosted key checks use a fake fetch. No real network.
 
+import "./testEnv.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";

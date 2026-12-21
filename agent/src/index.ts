@@ -6,7 +6,7 @@ import { loadConfig } from "./config.js";
 import { detectDevice } from "./device.js";
 import { resolveMode, type Mode } from "./mode.js";
 import { listModelsFor } from "./modelList.js";
-import { stripControl } from "./sanitize.js";
+import { redactApiKeys, stripControl } from "./sanitize.js";
 import { runReplSession } from "./session.js";
 import {
   decideStartup,
@@ -89,12 +89,14 @@ async function main(): Promise<void> {
     return;
   }
   if (args.moveKeys) {
-    const moved = moveLegacyKeys(defaultEnvPath(), userKeysPath());
-    process.stdout.write(
-      moved.length > 0
-        ? `${pc.green(`Moved ${moved.join(", ")} from ${defaultEnvPath()} to ${userKeysPath()} (on this device only, not in the repository).`)}\n`
-        : `No API keys are saved in ${defaultEnvPath()}; nothing to move.\n`,
-    );
+    const { moved, alreadySaved } = moveLegacyKeys(defaultEnvPath(), userKeysPath());
+    if (moved.length > 0) {
+      process.stdout.write(`${pc.green(`Moved ${moved.join(", ")} from ${defaultEnvPath()} to ${userKeysPath()} (on this device only, not in the repository).`)}\n`);
+    }
+    if (alreadySaved.length > 0) {
+      process.stdout.write(`${pc.green(`Removed ${alreadySaved.join(", ")} from ${defaultEnvPath()} (the keys file already had one, which is the key in use).`)}\n`);
+    }
+    if (moved.length + alreadySaved.length === 0) process.stdout.write(`No API keys are saved in ${defaultEnvPath()}; nothing to move.\n`);
     return;
   }
   // A key an older version saved inside the repository still works; say once how to move it out.
@@ -160,7 +162,8 @@ async function main(): Promise<void> {
 }
 
 main().catch((error) => {
-  const message = error instanceof Error ? error.message : String(error);
+  // A crash message can quote a request, key included: never printed.
+  const message = redactApiKeys(error instanceof Error ? error.message : String(error));
   process.stderr.write(`${pc.red(`Error: ${message}`)}\n`);
   process.exitCode = 1;
 });

@@ -2,6 +2,7 @@
 // and output cap, and the one-shot default (deny unless --allow-tools). Every model server here
 // is a fake node:http server on 127.0.0.1.
 
+import "./testEnv.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";

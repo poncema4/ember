@@ -30,6 +30,7 @@ import {
   isModelInstalled,
   keyCheckHost,
   keyVarOf,
+  keysPathLabel,
   userKeysPath,
   whereKeyLives,
   normalizeModelName,
@@ -304,7 +305,15 @@ function Wizard({ options, onDone }: { options: SetupOptions; onDone: (r: SetupR
   const installedTags = useRef<InstalledTags>(new Map());
   const listNotes = useRef<string[]>([]);
   const ollamaBase = (options.env.OLLAMA_BASE_URL?.trim() || DEFAULT_BASE_URLS.local).replace(/\/+$/, "");
-  const keysPath = options.keysPath ?? userKeysPath(options.env);
+  // An injected environment without a home folder (tests) shows the generic name, never the real profile.
+  const keysPath = (() => {
+    if (options.keysPath) return options.keysPath;
+    try {
+      return userKeysPath(options.env);
+    } catch {
+      return keysPathLabel();
+    }
+  })();
   const fetchOpt = options.fetchImpl ? { fetchImpl: options.fetchImpl } : {};
   const releases: EmberReleaseSource = options.emberReleases ?? {
     find: () => findPublishedEmber(fetchOpt),

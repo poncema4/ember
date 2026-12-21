@@ -47,16 +47,36 @@ export function apiKeyValues(env: NodeJS.ProcessEnv = process.env): string[] {
   return [...out].sort((a, b) => b.length - a.length);
 }
 
+// Keys saved on disk (the per-user keys file and agent/.env), remembered once at startup by
+// loadAgentEnv: they are redacted even when an environment variable overrides them.
+const savedKeys = new Set<string>();
+
+/** Remember saved key values so they are always redacted (called at startup). */
+export function rememberKeyValues(values: readonly string[]): void {
+  for (const v of values) {
+    const t = v.trim();
+    if (t.length >= 8 && !/^your_.*_here$/i.test(t)) savedKeys.add(t);
+  }
+}
+
+// The value of any NAME_API_KEY=value or NAME_API_KEY: value assignment (a .env file, a YAML file,
+// a command's output), quoted or not. Empty values and example placeholders are left alone.
+const KEY_ASSIGNMENT = /\b([A-Za-z0-9_]*_API_KEY)(\s*[=:]\s*)(["'`]?)([^\s"'`#,;]+)/g;
+
 /**
- * Replace every API key from the environment (see apiKeyValues), and any `extra` key of 8 or more
- * characters, with [redacted]. Used on errors, tool results and saved reports.
+ * Replace every API key Ember knows about (the environment, see apiKeyValues; the keys saved on
+ * disk, see rememberKeyValues; any `extra` key of 8 or more characters) with [redacted], and the
+ * value of every *_API_KEY assignment. Used on errors, tool results and saved reports.
  */
 export function redactApiKeys(text: string, env: NodeJS.ProcessEnv = process.env, extra: (string | undefined)[] = []): string {
   if (!text) return text;
-  const keys = [...extra.map((k) => k?.trim() ?? "").filter((k) => k.length >= 8), ...apiKeyValues(env)];
+  const keys = [...extra.map((k) => k?.trim() ?? "").filter((k) => k.length >= 8), ...apiKeyValues(env), ...savedKeys];
   let out = text;
-  for (const key of keys.sort((a, b) => b.length - a.length)) out = out.split(key).join("[redacted]");
-  return out;
+  for (const key of [...new Set(keys)].sort((a, b) => b.length - a.length)) out = out.split(key).join("[redacted]");
+  return out.replace(KEY_ASSIGNMENT, (whole, name: string, sep: string, quote: string, value: string) =>
+    // Something that looks like a key: 8+ characters with a digit (not code such as os.environ.get).
+    value.length < 8 || !/\d/.test(value) || /^your_.*_here$/i.test(value) ? whole : `${name}${sep}${quote}[redacted]`,
+  );
 }
 
 /** Replace every occurrence of a secret (4+ characters) with [redacted]. */
