@@ -1,4 +1,6 @@
 import { AnthropicProvider, GeminiProvider, OpenAIProvider, type LlmProvider, type ProviderName } from "./providers.js";
+import type { Mode } from "./mode.js";
+import type { ConfirmTool } from "./tools.js";
 
 export type AgentTurnResult = {
   text: string;
@@ -7,12 +9,25 @@ export type AgentTurnResult = {
 export class CodingAgent {
   private readonly provider: LlmProvider;
 
-  constructor(args: { provider: ProviderName; apiKey: string; model: string; cwd: string; baseURL?: string; reasoningEffort?: string }) {
+  // confirmTool is asked before every side-effecting tool call (write_file, run_shell). Without
+  // one, those calls are denied: the safe default for scripts and pipes.
+  constructor(args: {
+    provider: ProviderName;
+    apiKey: string;
+    model: string;
+    cwd: string;
+    baseURL?: string;
+    reasoningEffort?: string;
+    confirmTool?: ConfirmTool;
+    mode?: Mode;
+  }) {
+    const gate = { ...(args.confirmTool ? { confirmTool: args.confirmTool } : {}), mode: args.mode ?? "quick" };
     if (args.provider === "gemini") {
       this.provider = new GeminiProvider({
         apiKey: args.apiKey,
         model: args.model,
         cwd: args.cwd,
+        ...gate,
       });
       return;
     }
@@ -27,6 +42,7 @@ export class CodingAgent {
         cwd: args.cwd,
         baseURL: args.baseURL,
         ...(args.reasoningEffort ? { reasoningEffort: args.reasoningEffort } : {}),
+        ...gate,
       });
       return;
     }
@@ -38,7 +54,23 @@ export class CodingAgent {
       cwd: args.cwd,
       ...(args.baseURL ? { baseURL: args.baseURL } : {}),
       disableThinking: args.provider === "local",
+      local: args.provider === "local",
+      ...gate,
     });
+  }
+
+  /** Quick (thinking off) or Deep (thinking on, more room). /check, /review and chat all use it. */
+  get mode(): Mode {
+    return this.provider.mode;
+  }
+
+  setMode(mode: Mode): void {
+    this.provider.mode = mode;
+  }
+
+  /** Replace the confirmation callback (the REPL installs its y/N prompt here). */
+  setConfirmTool(confirm: ConfirmTool | undefined): void {
+    this.provider.confirmTool = confirm;
   }
 
   clear(): void {

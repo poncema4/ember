@@ -157,3 +157,33 @@ Runtime > Change runtime type > T4 GPU. Upload `llm/ember/` and `data/sft/` (dat
 !cd /content/ft-2b && zip -r adapter.zip adapter
 ```
 `--device auto` (the default) uses the GPU when PyTorch sees one; on a T4 use `--dtype float32` (the T4 has no bf16; float16 training is not supported by the script). Download `adapter.zip`, unzip it to `models/ft-2b/adapter`, download `Qwen/Qwen3.5-2B` to `models/hf/Qwen3.5-2B` and run `ember.package` on the laptop as above with `--name ember`.
+
+## Continued pre-training corpus (`ember/corpus.py`)
+
+Before fine-tuning, Ember can keep training the base model (Qwen3.5) on plain security text with ordinary next-token prediction (domain-adaptive pre-training), so it picks up security vocabulary and facts. `ember/corpus.py` builds that text from licensed, human-written public sources (each one's license is recorded in `docs/DATA.md`):
+
+| Source | What goes in |
+|---|---|
+| MITRE CWE | every non-deprecated weakness in full: description, extended description, background, consequences, detection methods, mitigations, demonstrative examples (with code), observed CVEs |
+| MITRE CAPEC | every non-deprecated attack pattern: description, execution flow, prerequisites, skills, mitigations, examples, related CWEs |
+| MITRE ATT&CK Enterprise | techniques and sub-techniques (description, tactics, platforms, detection) and mitigations; citation markers and links removed |
+| NVD CVE records | id, publish date, affected products (from CPE), CWE ids with names, English description; rejected CVEs skipped |
+| GitHub Advisory Database | reviewed advisories: id, CVE, severity, packages, CWEs, summary, details (Markdown), link to the advisory |
+
+```
+.venv/Scripts/python.exe -m ember.corpus collect capec            # MITRE CAPEC XML + terms
+.venv/Scripts/python.exe -m ember.corpus collect attack           # ATT&CK Enterprise STIX JSON + license
+.venv/Scripts/python.exe -m ember.corpus collect nvd              # NVD API, 5 requests / 30 s, about an hour
+GITHUB_TOKEN=... .venv/Scripts/python.exe -m ember.corpus collect ghsa   # GitHub REST API, about 15 minutes
+.venv/Scripts/python.exe -m ember.corpus build                    # data/raw -> data/pretrain shards + manifest.json
+.venv/Scripts/python.exe -m ember.corpus stats                    # docs, characters, rough tokens (chars / 4)
+.venv/Scripts/python.exe -m ember.corpus leakscan                 # 13-word overlap with the held-out test splits
+```
+
+- **Resume-safe:** NVD and GHSA save one file per finished page and a `cursor.json`; rerun the same command to continue. CWE uses the XML already in `data/raw/cwe/`.
+- **Output:** `data/pretrain/<source>/<source>-NNNNN.txt`, UTF-8, one document per blank-line-separated block (documents never contain a blank line), about 20 M characters per shard. The first block of every shard is the source's license notice, and every MITRE document also ends with MITRE's copyright line, as their terms require. `NOTICE.md` per folder; `manifest.json` lists source, license, where it was read, documents, characters, rough tokens and drops.
+- **Cleaning:** HTML formatting tags and comments removed (but not inside code, so advisory payloads such as `<img onerror=...>` stay as written), whitespace collapsed outside code blocks, documents under 100 characters dropped, exact duplicates dropped (the whole document, or its main text: GitHub advisory details that repeat the NVD description keep only their summary).
+- **Untrusted data:** only allow-listed HTTPS hosts, size-capped downloads, `json` / `xml.etree` parsing only, XML with DOCTYPE/ENTITY refused, nothing from the downloads is executed.
+- **Size (built 2026-12-20):** 449,010 documents, 286.4 M characters, about 71.6 M tokens (chars / 4) in 18 shards: NVD 410,872 docs (~53.2 M tokens; 19,554 rejected CVEs and 20,247 repeated descriptions dropped), GitHub advisories 35,874 (~16.8 M; 1,413 duplicates dropped, mostly details that repeat NVD), CWE 957 (~0.93 M), CAPEC 557 (~0.40 M), ATT&CK 750 (~0.28 M).
+- **Leak scan (2026-12-20):** none of the 496 held-out test examples in `data/splits/test.*.jsonl` shares a 13-word run with the corpus.
+- **Not included:** OWASP Cheat Sheet Series (CC-BY-SA-4.0, share-alike: needs the owner's approval first) and GitHub's unreviewed advisories (mostly copies of NVD text).
