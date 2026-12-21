@@ -15,7 +15,17 @@ Ember comes in four sizes. Each one is a Qwen3.5 model from Alibaba's Qwen team 
 - **Model file** is the compression used for the packaged model. Q8_0 stores each weight in about 8 bits; Q4_K_M in about 4 to 5 bits, which roughly halves the memory again for a small loss in accuracy. When the build cannot find llama.cpp's `llama-quantize` tool, it packages Ember Pro and Ember Max as Q8_0 instead and says so.
 - **Memory to run** is the approximate figure the setup screen shows. It is not a measurement; the real use also depends on how long the input is.
 
-No Ember size is published as a download. A size is built with the steps in [TRAINING.md](TRAINING.md), usually with the one-click PC build ([PC_TRAINING.md](PC_TRAINING.md)), which installs it in Ollama on that computer. A build can also be uploaded to this repository's GitHub Releases, and `python -m ember.fetch_release --size <size>` downloads it on another computer, checks every part against SHA-256 checksums and installs it in Ollama.
+## Where Ember sizes come from
+
+Ember sizes are published as GitHub Releases of this repository, one release per build, tagged `<size>-YYYYMMDD` (for example `ember-mini-20261221`). They are not on the Ollama registry: `ollama pull ember` would fetch a model Ember does not control, so the agent never asks Ollama to pull an Ember size.
+
+A release holds `manifest.json` (the model name, the .gguf file's size and SHA-256, and every part's size and SHA-256), the .gguf itself or its parts (GitHub release files must be under 2 GiB each, so a large model is cut into `.partNNN` files), the `Modelfile`, and the build's report and scores.
+
+- **In the agent's setup**, the local model list asks GitHub which sizes have a release, with a 5-second limit. A published size that is not installed is offered as `download about N from GitHub?`, using the real size of the release's files. A size without a release is listed as "coming soon" and cannot be picked. When the size recommended for the computer has no release, the largest installed or published size that is not bigger is recommended instead, with a line such as `ember (2B) fits this computer but isn't published yet, so ember-mini is recommended for now.` Offline or rate limited, nothing counts as published and the list says GitHub could not be checked.
+- **After a yes**, the agent takes the newest non-draft release for that size, downloads into `%LOCALAPPDATA%\ember\models\<release>` on Windows (`~/.cache/ember/models/<release>` elsewhere), checks the manifest (it must name the size asked for, and every file name must be a plain name), checks each part's size and SHA-256, joins the parts and checks the whole file's SHA-256, deletes the parts, checks that the Modelfile's only `FROM` line is the downloaded .gguf, and runs `ollama create <size> -f Modelfile` in that folder. Downloads are accepted only over HTTPS from `api.github.com`, `github.com`, `objects.githubusercontent.com` and `release-assets.githubusercontent.com`, including after every redirect. A file that doesn't match is deleted and nothing is installed. Parts and a joined file already on disk with the right checksum are not downloaded again. Ctrl+C or Esc cancels.
+- **From the training folder**, `python -m ember.fetch_release --size <size>` does the same download, checks and `ollama create` on any computer.
+
+A size is built with the steps in [TRAINING.md](TRAINING.md), usually with the one-click PC build ([PC_TRAINING.md](PC_TRAINING.md)), which installs it in Ollama on that computer; `python -m ember.release prepare` splits it and writes the manifest for upload.
 
 ## Memory to run versus memory to train
 
@@ -53,7 +63,7 @@ When you pick a local model, setup reads the total RAM and asks `nvidia-smi` for
 
 The larger of the two wins. The RAM limits sit a little below the round numbers on purpose: a laptop sold with 8 GB can report about 7.3 GiB when it shares memory with built-in graphics, and one sold with 32 GB reports about 30.
 
-The recommendation is only the first entry in the list. You can pick any other size or model.
+The recommendation is only the first entry in the list. When the size from these rules is neither installed nor published (see [Where Ember sizes come from](#where-ember-sizes-come-from)), the list recommends the largest installed or published size that is not bigger, or the base model `qwen3.5:2b` when there is none. You can pick any other listed size or model.
 
 ## Quick and Deep mode
 
