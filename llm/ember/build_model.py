@@ -632,6 +632,58 @@ def fmt_loss(v) -> str:
     return "-" if v is None else f"{v:.3f}"
 
 
+ANOTHER_BUILD_RUNNING = (
+    "Another Ember build is already running on this computer. One graphics card trains one model at a "
+    "time: two builds at once run out of GPU memory or slow each other down badly. Let the other window "
+    "finish (or close it), then run this file again. Finished stages are kept.")
+
+
+def build_lock_path() -> Path:
+    """Per user, not per folder: two extracted copies of the repo still share one GPU."""
+    base = os.environ.get("LOCALAPPDATA") or str(Path.home() / ".cache")
+    return Path(base) / "ember" / "one-build-at-a-time.lock"
+
+
+class BuildLock:
+    """One build per computer. An OS file lock, not a marker file: Windows and Linux release it the moment
+    the process ends, even after a crash or a closed window, so a stale lock can never block a build."""
+
+    def __init__(self, path: Path):
+        self.path, self.fh = Path(path), None
+
+    def acquire(self) -> bool:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        fh = open(self.path, "a+b")
+        try:
+            if os.name == "nt":
+                import msvcrt
+                fh.seek(0)
+                msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            fh.close()
+            return False
+        self.fh = fh
+        return True
+
+    def release(self) -> None:
+        if self.fh is None:
+            return
+        try:
+            if os.name == "nt":
+                import msvcrt
+                self.fh.seek(0)
+                msvcrt.locking(self.fh.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(self.fh.fileno(), fcntl.LOCK_UN)
+        finally:
+            self.fh.close()
+            self.fh = None
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="python -m ember.build_model", description=__doc__.split("\n\n")[0])
     p.add_argument("--size", required=True, choices=list(SIZES))
@@ -654,6 +706,10 @@ def main(argv: list[str] | None = None) -> int:
     output = Path(a.output) if a.output else ROOT / "output" / a.size
     output.mkdir(parents=True, exist_ok=True)
     log = output / "build.log"
+    lock = BuildLock(build_lock_path())
+    if not lock.acquire():
+        print(ANOTHER_BUILD_RUNNING, file=sys.stderr, flush=True)
+        return 3
     try:
         Builder(a.size, mode, output, allow_cpu=a.allow_cpu, log_file=log).build(a.restart)
     except (SystemExit, KeyboardInterrupt):
@@ -661,6 +717,8 @@ def main(argv: list[str] | None = None) -> int:
     except Exception as e:  # noqa: BLE001 - shown in plain words; the traceback goes to the log
         print(plain_failure(e, log), file=sys.stderr, flush=True)
         return 1
+    finally:
+        lock.release()
     return 0
 
 

@@ -31,7 +31,7 @@ Ember Mini (Qwen3.5 0.8B) has no shortcut file; open the `pc` folder, click the 
 6. If you are not signed in to GitHub yet, the script asks once (y opens the browser; sign in and come back). Then leave it running.
 7. When it finishes, the output folder opens by itself, and the script asks whether to upload the model to GitHub Releases (y or N).
 
-One build at a time: the GPU's memory is shared, so run the sizes one after another (for example `Ember.cmd`, then `Ember-Pro.cmd` when it has finished). The tools, the Python packages and the data from the first build are reused by every later build.
+One build at a time: the GPU's memory is shared, so run the sizes one after another (for example `Ember.cmd`, then `Ember-Pro.cmd` when it has finished). The tools, the Python packages and the data from the first build are reused by every later build. A second build started while one is running stops right away with the message "Another Ember build is already running on this computer" (the lock is per user, so it also covers a second extracted copy of the repo, and it is released the moment the running build ends, even after a crash).
 
 ## Freeing the disk space afterwards
 
