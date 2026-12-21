@@ -82,25 +82,63 @@ if (-not $Torch) {
         "Update the driver from https://www.nvidia.com/Download/index.aspx and run this again.")
 }
 
-# ---------------------------------------------------------------- 2. Python 3.12 and git
+# ---------------------------------------------------------------- 2. Install missing tools (asks once)
 # Python 3.12 or 3.13: every pinned package has Windows wheels for both (checked 2026-12-21).
-Step 'Checking Python (3.12 or 3.13) and git'
-$SysPy = $null
-if (Test-Command 'py') {
-    foreach ($ver in @('3.12', '3.13')) {
-        $p = (& py "-$ver" -c "import sys; print(sys.executable)" 2>$null)
-        if ($LASTEXITCODE -eq 0 -and $p) { $SysPy = "$p".Trim(); break }
-    }
-}
-if (-not $SysPy) {
-    foreach ($n in @('python', 'python3')) {
-        $c = Get-Command $n -ErrorAction SilentlyContinue
-        if ($c) {
-            $v = (& $c.Source -c "import sys; print('%d.%d' % sys.version_info[:2])" 2>$null)
-            if ($LASTEXITCODE -eq 0 -and @('3.12', '3.13') -contains "$v".Trim()) { $SysPy = $c.Source; break }
+function Find-Python {
+    if (Test-Command 'py') {
+        foreach ($ver in @('3.12', '3.13')) {
+            $p = (& py "-$ver" -c "import sys; print(sys.executable)" 2>$null)
+            if ($LASTEXITCODE -eq 0 -and $p) { return "$p".Trim() }
         }
     }
+    foreach ($n in @('python', 'python3')) {
+        $c = Get-Command $n -ErrorAction SilentlyContinue
+        if ($c -and $c.Source -notmatch 'WindowsApps') {  # skip the Microsoft Store stub
+            $v = (& $c.Source -c "import sys; print('%d.%d' % sys.version_info[:2])" 2>$null)
+            if ($LASTEXITCODE -eq 0 -and @('3.12', '3.13') -contains "$v".Trim()) { return $c.Source }
+        }
+    }
+    foreach ($dir in @('Python312', 'Python313')) {  # a fresh per-user install that PATH doesn't show yet
+        $p = Join-Path $env:LOCALAPPDATA "Programs\Python\$dir\python.exe"
+        if (Test-Path $p) { return $p }
+    }
+    return $null
 }
+function Update-PathFromSystem {
+    # Installers update PATH for new windows only; reload it here so the new tools work right away.
+    $m = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+    $u = [Environment]::GetEnvironmentVariable('Path', 'User')
+    $env:Path = (@($m, $u) | Where-Object { $_ }) -join ';'
+}
+
+Step 'Checking the tools Ember needs (Python, git, GitHub CLI, Ollama)'
+$Tools = @(
+    @{ name = 'Python 3.12'; id = 'Python.Python.3.12'; present = [bool](Find-Python) },
+    @{ name = 'git'; id = 'Git.Git'; present = (Test-Command 'git') },
+    @{ name = 'GitHub CLI'; id = 'GitHub.cli'; present = (Test-Command 'gh') },
+    @{ name = 'Ollama'; id = 'Ollama.Ollama'; present = (Test-Command 'ollama') }
+)
+$Missing = @($Tools | Where-Object { -not $_.present })
+foreach ($t in $Tools) { Say ("  {0,-12} {1}" -f $t.name, $(if ($t.present) { 'installed' } else { 'missing' })) }
+if ($Missing.Count -gt 0) {
+    if (Test-Command 'winget') {
+        Say ''
+        Say ('These will be installed with winget, the installer built into Windows: ' + (($Missing | ForEach-Object { $_.name }) -join ', '))
+        if (Ask-YesNo 'Install them now?') {
+            foreach ($t in $Missing) {
+                Say "Installing $($t.name) ..."
+                & winget install -e --id $t.id --accept-package-agreements --accept-source-agreements --silent
+                if ($LASTEXITCODE -ne 0) { Say "  winget reported a problem installing $($t.name) (code $LASTEXITCODE); checking anyway." }
+                Update-PathFromSystem
+            }
+        }
+    } else {
+        Say 'winget (the Windows installer tool) is not available, so missing tools must be installed by hand (links below).'
+    }
+}
+
+Step 'Checking Python (3.12 or 3.13) and git'
+$SysPy = Find-Python
 if (-not $SysPy) {
     Stop-With ("Python 3.12 or 3.13 is not installed.`n" +
         "Download the Python 3.12.10 installer: https://www.python.org/ftp/python/3.12.10/python-3.12.10-amd64.exe`n" +
@@ -117,7 +155,15 @@ Say 'git: found'
 # ---------------------------------------------------------------- 3. Ollama and GitHub (optional)
 Step 'Checking Ollama and GitHub sign-in'
 $HaveOllama = Test-Command 'ollama'
-if ($HaveOllama) { Say 'Ollama: found (the finished model will be added to it and scored)' }
+if ($HaveOllama) {
+    # A fresh install may not have its background service running yet: start it if it doesn't answer.
+    & ollama list 2>&1 | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        Start-Process -FilePath 'ollama' -ArgumentList 'serve' -WindowStyle Hidden
+        Start-Sleep -Seconds 5
+    }
+    Say 'Ollama: found (the finished model will be added to it and scored)'
+}
 else {
     Say 'Ollama: not installed. The model will still be built, but it cannot be added to Ollama or scored.'
     Say '        Install it from https://ollama.com/download and run this again to finish those steps.'
