@@ -193,6 +193,25 @@ def check_machine(size: str, gpu: dict, ram: tuple[float, float], disk_free_gb: 
 
 # ----------------------------------------------------------------------------- running
 
+def training_env(base: dict, triton_present: bool | None = None) -> dict:
+    """Environment for the training subprocesses.
+
+    Qwen3.5's linear-attention layers ask transformers for the `kernels-community/fla` hub kernel on a
+    CUDA GPU. That kernel imports `triton`, which has no official Windows build, and transformers only
+    falls back to its plain PyTorch path for some load errors, not for a missing module: seen live on an
+    RTX 5070 Ti, pre-training stopped with "No module named 'triton'". Without triton, hub kernels are
+    turned off so the PyTorch path is used (slower for those layers, same results). A user's own
+    USE_HUB_KERNELS setting always wins."""
+    import importlib.util
+
+    env = {**base, "PYTHONUNBUFFERED": "1", "PYTHONUTF8": "1"}
+    if triton_present is None:
+        triton_present = importlib.util.find_spec("triton") is not None
+    if not triton_present and "USE_HUB_KERNELS" not in base:
+        env["USE_HUB_KERNELS"] = "NO"
+    return env
+
+
 class Builder:
     def __init__(self, size: str, mode: str, output: Path, build_root: Path = MODELS / "build",
                  data: Path = DATA, runner=None, allow_cpu: bool = False, log_file: Path | None = None):
@@ -218,7 +237,7 @@ class Builder:
     def _run_subprocess(self, cmd: list[str], cwd: Path = LLM) -> int:
         """Run a step as its own process (memory is freed between stages); its output goes to the
         screen and to the log."""
-        env = {**os.environ, "PYTHONUNBUFFERED": "1", "PYTHONUTF8": "1"}
+        env = training_env(os.environ)
         with open(self.log_path, "a", encoding="utf-8") as logf:
             logf.write("$ " + " ".join(cmd) + "\n")
             proc = subprocess.Popen(cmd, cwd=str(cwd), env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,

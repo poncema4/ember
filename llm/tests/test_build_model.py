@@ -311,3 +311,21 @@ def test_second_build_exits_with_a_clear_message(tmp_path, monkeypatch, capsys):
         assert "Another Ember build is already running" in capsys.readouterr().err
     finally:
         held.release()
+
+
+def test_training_env_turns_hub_kernels_off_without_triton():
+    from ember.build_model import training_env
+
+    env = training_env({"PATH": "x"}, triton_present=False)
+    assert env["USE_HUB_KERNELS"] == "NO" and env["PYTHONUNBUFFERED"] == "1" and env["PATH"] == "x"
+    assert "USE_HUB_KERNELS" not in training_env({}, triton_present=True)
+    # the user's own setting wins
+    assert training_env({"USE_HUB_KERNELS": "YES"}, triton_present=False)["USE_HUB_KERNELS"] == "YES"
+
+
+def test_transformers_honours_use_hub_kernels_no(monkeypatch):
+    # The switch we rely on: with USE_HUB_KERNELS=NO transformers never fetches a hub kernel.
+    monkeypatch.setenv("USE_HUB_KERNELS", "NO")
+    from transformers.integrations import hub_kernels
+
+    assert hub_kernels._kernels_enabled() is False
