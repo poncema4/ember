@@ -197,3 +197,38 @@ test("openai provider: check() retries without temperature when the model reject
     ws.cleanup();
   }
 });
+
+test("openai provider: check() caps the answer length, and switches to max_completion_tokens when asked", async () => {
+  const fake = await startFakeServer([
+    answer('{"verdict":"SAFE"}'),
+    { status: 400, body: { error: { message: "Unsupported parameter: 'max_tokens' is not supported with this model. Use 'max_completion_tokens' instead." } } },
+    answer('{"verdict":"SAFE"}'),
+  ]);
+  const ws = makeWorkspace();
+  try {
+    const p = new OpenAIProvider({ apiKey: "k", model: "m", cwd: ws.dir, baseURL: fake.baseURL });
+    await p.check("x");
+    assert.equal(fake.requests[0].body.max_tokens, 2048);
+    await p.check("y");
+    assert.equal("max_tokens" in fake.requests[2].body, false);
+    assert.ok(fake.requests[2].body.max_completion_tokens > 0);
+  } finally {
+    await fake.close();
+    ws.cleanup();
+  }
+});
+
+test("openai provider: a response bigger than the cap is refused, not read into memory", async () => {
+  const fake = await startFakeServer([answer("x".repeat(50_000)), answer("small")]);
+  const ws = makeWorkspace();
+  try {
+    const p = new OpenAIProvider({ apiKey: "k", model: "m", cwd: ws.dir, baseURL: fake.baseURL, maxResponseBytes: 10_000 });
+    await assert.rejects(p.check("x"), /more than 10000 bytes/);
+    assert.equal((await p.check("y")).text, "small");
+    const { OPENAI_MAX_RESPONSE_BYTES } = await import("../src/providers.ts");
+    assert.equal(OPENAI_MAX_RESPONSE_BYTES, 10 * 1024 * 1024);
+  } finally {
+    await fake.close();
+    ws.cleanup();
+  }
+});

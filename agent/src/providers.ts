@@ -1,8 +1,15 @@
-import Anthropic from "@anthropic-ai/sdk";
+import Anthropic, { APIConnectionError, APIConnectionTimeoutError } from "@anthropic-ai/sdk";
 import type { MessageParam, ToolResultBlockParam } from "@anthropic-ai/sdk/resources/messages";
 import { GoogleGenAI, FunctionCallingConfigMode } from "@google/genai";
 
-import { toolDefinitions, toolHandlers } from "./tools.js";
+import { redactSecret } from "./sanitize.js";
+import { executeTool, toolDefinitions, type ConfirmTool } from "./tools.js";
+
+// Every SDK client gets its server address explicitly, so ANTHROPIC_BASE_URL or
+// GOOGLE_GEMINI_BASE_URL in the environment can never redirect a key somewhere else.
+export const ANTHROPIC_DEFAULT_BASE_URL = "https://api.anthropic.com";
+export const GEMINI_DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com/";
+const OLLAMA_DOWNLOAD_URL = "https://ollama.com/download";
 
 export type AgentTurnResult = {
   text: string;
@@ -29,22 +36,49 @@ export interface LlmProvider {
   // models otherwise wander into tool calls instead of giving the verdict.
   check(prompt: string): Promise<AgentTurnResult>;
   clear(): void;
+  /** Asked before every side-effecting tool call (write_file, run_shell). Unset means deny. */
+  confirmTool?: ConfirmTool | undefined;
 }
 
+export type AnthropicProviderArgs = {
+  apiKey: string;
+  model: string;
+  cwd: string;
+  baseURL?: string;
+  disableThinking?: boolean;
+  /** The server is the local Ollama: never send ANTHROPIC_AUTH_TOKEN, explain a refused connection. */
+  local?: boolean;
+  confirmTool?: ConfirmTool;
+  maxRetries?: number;
+};
+
 export class AnthropicProvider implements LlmProvider {
+  confirmTool: ConfirmTool | undefined;
   private readonly client: Anthropic;
   private readonly model: string;
   private readonly cwd: string;
+  private readonly baseURL: string;
+  private readonly local: boolean;
   private readonly messages: MessageParam[] = [];
   private readonly extra: { thinking?: { type: "disabled" } };
 
   // baseURL lets the same Messages-API client talk to a local Ollama server (which serves /v1/messages).
   // disableThinking: small local "thinking" models (Qwen3.5) otherwise spend the whole token budget
   // on hidden reasoning and return no answer; Ollama honors thinking: {type: "disabled"}.
-  constructor(args: { apiKey: string; model: string; cwd: string; baseURL?: string; disableThinking?: boolean }) {
-    this.client = new Anthropic({ apiKey: args.apiKey, ...(args.baseURL ? { baseURL: args.baseURL } : {}) });
+  constructor(args: AnthropicProviderArgs) {
+    this.baseURL = args.baseURL || ANTHROPIC_DEFAULT_BASE_URL;
+    this.local = args.local ?? false;
+    // authToken: null stops the SDK from reading ANTHROPIC_AUTH_TOKEN and sending it as a Bearer
+    // header (to Ollama or anyone else). Ember always authenticates with apiKey.
+    this.client = new Anthropic({
+      apiKey: args.apiKey,
+      authToken: null,
+      baseURL: this.baseURL,
+      ...(args.maxRetries !== undefined ? { maxRetries: args.maxRetries } : {}),
+    });
     this.model = args.model;
     this.cwd = args.cwd;
+    this.confirmTool = args.confirmTool;
     this.extra = args.disableThinking ? { thinking: { type: "disabled" } } : {};
   }
 
@@ -52,8 +86,28 @@ export class AnthropicProvider implements LlmProvider {
     this.messages.length = 0;
   }
 
+  // "Connection error." alone does not tell the user that Ollama is simply not running.
+  private explain(error: unknown): unknown {
+    if (this.local && error instanceof APIConnectionError && !(error instanceof APIConnectionTimeoutError)) {
+      return new Error(
+        `Can't reach Ollama at ${this.baseURL}. Start Ollama (${OLLAMA_DOWNLOAD_URL}) or run with --setup.`,
+      );
+    }
+    return error;
+  }
+
+  private async create(
+    params: Parameters<Anthropic["messages"]["create"]>[0] & { stream?: false },
+  ): Promise<Anthropic.Messages.Message> {
+    try {
+      return (await this.client.messages.create(params)) as Anthropic.Messages.Message;
+    } catch (error) {
+      throw this.explain(error);
+    }
+  }
+
   async check(prompt: string): Promise<AgentTurnResult> {
-    const response = await this.client.messages.create({
+    const response = await this.create({
       model: this.model,
       max_tokens: 2048,
       temperature: 0,
@@ -77,7 +131,7 @@ export class AnthropicProvider implements LlmProvider {
     let assistantText = "";
 
     for (let i = 0; i < 8; i += 1) {
-      const response = await this.client.messages.create({
+      const response = await this.create({
         model: this.model,
         max_tokens: 2048,
         ...this.extra,
@@ -103,36 +157,17 @@ export class AnthropicProvider implements LlmProvider {
 
       const toolResults: ToolResultBlockParam[] = [];
       for (const toolUse of toolUses) {
-        const handler = toolHandlers[toolUse.name];
-        if (!handler) {
-          toolResults.push({
-            type: "tool_result",
-            tool_use_id: toolUse.id,
-            is_error: true,
-            content: `Unknown tool: ${toolUse.name}`,
-          });
-          continue;
+        const input = isRecord(toolUse.input) ? toolUse.input : {};
+        const result = await executeTool(toolUse.name, input, this.cwd, this.confirmTool);
+        const toolResult: ToolResultBlockParam = {
+          type: "tool_result",
+          tool_use_id: toolUse.id,
+          content: result.content,
+        };
+        if (result.isError !== undefined) {
+          toolResult.is_error = result.isError;
         }
-
-        try {
-          const result = await handler(toolUse.input as Record<string, unknown>, this.cwd);
-          const toolResult: ToolResultBlockParam = {
-            type: "tool_result",
-            tool_use_id: toolUse.id,
-            content: result.content,
-          };
-          if (result.isError !== undefined) {
-            toolResult.is_error = result.isError;
-          }
-          toolResults.push(toolResult);
-        } catch (error) {
-          toolResults.push({
-            type: "tool_result",
-            tool_use_id: toolUse.id,
-            is_error: true,
-            content: error instanceof Error ? error.message : String(error),
-          });
-        }
+        toolResults.push(toolResult);
       }
 
       this.messages.push({
@@ -153,15 +188,20 @@ type GeminiContent = {
 };
 
 export class GeminiProvider implements LlmProvider {
+  confirmTool: ConfirmTool | undefined;
   private readonly client: GoogleGenAI;
   private readonly model: string;
   private readonly cwd: string;
   private readonly contents: GeminiContent[] = [];
 
-  constructor(args: { apiKey: string; model: string; cwd: string }) {
-    this.client = new GoogleGenAI({ apiKey: args.apiKey });
+  constructor(args: { apiKey: string; model: string; cwd: string; baseURL?: string; confirmTool?: ConfirmTool }) {
+    this.client = new GoogleGenAI({
+      apiKey: args.apiKey,
+      httpOptions: { baseUrl: args.baseURL || GEMINI_DEFAULT_BASE_URL },
+    });
     this.model = args.model;
     this.cwd = args.cwd;
+    this.confirmTool = args.confirmTool;
   }
 
   clear(): void {
@@ -235,45 +275,15 @@ export class GeminiProvider implements LlmProvider {
       for (const functionCall of functionCalls) {
         const name = typeof functionCall.name === "string" ? functionCall.name : "";
         const callId = typeof functionCall.id === "string" ? functionCall.id : name;
-        const handler = toolHandlers[name];
-
-        if (!handler) {
-          functionResponses.push({
-            functionResponse: {
-              name,
-              id: callId,
-              response: {
-                error: `Unknown tool: ${name}`,
-              },
-            },
-          });
-          continue;
-        }
-
-        try {
-          const input = isRecord(functionCall.args) ? functionCall.args : {};
-          const result = await handler(input, this.cwd);
-          functionResponses.push({
-            functionResponse: {
-              name,
-              id: callId,
-              response: {
-                content: result.content,
-                isError: result.isError ?? false,
-              },
-            },
-          });
-        } catch (error) {
-          functionResponses.push({
-            functionResponse: {
-              name,
-              id: callId,
-              response: {
-                error: error instanceof Error ? error.message : String(error),
-              },
-            },
-          });
-        }
+        const input = isRecord(functionCall.args) ? functionCall.args : {};
+        const result = await executeTool(name, input, this.cwd, this.confirmTool);
+        functionResponses.push({
+          functionResponse: {
+            name,
+            id: callId,
+            response: result.isError ? { error: result.content } : { content: result.content, isError: false },
+          },
+        });
       }
 
       this.contents.push({
@@ -307,21 +317,39 @@ const OPENAI_DEFAULT_TIMEOUT_MS = 120_000;
 
 // Talks to any server that implements the OpenAI Chat Completions API: OpenAI itself, OpenRouter,
 // Groq, LM Studio, vLLM, Ollama's /v1. Plain fetch, no SDK dependency.
+export const OPENAI_MAX_RESPONSE_BYTES = 10 * 1024 * 1024;
+export const CHECK_MAX_TOKENS = 2048;
+// Reasoning models count their hidden reasoning in max_completion_tokens, so they get more room.
+const CHECK_MAX_COMPLETION_TOKENS = 8192;
+
 export class OpenAIProvider implements LlmProvider {
+  confirmTool: ConfirmTool | undefined;
   private readonly apiKey: string;
   private readonly model: string;
   private readonly cwd: string;
   private readonly baseURL: string;
   private readonly timeoutMs: number;
+  private readonly maxResponseBytes: number;
   private readonly extra: { reasoning_effort?: string };
   private readonly messages: OpenAIMessage[] = [];
 
-  constructor(args: { apiKey: string; model: string; cwd: string; baseURL: string; timeoutMs?: number; reasoningEffort?: string }) {
+  constructor(args: {
+    apiKey: string;
+    model: string;
+    cwd: string;
+    baseURL: string;
+    timeoutMs?: number;
+    reasoningEffort?: string;
+    confirmTool?: ConfirmTool;
+    maxResponseBytes?: number;
+  }) {
     this.apiKey = args.apiKey;
     this.model = args.model;
     this.cwd = args.cwd;
     this.baseURL = args.baseURL.replace(/\/+$/, "");
     this.timeoutMs = args.timeoutMs ?? OPENAI_DEFAULT_TIMEOUT_MS;
+    this.maxResponseBytes = args.maxResponseBytes ?? OPENAI_MAX_RESPONSE_BYTES;
+    this.confirmTool = args.confirmTool;
     this.extra = args.reasoningEffort ? { reasoning_effort: args.reasoningEffort } : {};
   }
 
@@ -333,23 +361,30 @@ export class OpenAIProvider implements LlmProvider {
     const body: Record<string, unknown> = {
       model: this.model,
       temperature: 0,
+      max_tokens: CHECK_MAX_TOKENS,
       ...this.extra,
       messages: [
         { role: "system", content: CHECK_SYSTEM_PROMPT },
         { role: "user", content: prompt },
       ],
     };
-    let response: OpenAIChatResponse;
-    try {
-      response = await this.post(body);
-    } catch (error) {
-      // Some models (OpenAI reasoning models such as gpt-5-mini) reject any temperature other than
-      // the default. Retry once without it rather than failing the check.
-      if (!(error instanceof OpenAIHttpError) || error.status !== 400 || !/temperature/i.test(error.body)) {
-        throw error;
+    let response: OpenAIChatResponse | undefined;
+    for (let attempt = 0; response === undefined; attempt += 1) {
+      try {
+        response = await this.post(body);
+      } catch (error) {
+        if (attempt >= 2 || !(error instanceof OpenAIHttpError) || error.status !== 400) throw error;
+        // OpenAI reasoning models (gpt-5-mini) reject any temperature but the default, and want
+        // max_completion_tokens instead of max_tokens. Adjust and retry rather than fail the check.
+        if ("temperature" in body && /temperature/i.test(error.body)) {
+          delete body.temperature;
+        } else if ("max_tokens" in body && /max_tokens/i.test(error.body)) {
+          delete body.max_tokens;
+          body.max_completion_tokens = CHECK_MAX_COMPLETION_TOKENS;
+        } else {
+          throw error;
+        }
       }
-      delete body.temperature;
-      response = await this.post(body);
     }
     return { text: response.choices?.[0]?.message?.content ?? "" };
   }
@@ -403,11 +438,6 @@ export class OpenAIProvider implements LlmProvider {
 
   private async runToolCall(call: OpenAIToolCall): Promise<string> {
     const name = call.function?.name ?? "";
-    const handler = toolHandlers[name];
-    if (!handler) {
-      return `Error: Unknown tool: ${name}`;
-    }
-
     let input: unknown;
     const rawArgs = call.function?.arguments ?? "";
     try {
@@ -420,12 +450,8 @@ export class OpenAIProvider implements LlmProvider {
       return `Error: tool arguments for ${name} must be a JSON object`;
     }
 
-    try {
-      const result = await handler(input, this.cwd);
-      return result.isError ? `Error: ${result.content}` : result.content;
-    } catch (error) {
-      return `Error: ${error instanceof Error ? error.message : String(error)}`;
-    }
+    const result = await executeTool(name, input, this.cwd, this.confirmTool);
+    return result.isError ? `Error: ${result.content}` : result.content;
   }
 
   private async post(body: Record<string, unknown>): Promise<OpenAIChatResponse> {
@@ -442,14 +468,18 @@ export class OpenAIProvider implements LlmProvider {
         body: JSON.stringify(body),
         signal: AbortSignal.timeout(this.timeoutMs),
       });
-      text = await res.text();
+      text = await readCapped(res, this.maxResponseBytes);
     } catch (error) {
+      if (error instanceof ResponseTooLargeError) {
+        throw new Error(`OpenAI-compatible server at ${url} sent more than ${this.maxResponseBytes} bytes; stopped reading`);
+      }
       const name = error instanceof Error ? error.name : "";
       if (name === "TimeoutError" || name === "AbortError") {
         throw new Error(`OpenAI-compatible request to ${url} timed out after ${this.timeoutMs} ms`);
       }
+      // fetch's own message can quote the request headers, key included.
       const reason = error instanceof Error ? error.message : String(error);
-      throw new Error(`OpenAI-compatible request to ${url} failed: ${reason}`);
+      throw new Error(`OpenAI-compatible request to ${url} failed: ${this.redact(reason)}`);
     }
 
     if (!res.ok) {
@@ -464,8 +494,34 @@ export class OpenAIProvider implements LlmProvider {
 
   // Never let the key leak into an error message, even if a server echoes it back.
   private redact(text: string): string {
-    return this.apiKey.length >= 4 ? text.split(this.apiKey).join("[redacted]") : text;
+    return redactSecret(text, this.apiKey);
   }
+}
+
+class ResponseTooLargeError extends Error {}
+
+/** Read a response body as text, giving up once it passes maxBytes. */
+async function readCapped(res: Response, maxBytes: number): Promise<string> {
+  const declared = Number(res.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    await res.body?.cancel().catch(() => {});
+    throw new ResponseTooLargeError();
+  }
+  if (!res.body) return "";
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > maxBytes) {
+      await reader.cancel().catch(() => {});
+      throw new ResponseTooLargeError();
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks).toString("utf8");
 }
 
 class OpenAIHttpError extends Error {

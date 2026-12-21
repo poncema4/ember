@@ -110,7 +110,8 @@ test(".env merge keeps CRLF line endings, handles no trailing newline, quotes od
   assert.equal(mergeEnvText("A=1\r\nB=2", { B: "3", C: "4" }), "A=1\r\nB=3\r\nC=4\r\n");
   assert.equal(mergeEnvText("", { A: "1" }), "A=1\n");
   const quoted = mergeEnvText("", { NAME: 'has space "and" #hash' });
-  assert.equal(quoted, 'NAME="has space \\"and\\" #hash"\n');
+  // dotenv has no escape for quotes, so a value with double quotes is single-quoted.
+  assert.equal(quoted, `NAME='has space "and" #hash'\n`);
   assert.equal(parseEnvText(quoted).NAME, 'has space "and" #hash');
   assert.throws(() => mergeEnvText("", { A: "x\ny" }), /line breaks/);
 });
@@ -183,7 +184,8 @@ test("startup: setup when nothing is configured; flags skip it; no terminal fail
   assert.equal(decideStartup({ env: {}, isTTY: false, hasProviderFlag: true }), "run");
   assert.equal(decideStartup({ env: {}, isTTY: true, hasModelFlag: true }), "run");
   assert.equal(decideStartup({ env: { EMBER_PROVIDER: "local" }, isTTY: true, forceSetup: true }), "setup");
-  assert.equal(decideStartup({ env: { EMBER_PROVIDER: "local" }, isTTY: false, forceSetup: true }), "fail");
+  // An explicit --setup without a terminal gets its own message, not "not set up yet".
+  assert.equal(decideStartup({ env: { EMBER_PROVIDER: "local" }, isTTY: false, forceSetup: true }), "needs-terminal");
 });
 
 // --- hosted key checks (fake fetch, fake server) ----------------------------------------

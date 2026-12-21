@@ -242,3 +242,91 @@ test("no terminal and nothing configured: a clear error, no prompt, nothing writ
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("wizard, local: any key other than y at the download question answers no", async () => {
+  const ollama = await fakeOllama();
+  try {
+    const { stdin, stdout, done } = start({ OLLAMA_BASE_URL: ollama.base });
+    await waitFor(stdout, "Which model do you want Ember to use?");
+    await press(stdin, "1");
+    await waitFor(stdout, "Which local model?");
+    await press(stdin, "\r");
+    await waitFor(stdout, "Download qwen3.5:2b");
+    await press(stdin, "x");
+    await waitFor(stdout, "Not downloaded. Pick another model.");
+    stdin.write("\u0003");
+    assert.equal(await done, null);
+    assert.equal(ollama.pulls(), 0);
+  } finally {
+    await ollama.close();
+  }
+});
+
+test("wizard, openai: a bad address shows an error; a local server needs no key", async () => {
+  const calls = [];
+  const fetchImpl = async (url, init) => {
+    calls.push({ url, auth: init.headers.authorization });
+    return new Response("{}", { status: 200 });
+  };
+  const { stdin, stdout, done } = start({ OPENAI_API_KEY: "sk-saved-key-for-openai-0001" }, { fetchImpl });
+  await waitFor(stdout, "Which model do you want Ember to use?");
+  await press(stdin, "2");
+  await waitFor(stdout, "Which server?");
+  await press(stdin, "not a url");
+  await press(stdin, "\r");
+  await waitFor(stdout, "isn't a valid address");
+  await press(stdin, "http://api.example.com/v1");
+  await press(stdin, "\r");
+  await waitFor(stdout, "Use https://");
+  await press(stdin, "http://localhost:1234/v1");
+  await press(stdin, "\r");
+  await waitFor(stdout, "a key is optional");
+  // The saved OpenAI key is not offered for a different server.
+  assert.ok(!stdout.fresh.includes("already saved"), "saved key not offered for another server");
+  await press(stdin, "\r");
+  await waitFor(stdout, "No key needed for a local server.");
+  assert.ok(!stdout.fresh.includes("Key accepted."));
+  stdin.write("\u0003");
+  assert.equal(await done, null);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].auth, undefined, "the saved key was never sent to the other server");
+});
+
+test("wizard, hosted: a pasted key with a line break is refused and never shown", async () => {
+  let called = 0;
+  const fetchImpl = async () => {
+    called += 1;
+    return new Response("{}", { status: 200 });
+  };
+  const { stdin, stdout, done } = start({}, { fetchImpl });
+  await waitFor(stdout, "Which model do you want Ember to use?");
+  await press(stdin, "3");
+  await waitFor(stdout, "Paste your Anthropic / Claude API key");
+  await press(stdin, "sk-line1 line2-0000");
+  await press(stdin, "\r");
+  await waitFor(stdout, "doesn't look like an API key");
+  stdin.write("\u0003");
+  assert.equal(await done, null);
+  assert.equal(called, 0);
+  assert.ok(!stdout.all.includes("line2-0000") && !stdout.all.includes("sk-line1"));
+});
+
+test("no terminal with --setup: says setup needs a terminal, not 'not set up yet'", () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "ember-notty-"));
+  try {
+    const envFile = path.join(dir, ".env");
+    const env = { ...process.env, EMBER_ENV_FILE: envFile, EMBER_PROVIDER: "local" };
+    const r = spawnSync(process.execPath, ["--import", "tsx", "src/index.ts", "--setup"], {
+      cwd: AGENT_DIR,
+      env,
+      input: "",
+      encoding: "utf8",
+      timeout: 60_000,
+    });
+    assert.equal(r.status, 1, r.stderr);
+    assert.match(r.stderr, /needs an interactive terminal/);
+    assert.doesNotMatch(r.stderr, /not set up yet/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

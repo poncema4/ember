@@ -9,7 +9,7 @@
 | 2 | Playground | Qwen3.5 2B in Ollama, used from the terminal agent and the `ember` CLI | done: Ember brand, /check and /review, local Ollama default, works with any model (local, OpenAI-compatible, Anthropic, Gemini); live-tested on qwen3.5:2b (PRs #8, #10) |
 | 3 | Retrieval | A local reference library (CWE entries, vulnerability classes) that Ember searches before answering | done: 957 MITRE CWE notes (CWE 5.1), indexed recursively (PR #11) |
 | 4 | Datasets | Collect licensed public datasets for both jobs, check and record each license, convert them to one findings format, split into train / validation / test | in progress: SecureCodePairs converted (618 / 112 / 108 examples, answer-hint comments stripped, whole pairs only); agent-security data still being checked |
-| 5 | Baseline | Score plain Qwen3.5 2B on the test split, so we can measure what fine-tuning adds | running: 233 test examples (108 code, 125 agent) |
+| 5 | Baseline | Score plain Qwen3.5 2B on the test split, so we can measure what fine-tuning adds | done 2026-12-20 (74 min on CPU): code 55% accuracy / 93% recall / 54% precision / 4% right CWE; agent 57% recall (misses 43% of real attacks), 100% precision. Full table in README |
 | 6 | Fine-tune | LoRA fine-tune into Ember (a short CPU run, or a free Colab GPU) | |
 | 7 | Package | `ollama run ember` (Modelfile + GGUF), wired into the agent with retrieval | |
 | 8 | Evaluate | Ember against plain Qwen on the held-out test set, per job: precision, recall, format accuracy | |

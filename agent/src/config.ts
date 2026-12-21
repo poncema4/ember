@@ -1,17 +1,11 @@
-import path from "node:path";
-import { fileURLToPath } from "node:url";
-
-import { config as loadEnv } from "dotenv";
 import { z } from "zod";
+import { loadAgentEnv } from "./envPath.js";
 import type { ProviderName } from "./providers.js";
 
-// Settings come from .env in the current folder, then agent/.env (where first-run setup saves;
-// setupLogic.defaultEnvPath points at the same file). EMBER_ENV_FILE names one file to use
-// instead. Values already in the environment win.
-const agentEnv = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", ".env");
-const envOverride = process.env.EMBER_ENV_FILE?.trim();
-const envFiles = envOverride ? [path.resolve(envOverride)] : [...new Set([path.resolve(".env"), agentEnv])];
-loadEnv({ quiet: true, path: envFiles });
+// Settings come only from agent/.env (where first-run setup saves), or the one file named by
+// EMBER_ENV_FILE. A .env in the folder Ember was started from is never read. Values already in
+// the environment win.
+loadAgentEnv();
 
 export const PROVIDERS = ["local", "openai", "anthropic", "gemini"] as const;
 
@@ -79,6 +73,12 @@ export function loadConfig(
     }
     if (url.protocol !== "http:" && url.protocol !== "https:") {
       throw new Error(`OPENAI_BASE_URL must start with http:// or https:// (got ${JSON.stringify(rawBase)})`);
+    }
+    // The key travels with every request: plain http is only allowed to a server on this machine.
+    if (url.protocol === "http:" && !LOCAL_HOSTS.has(url.hostname)) {
+      throw new Error(
+        `OPENAI_BASE_URL must use https:// (plain http:// is only allowed for localhost, 127.0.0.1 or ::1; got ${JSON.stringify(rawBase)})`,
+      );
     }
     const baseURL = rawBase.replace(/\/+$/, "");
     // A local server (LM Studio, vLLM, Ollama /v1) usually needs no key; send a placeholder.
