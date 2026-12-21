@@ -38,51 +38,27 @@ cursor.execute(query)
 
 Ember answers with an **UNSAFE** card and a `CWE-89` (SQL injection) finding whose fix is a parameterized query. Under the finding, Ember adds MITRE's official name for CWE-89 and MITRE's top recommended mitigation. Those two lines come from MITRE's CWE list, not from the model, and appear once the CWE reference notes are built on your computer ([llm/README.md](llm/README.md#reference-notes)).
 
-## Install and first run
+## Quick start
 
-No GPU is needed to run Ember.
+You need [Node.js](https://nodejs.org) 22 or newer, and [Ollama](https://ollama.com/download) for local models (not needed with a cloud API key). No GPU is needed.
 
-**Windows, one double-click:**
+**Windows:**
 
-1. Download this repository (on GitHub: **Code > Download ZIP**, then extract it) or clone it with git. If you downloaded the ZIP, right-click it, choose **Properties**, tick **Unblock** and click OK before extracting.
-2. Open the **`scripts`** folder and double-click **`Ember-Terminal.cmd`**. If Windows shows "Windows protected your PC", click **More info > Run anyway**.
-3. Follow the setup: pick a local model (Ember downloads it from GitHub into Ollama) or paste an API key for a cloud provider.
+1. Download this repository (**Code > Download ZIP**; right-click the ZIP, **Properties**, tick **Unblock**, then extract it) or clone it with git.
+2. Open the **`scripts`** folder and double-click **`Ember-Terminal.cmd`**. If Windows shows "Windows protected your PC", click **More info > Run anyway**. The script checks Node.js and Ollama, offers to install a missing one with winget (only after a `y`, no admin rights), installs the app's packages and starts Ember.
+3. Follow the setup: pick a local model (Ember downloads it from GitHub into Ollama and checks its SHA-256) or paste an API key for a cloud provider. Nothing is downloaded or saved without a `y`.
 
-`scripts\Ember-Terminal.cmd` checks for Node.js 22 or newer and for [Ollama](https://ollama.com/download), which is only needed for local models. A missing one can be installed with winget, the installer built into Windows: it asks `[y/N]` first, needs no admin rights, and installs nothing without a `y`. If Ollama is installed but not running, it is started in the background. The agent's packages are installed the first time, and again only when `agent/package-lock.json` changes. Ember then starts in the same window. Flags go to the agent, for example `scripts\Ember-Terminal.cmd --setup` to choose the model again.
+**macOS and Linux:** run `scripts/ember-terminal.sh` from the main folder. It makes the same checks and prints the install command for anything missing.
 
-**macOS and Linux:** run `scripts/ember-terminal.sh` from the main folder. It makes the same checks and prints the install command for anything missing (for example `brew install node`) instead of installing it.
+**By hand:** `cd agent`, `npm ci`, `npm run dev` (in Windows PowerShell, `npm.cmd`).
 
-**By hand (any system):** with Node.js 22 or newer installed,
+Run `scripts\Ember-Terminal.cmd --setup`, or type `/model` in the agent, to choose the model again.
 
-```bash
-cd agent
-npm ci
-npm run dev
-```
+**Full guide:** [docs/SETUP.md](docs/SETUP.md) walks through every screen, where to get each provider's API key, an example of every command, updating, uninstalling and troubleshooting.
 
-In Windows PowerShell, type `npm.cmd` instead of `npm` if PowerShell says running scripts is disabled.
+## Using the agent
 
-Ember works on the files of its workspace, the `agent` folder; start it with `--cwd <folder>` to work on another folder. The first time, Ember asks which model to use. You never have to edit a file.
-
-1. **Local model with Ollama** (the default; free and private). Ember checks that Ollama is running and tells you how to install or start it if not (press `r` to try again). It then reads your computer's RAM and, when there is one, the NVIDIA GPU's memory, and shows a line such as `16 GB RAM, no NVIDIA GPU -> ember (2B)`. The Ember size that fits your computer is listed first as "recommended for this computer", followed by the other Ember sizes you can use, the base model `qwen3.5:2b` and any other models already installed. Ember sizes come from this repository's GitHub Releases (see [Model sizes](#model-sizes)); when the size that fits has no release yet, the largest smaller one that is installed or published is recommended instead, and the screen says so. **Nothing is downloaded without a yes:** for a model you don't have, Ember asks first, for example `Download qwen3.5:2b (about 2.7 GB)? [y/N]` or, for an Ember size, `Download ember-mini (about 795.0 MB) from GitHub? [y/N]`. The letter you type shows after the question and Enter confirms it; only `y` downloads (with a progress bar; Ctrl+C cancels). Enter alone, or any other letter, goes back to the list.
-2. **A cloud provider.** Anthropic, DeepSeek, Gemini, Groq, Kimi (Moonshot AI), OpenAI, OpenRouter and Qwen (Alibaba Cloud Model Studio) are ready to pick, with no address to type. Paste an API key (hidden while you type); the screen names the variable Ember reads it from. Ember checks it with one small request, then offers the provider's models, with the default first and the option to type another.
-3. **Other OpenAI-compatible server.** Type its address (LM Studio, vLLM, a company gateway), then a key if it needs one.
-
-| Provider | What you need | Default model |
-|---|---|---|
-| Local (Ollama) | Ollama on this computer, no key | `qwen3.5:2b` or the Ember size that fits |
-| Anthropic (Claude) | an Anthropic API key | `claude-sonnet-4-20250514` |
-| DeepSeek | a DeepSeek API key | `deepseek-flash` |
-| Gemini (Google) | a Google AI Studio API key | `gemini-2.5-flash` |
-| Groq | a Groq API key | `openai/gpt-oss-120b` |
-| Kimi (Moonshot AI) | a Moonshot AI API key | `kimi-k3.1-pro` |
-| OpenAI (ChatGPT) | an OpenAI API key | `gpt-5-mini` |
-| OpenRouter | an OpenRouter API key (one key for Kimi, Qwen, DeepSeek, Llama and more) | `moonshotai/kimi-k3.1-pro` |
-| Qwen (Alibaba Cloud Model Studio) | a Model Studio API key for the international region | `qwen3.7-plus` |
-
-At the end Ember asks whether to remember the choice, and separately whether to save the API key. Both default to no; the answer you gave stays visible on the next screen (`Save the key? answered n`). A yes writes them to `agent/.env`, which stays on your computer and is never committed. Run `scripts\Ember-Terminal.cmd --setup` (or `npm run dev -- --setup`), or type `/model` in the agent, to choose again.
-
-Inside the agent:
+Ember works on the files of its workspace, the `agent` folder; start it with `--cwd <full path>` to work on another folder.
 
 | Command | What it does |
 |---|---|
@@ -151,6 +127,7 @@ What this shows:
 
 | Document | What it covers |
 |---|---|
+| [docs/SETUP.md](docs/SETUP.md) | Step-by-step setup on Windows, macOS and Linux, API keys, an example of every command, updating, uninstalling, troubleshooting |
 | [docs/MODELS.md](docs/MODELS.md) | Sizes, base models, memory to run and to train, how setup recommends a size, Quick and Deep mode, using other models |
 | [docs/TRAINING.md](docs/TRAINING.md) | How Ember is trained: the corpus, continued pre-training, fine-tuning, packaging, the commands |
 | [docs/EVALUATION.md](docs/EVALUATION.md) | The test sets, the metrics, the scoring command and every measured result |
@@ -170,7 +147,7 @@ What this shows:
 ```
 agent/   TypeScript terminal agent (setup, /check, /review, /scan, providers, tools) and Claude-format proxies
 llm/     Python: data converters, corpus, pre-training, fine-tuning, packaging, scoring, retrieval, a tiny GPT
-docs/    models, training, evaluation, data register, PC build guide
+docs/    setup guide, models, training, evaluation, data register, PC build guide
 results/ every scoring run, the laptop training logs and the corpus leak check (the record behind the scores)
 pc/      one-click Windows build scripts (NVIDIA GPU)
 scripts/ start the terminal agent: Ember-Terminal.cmd (Windows, one double-click), ember-terminal.sh (macOS/Linux)
