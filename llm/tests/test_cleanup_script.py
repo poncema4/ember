@@ -25,7 +25,9 @@ def _sandbox(tmp_path: Path) -> dict:
              "home/.cache/huggingface/hub/models--Qwen--Qwen3.5-2B/w",
              "home/.cache/huggingface/hub/kernels--kernels-community--fla/k",
              "home/.cache/huggingface/hub/models--someone--else/w", "home/Downloads/ember-main (1).zip",
-             "home/Downloads/ember-main.zip", "home/Downloads/other.zip"]
+             "home/Downloads/ember-main.zip", "home/Downloads/other.zip",
+             "home/.cache/huggingface/xet/chunk-cache/c1", "home/.cache/huggingface/hub/.locks/models--Qwen--Qwen3.5-2B/l",
+             "temp/torchinductor_Owner/k.py", "temp/WinGet/installer.exe", "temp/keep-me.txt"]
     for f in files:
         p = tmp_path / f
         p.parent.mkdir(parents=True, exist_ok=True)
@@ -38,7 +40,10 @@ def _sandbox(tmp_path: Path) -> dict:
         'if "%1"=="list" (echo NAME ID SIZE MODIFIED& echo ember-pro:latest a 1 GB now& echo qwen3.5:2b b 2 GB now& echo nomic-embed-text:latest c 1 GB now& echo qwen3.5:27b d 9 GB now& echo emberx:latest e 1 GB now)\r\n',
         encoding="ascii")
     (bin_dir / "gh.cmd").write_text('@echo off\r\necho gh %*>>"%~dp0calls.log"\r\necho ember-20261221\r\n', encoding="ascii")
-    env = {**os.environ, "LOCALAPPDATA": str(tmp_path / "lad"), "USERPROFILE": str(tmp_path / "home")}
+    # TEMP too: the script clears PyTorch and winget scratch in Temp, so a test must never see the real one.
+    (tmp_path / "temp").mkdir(exist_ok=True)
+    env = {**os.environ, "LOCALAPPDATA": str(tmp_path / "lad"), "USERPROFILE": str(tmp_path / "home"),
+           "TEMP": str(tmp_path / "temp"), "TMP": str(tmp_path / "temp")}
     return {"repo": repo, "bin": bin_dir, "log": log, "env": env, "tmp": tmp_path}
 
 
@@ -63,6 +68,11 @@ def test_one_answer_removes_everything_but_unrelated_caches(tmp_path):
     assert (sb["repo"] / "pc" / "Clean-Up.ps1").exists()
     assert not (tmp_path / "home/Downloads/ember-main.zip").exists() and not (tmp_path / "home/Downloads/ember-main (1).zip").exists()
     assert (tmp_path / "home/Downloads/other.zip").exists()
+    for gone in ("home/.cache/huggingface/xet", "home/.cache/huggingface/hub/.locks/models--Qwen--Qwen3.5-2B",
+                 "temp/torchinductor_Owner", "temp/WinGet"):
+        assert not (tmp_path / gone).exists(), gone
+    assert (tmp_path / "temp/keep-me.txt").exists()
+    assert (tmp_path / "home/.cache/huggingface/hub/models--someone--else/w").exists(), "other HF models stay"
     assert (sb["repo"] / "llm" / "ember" / "keep.py").exists(), "source code is never removed"
     calls = sb["log"].read_text()
     assert "ollama rm ember-pro:latest" in calls and "ollama rm qwen3.5:2b" in calls
@@ -122,3 +132,38 @@ def test_can_delete_its_own_folder_after_closing(tmp_path):
             break
         time.sleep(0.5)
     assert not sb["repo"].exists()
+
+
+def _nested(tmp_path: Path, extra_in_outer: bool) -> tuple[dict, Path, Path]:
+    sb = _sandbox(tmp_path)
+    outer = tmp_path / "ember-main"
+    inner = outer / "ember-main"
+    (inner / "pc").mkdir(parents=True)
+    for f in ("Clean-Up.ps1", "Clean-Up-Everything.cmd"):
+        shutil.copy(PC / f, inner / "pc" / f)
+    if extra_in_outer:
+        (outer / "my-notes.txt").write_text("keep", encoding="utf-8")
+    sb["repo"] = inner
+    return sb, outer, inner
+
+
+def _wait_gone(p: Path) -> bool:
+    import time
+    for _ in range(40):
+        if not p.exists():
+            return True
+        time.sleep(0.5)
+    return False
+
+
+def test_deleting_the_folder_also_removes_the_empty_outer_zip_folder(tmp_path):
+    sb, outer, inner = _nested(tmp_path, extra_in_outer=False)
+    _run(sb, "y\ny\n\n")  # free it all, delete the folder too
+    assert _wait_gone(inner) and _wait_gone(outer)
+
+
+def test_the_outer_folder_stays_when_it_holds_anything_else(tmp_path):
+    sb, outer, inner = _nested(tmp_path, extra_in_outer=True)
+    _run(sb, "y\ny\n\n")
+    assert _wait_gone(inner)
+    assert (outer / "my-notes.txt").exists()

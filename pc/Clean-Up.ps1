@@ -49,12 +49,27 @@ $Data = Join-Path $Repo 'data'
 $Venvs = @((Join-Path $Repo '.venv-pc'), (Join-Path $Repo 'llm\.venv'), (Join-Path $Repo 'agent\node_modules'))
 $PipCache = Join-Path $env:LOCALAPPDATA 'pip\Cache'
 $EmberLocal = Join-Path $env:LOCALAPPDATA 'ember'
-$HfHub = Join-Path $env:USERPROFILE '.cache\huggingface\hub'
-$HfEntries = @()
+$HfRoot = Join-Path $env:USERPROFILE '.cache\huggingface'
+$HfHub = Join-Path $HfRoot 'hub'
+# Every download cache an Ember build fills, and only those: pip's cache, the Hugging Face entries of the Qwen3.5
+# base models and the hub kernels (with their lock folders), Hugging Face's Xet chunk cache that the base model
+# downloads go through, PyTorch's compile scratch in Temp, and winget's installer downloads from the tool installs.
+$CacheDirs = @($PipCache)
 if (Test-Path -LiteralPath $HfHub) {
-    # Only what an Ember build downloads: the Qwen3.5 base models and hub kernels transformers fetched.
-    $HfEntries = @(Get-ChildItem -LiteralPath $HfHub -Directory -ErrorAction SilentlyContinue |
-        Where-Object { $_.Name -like 'models--Qwen--Qwen3.5-*' -or $_.Name -like 'kernels--kernels-community--*' })
+    $CacheDirs += @(Get-ChildItem -LiteralPath $HfHub -Directory -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -like 'models--Qwen--Qwen3.5-*' -or $_.Name -like 'kernels--kernels-community--*' } |
+        ForEach-Object { $_.FullName })
+    $locks = Join-Path $HfHub '.locks'
+    if (Test-Path -LiteralPath $locks) {
+        $CacheDirs += @(Get-ChildItem -LiteralPath $locks -Directory -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -like 'models--Qwen--Qwen3.5-*' -or $_.Name -like 'kernels--kernels-community--*' } |
+            ForEach-Object { $_.FullName })
+    }
+}
+$CacheDirs += (Join-Path $HfRoot 'xet')
+if ($env:TEMP) {
+    $CacheDirs += @(Get-ChildItem -LiteralPath $env:TEMP -Directory -Filter 'torchinductor_*' -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
+    $CacheDirs += (Join-Path $env:TEMP 'WinGet')
 }
 
 Say ''
@@ -72,8 +87,8 @@ $sizeModels = (Size-Bytes $Models) + (Size-Bytes $Output)
 $sizeData = Size-Bytes $Data
 $sizeVenv = [double]0
 foreach ($v in $Venvs) { $sizeVenv += Size-Bytes $v }
-$sizeCache = [double](Size-Bytes $PipCache)
-foreach ($d in $HfEntries) { $sizeCache += Size-Bytes $d.FullName }
+$sizeCache = [double]0
+foreach ($d in $CacheDirs) { $sizeCache += Size-Bytes $d }
 Say ('  Models and training files:  {0}' -f (GB $sizeModels))
 Say ('  Training data:              {0}' -f (GB $sizeData))
 Say ('  Python packages:            {0}' -f (GB $sizeVenv))
@@ -129,8 +144,7 @@ if ($BetweenSizes) {
     if (-not (Ask-YesNo ('Free about {0} now?' -f (GB $freed)))) { Say 'Nothing removed.'; Wait-Close; exit 0 }
     Remove-Folder $Models
     Remove-Folder $Output
-    Remove-Folder $PipCache
-    foreach ($d in $HfEntries) { Remove-Folder $d.FullName }
+    foreach ($d in $CacheDirs) { Remove-Folder $d }
     foreach ($m in $ollamaModels) { & $OllamaCmd rm $m | Out-Null; Say "  removed Ollama model $m" }
     Say ''
     Say ('Done: about {0} freed. Start the next size when you are ready.' -f (GB $freed))
@@ -148,9 +162,14 @@ Remove-Folder $Models
 Remove-Folder $Output
 Remove-Folder $Data
 foreach ($v in $Venvs) { Remove-Folder $v }
-Remove-Folder $PipCache
 Remove-Folder $EmberLocal
-foreach ($d in $HfEntries) { Remove-Folder $d.FullName }
+foreach ($d in $CacheDirs) { Remove-Folder $d }
+# Hugging Face folders left empty by the above (nothing else used them).
+foreach ($d in @($HfHub, $HfRoot)) {
+    if ((Test-Path -LiteralPath $d) -and -not @(Get-ChildItem -LiteralPath $d -Force -Recurse -File -ErrorAction SilentlyContinue)) {
+        Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
 foreach ($m in $ollamaModels) { & $OllamaCmd rm $m | Out-Null; Say "  removed Ollama model $m" }
 # The downloaded ZIPs of this repository (ember-main.zip, ember-main (1).zip, ...) in the Downloads folder.
 $Downloads = Join-Path $env:USERPROFILE 'Downloads'
@@ -169,7 +188,11 @@ if (Ask-YesNo 'Delete that folder too?') {
     # after this window closes.
     $target = (Resolve-Path -LiteralPath $Repo).Path
     Set-Location -LiteralPath $env:TEMP
+    # The ZIP extracts into an outer folder of the same name (Downloads\ember-main\ember-main); a plain rmdir of
+    # the parent only succeeds when it is empty, so nothing else in it is ever removed.
+    $parent = Split-Path -Parent $target
     $loop = "for /l %i in (1,1,30) do @(ping -n 3 127.0.0.1 >nul & if exist `"$target`" rmdir /s /q `"$target`")"
+    if ((Split-Path -Leaf $parent) -like 'ember*') { $loop += " & rmdir `"$parent`" 2>nul" }
     Start-Process -FilePath 'cmd.exe' -ArgumentList '/c', $loop -WorkingDirectory $env:TEMP -WindowStyle Hidden
     Say 'The folder is deleted a few seconds after this window closes.'
 }
