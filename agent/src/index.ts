@@ -1,3 +1,4 @@
+import { existsSync, statSync } from "node:fs";
 import path from "node:path";
 
 import pc from "picocolors";
@@ -17,7 +18,7 @@ type ParsedArgs = {
 };
 
 function printHelp(): void {
-  process.stdout.write(`MyClaudeCode\n\n`);
+  process.stdout.write(`Ember agent\n\n`);
   process.stdout.write(`Usage:\n`);
   process.stdout.write(`  npm run dev\n`);
   process.stdout.write(`  npm run dev -- "summarize this project"\n`);
@@ -60,14 +61,18 @@ function parseArgs(argv: string[]): ParsedArgs {
     }
     if (arg === "--cwd") {
       cwd = path.resolve(argv[i + 1] ?? cwd);
+      if (!existsSync(cwd) || !statSync(cwd).isDirectory()) {
+        throw new Error(`--cwd folder does not exist: ${cwd}`);
+      }
       i += 1;
       continue;
     }
     if (arg === "--provider") {
       const next = argv[i + 1];
-      if (next === "anthropic" || next === "gemini") {
-        provider = next;
+      if (next !== "anthropic" && next !== "gemini") {
+        throw new Error(`--provider must be "anthropic" or "gemini" (got ${JSON.stringify(next ?? "")})`);
       }
+      provider = next;
       i += 1;
       continue;
     }
