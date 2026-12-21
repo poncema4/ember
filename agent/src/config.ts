@@ -4,7 +4,10 @@ import type { ProviderName } from "./providers.js";
 
 loadEnv({ quiet: true });
 
-export const PROVIDERS = ["local", "anthropic", "gemini"] as const;
+export const PROVIDERS = ["local", "openai", "anthropic", "gemini"] as const;
+
+const OPENAI_DEFAULT_BASE_URL = "https://api.openai.com/v1";
+const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
 const providerSchema = z.enum(PROVIDERS);
 
 // Ember is local-first: by default it runs on a model served by Ollama on this machine,
@@ -17,6 +20,11 @@ const envSchema = z.object({
   ANTHROPIC_MODEL: z.string().min(1).default("claude-sonnet-4-20250514"),
   GEMINI_API_KEY: z.string().optional(),
   GEMINI_MODEL: z.string().min(1).default("gemini-2.5-flash"),
+  // OPENAI_BASE_URL is validated only when the openai provider is chosen (see loadConfig), so a
+  // stray value there never blocks the local default.
+  OPENAI_API_KEY: z.string().optional(),
+  OPENAI_BASE_URL: z.string().optional(),
+  OPENAI_MODEL: z.string().min(1).default("gpt-5-mini"),
 });
 
 export type AppConfig = {
@@ -46,6 +54,28 @@ export function loadConfig(
       model: overrides?.model ?? d.EMBER_MODEL,
       baseURL: d.OLLAMA_BASE_URL.replace(/\/+$/, ""),
     };
+  }
+
+  if (provider === "openai") {
+    const rawBase = d.OPENAI_BASE_URL?.trim() || OPENAI_DEFAULT_BASE_URL;
+    let url: URL;
+    try {
+      url = new URL(rawBase);
+    } catch {
+      throw new Error(`OPENAI_BASE_URL must be a URL like ${OPENAI_DEFAULT_BASE_URL} (got ${JSON.stringify(rawBase)})`);
+    }
+    if (url.protocol !== "http:" && url.protocol !== "https:") {
+      throw new Error(`OPENAI_BASE_URL must start with http:// or https:// (got ${JSON.stringify(rawBase)})`);
+    }
+    const baseURL = rawBase.replace(/\/+$/, "");
+    // A local server (LM Studio, vLLM, Ollama /v1) usually needs no key; send a placeholder.
+    const apiKey = d.OPENAI_API_KEY?.trim() || (LOCAL_HOSTS.has(url.hostname) ? "local" : "");
+    if (!apiKey) {
+      throw new Error(
+        "OPENAI_API_KEY is required for --provider openai (not needed when OPENAI_BASE_URL points at localhost or 127.0.0.1)",
+      );
+    }
+    return { provider, apiKey, model: overrides?.model ?? d.OPENAI_MODEL, baseURL };
   }
 
   if (provider === "gemini") {

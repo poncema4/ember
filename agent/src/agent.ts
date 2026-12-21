@@ -1,4 +1,4 @@
-import { AnthropicProvider, GeminiProvider, type LlmProvider, type ProviderName } from "./providers.js";
+import { AnthropicProvider, GeminiProvider, OpenAIProvider, type LlmProvider, type ProviderName } from "./providers.js";
 
 export type AgentTurnResult = {
   text: string;
@@ -13,6 +13,19 @@ export class CodingAgent {
         apiKey: args.apiKey,
         model: args.model,
         cwd: args.cwd,
+      });
+      return;
+    }
+
+    if (args.provider === "openai") {
+      if (!args.baseURL) {
+        throw new Error("baseURL is required for the openai provider");
+      }
+      this.provider = new OpenAIProvider({
+        apiKey: args.apiKey,
+        model: args.model,
+        cwd: args.cwd,
+        baseURL: args.baseURL,
       });
       return;
     }

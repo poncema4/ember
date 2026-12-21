@@ -17,5 +17,35 @@ test("EMBER_PROVIDER picks the provider; hosted providers need keys; .env.exampl
   assert.equal(loadConfig(undefined, { EMBER_PROVIDER: "local", ANTHROPIC_COMPAT_PROVIDER: "openai" }).provider, "local");
   assert.throws(() => loadConfig({ provider: "anthropic" }, {}), /ANTHROPIC_API_KEY/);
   assert.equal(loadConfig({ provider: "gemini" }, { GEMINI_API_KEY: "k" }).model, "gemini-2.5-flash");
-  assert.throws(() => loadConfig(undefined, { EMBER_PROVIDER: "openai" }), /EMBER_PROVIDER/);
+  assert.throws(() => loadConfig(undefined, { EMBER_PROVIDER: "bogus" }), /EMBER_PROVIDER/);
+});
+
+test("openai provider: defaults, missing key, localhost placeholder key, bad URL", () => {
+  const c = loadConfig({ provider: "openai" }, { OPENAI_API_KEY: "sk-test" });
+  assert.equal(c.provider, "openai");
+  assert.equal(c.model, "gpt-5-mini");
+  assert.equal(c.baseURL, "https://api.openai.com/v1");
+  assert.equal(c.apiKey, "sk-test");
+  assert.equal(loadConfig(undefined, { EMBER_PROVIDER: "openai", OPENAI_API_KEY: "k", OPENAI_MODEL: "m" }).model, "m");
+  assert.equal(
+    loadConfig({ provider: "openai" }, { OPENAI_API_KEY: "k", OPENAI_BASE_URL: "https://openrouter.ai/api/v1//" }).baseURL,
+    "https://openrouter.ai/api/v1",
+  );
+
+  assert.throws(() => loadConfig({ provider: "openai" }, {}), /OPENAI_API_KEY is required/);
+  assert.throws(
+    () => loadConfig({ provider: "openai" }, { OPENAI_BASE_URL: "https://api.groq.com/openai/v1" }),
+    /OPENAI_API_KEY is required/,
+  );
+
+  for (const base of ["http://localhost:1234/v1", "http://127.0.0.1:11434/v1/"]) {
+    const local = loadConfig({ provider: "openai" }, { OPENAI_BASE_URL: base });
+    assert.ok(local.apiKey.length > 0, base);
+    assert.equal(local.baseURL, base.replace(/\/+$/, ""));
+  }
+
+  assert.throws(() => loadConfig({ provider: "openai" }, { OPENAI_API_KEY: "k", OPENAI_BASE_URL: "not a url" }), /OPENAI_BASE_URL/);
+  assert.throws(() => loadConfig({ provider: "openai" }, { OPENAI_API_KEY: "k", OPENAI_BASE_URL: "ftp://x/v1" }), /OPENAI_BASE_URL/);
+  // A bad OPENAI_BASE_URL does not break the local default.
+  assert.equal(loadConfig(undefined, { OPENAI_BASE_URL: "not a url" }).provider, "local");
 });
