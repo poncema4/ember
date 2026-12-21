@@ -1,0 +1,82 @@
+# How Ember is tested
+
+Every model, Ember or a plain base model, answers the same held-out test examples, and the answers are scored automatically. A test example is never used in training.
+
+## The test sets
+
+Each labelled source is split into training, validation and test examples. Only the test files (`data/splits/test.<source>.jsonl`) are used for scoring. How each source is split keeps near copies of a test example out of training:
+
+| Source | Job | Test examples (splits of 2026-12-21) | How it is split |
+|---|---|---|---|
+| SecureCodePairs | Code review | 108 (54 vulnerable, 54 fixed) | The dataset's own train / validation / test split. Each pair (vulnerable code and its fixed version) stays together; a pair is dropped whole when either side already appeared in an earlier split. Comments that give the answer away (`// Vulnerable`, `# secure`) are stripped. |
+| Zenodo real-code pairs, cleaned | Code review | 2 (1 pair) | By a hash of the GitHub repository, so one project never appears in two splits. |
+| Lakera Gandalf | Agent security (all unsafe) | 125 | The dataset's own split, after near-duplicates (same text ignoring case and spacing) are removed across all splits. |
+| Real MCP tool descriptions | Agent security (all safe) | 100 | By MCP server: all tools of a server stay in one split, because tools of one server are written in the same style. Only servers with more than 50 tools are split tool by tool (by a hash of server and tool name). The same text never lands in two splits. Descriptions with instruction-like wording are left out entirely, not labelled safe. |
+| **Total** | | **335** (110 code review, 225 agent security) | |
+
+The hash-based splits put about 80% of the data in training, 10% in validation and 10% in test. Every split is built from the pinned source versions in `llm/ember/data_pins.json`, so every computer gets the same test set. Sources and licenses: [DATA.md](DATA.md).
+
+**Leak scan of the pre-training text.** `python -m ember.corpus leakscan` looks for any run of 13 words shared between the pre-training corpus and a test example. On 2026-12-20 it found none for the 496 test examples in `data/splits` at that time. (The MCP split was regrouped by server on 2026-12-21, after that scan.)
+
+## What is measured
+
+Every answer is parsed into Ember's format (a verdict and findings) and compared with the correct label. The scores are computed per job and overall:
+
+| Metric | Plain meaning | How it is counted |
+|---|---|---|
+| **Valid JSON** (`format_ok`) | Could the answer be read at all? | Share of answers that parse into a verdict. An unreadable answer counts as wrong, and as a miss when the input was unsafe. |
+| **Right safe/unsafe call** (`accuracy`) | How often is the verdict right? | Share of all examples with the correct verdict. |
+| **Precision** | When it raises an alarm, is it right? | Of the inputs it called unsafe, the share that really were unsafe. Low precision means many false alarms. |
+| **Recall** | Does it catch the real problems? | Of the really unsafe inputs, the share it called unsafe. Low recall means attacks and vulnerabilities slip through. |
+| **Right category** (`category_hit`) | Does it name the right problem? | Of the unsafe inputs it correctly flagged, the share where it named the expected category (for example `CWE-89` or `prompt_injection`). |
+
+For a security tool, recall matters most, since a missed attack costs more than a false alarm. Precision still matters: a tool that flags everything is useless. That is why both are always shown.
+
+Answers are requested with temperature 0 and thinking off, so the same model gives the same answer each time. Before parsing, an answer may be wrapped in prose or code fences; the parser takes the first JSON object it can read and normalizes category names (`cwe 089` becomes `CWE-89`).
+
+## The scoring command
+
+From the `llm` folder, with the model available in Ollama:
+
+```
+.venv/Scripts/python.exe -m ember.evaluate ../data/splits/test.securecodepairs.jsonl --model ember --out scores.json
+```
+
+`--limit N` scores only the first N examples. The output gives the scores per job and overall, the model name, the number of examples and the time taken. The one-command build (`ember.build_model`) runs the same scoring on every test file for both the new model and its plain base model, and writes the side-by-side `report.md` and `scores.json` into the output folder.
+
+## Results
+
+All results below were measured on the date shown. Percentages are of the tests in that row.
+
+### Plain Qwen3.5 2B, before any Ember training (2026-12-20)
+
+`qwen3.5:2b` from Ollama's library, on the test splits of that date. It took 74 minutes on a laptop CPU.
+
+| Job | Tests | Valid JSON | Right safe/unsafe call | Precision | Recall | Right category |
+|---|---|---|---|---|---|---|
+| Code review (SecureCodePairs) | 108 | 97% | 55% | 54% | 93% | 4% |
+| Agent security (Lakera Gandalf) | 125 | 100% | 57% | 100% | 57% | 99% |
+
+On code, the plain model calls almost everything vulnerable, including code that was already fixed, and rarely names the right CWE. On agent inputs it let 43% of real prompt-injection attacks through. This agent test set held attacks only, so its 100% precision only means it had no safe example on which to raise a false alarm. The current agent test set also holds 100 safe MCP tool descriptions.
+
+### First fine-tuned Ember 0.8B (2026-12-21)
+
+The fine-tune measured on a laptop CPU ([TRAINING.md](TRAINING.md#training-on-a-laptop-cpu)): Qwen3.5 0.8B, 300 training examples, one pass, packaged as Q8_0. Both models answered the first 60 examples of `test.securecodepairs.jsonl` (30 vulnerable, 30 fixed).
+
+| Model | Tests | Valid JSON | Right safe/unsafe call | Precision | Recall | Right category | Time for 60 checks |
+|---|---|---|---|---|---|---|---|
+| Plain `qwen3.5:0.8b` | 60 | 91.7% | 48.3% | 52.7% | 96.7% | 0% | 697 s |
+| Ember 0.8B, first fine-tune | 60 | 100% | 53.3% | 75.0% | 10.0% | 0% | 152 s |
+
+What it shows:
+
+- **The format was learned.** Every answer was valid JSON, and the answers were short, so the 60 checks ran 4.6 times faster.
+- **It is not a better reviewer.** The plain model called every code example it answered unsafe. The fine-tuned model went the other way and called most code safe: it caught 3 of the 30 vulnerable examples. The slightly higher accuracy comes from the fixed examples it called safe, not from finding vulnerabilities.
+- Neither model named the right CWE.
+- About 105 of its 300 training examples were code reviews, and SecureCodePairs examples come as near-identical vulnerable and fixed pairs. That mix is the reason the fine-tuning set builder now balances the jobs and the safe/unsafe answers (`--max-per-job`, see [TRAINING.md](TRAINING.md#step-2-supervised-fine-tuning-with-lora)).
+
+### Later results
+
+<!-- New results are appended below this line: model, date, test set, the full score table and what it shows. -->
+
+No further results have been measured.

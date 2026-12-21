@@ -1,10 +1,10 @@
 # Building Ember on a Windows PC with an NVIDIA GPU
 
-One double-click builds a complete Ember model on a gaming PC: it downloads the data and the base model, trains, packages the model for Ollama, scores it against the plain base model and puts the result in the `output` folder inside the repo folder. It can then upload the model to GitHub so a laptop can download and use it.
+One double-click builds a complete Ember model on a gaming PC: it downloads the data and the base model, trains, packages the model for Ollama, scores it against the plain base model and puts the result in the `output` folder inside the repo folder. It can then upload the model to this repository's GitHub Releases, so another computer can download and use it.
 
 ## What you need
 
-- Windows 10 or 11 with an NVIDIA graphics card (8 GB or more; 12 GB or more for Ember Pro and Ember Max) and a current NVIDIA driver from https://www.nvidia.com/Download/index.aspx
+- Windows 10 or 11 with an NVIDIA graphics card (6 GB or more for Ember Mini, 8 GB for Ember and Ember Pro, 12 GB for Ember Max; Ember Pro trains with a 4-bit base on a card under 12 GB) and a current NVIDIA driver from https://www.nvidia.com/Download/index.aspx
 - Python 3.12 or 3.13. The 3.12 installer: https://www.python.org/ftp/python/3.12.10/python-3.12.10-amd64.exe (python.org has no newer 3.12 Windows installer), or the latest 3.13 from https://www.python.org/downloads/windows/. In the installer, tick "Add python.exe to PATH".
 - git from https://git-scm.com/download/win (the default options are fine)
 - The GitHub CLI from https://cli.github.com/ and a free GitHub account, signed in. This is required: part of the training data (real MCP tool descriptions) is read through it. The script checks it before anything else and offers to sign in in the browser.
@@ -116,9 +116,9 @@ Working files stay in the repo folder: the data in `data\`, the downloaded base 
 
 ## How the scores are made
 
-Ember and the plain base model from Ollama's library (for example `qwen3.5:4b` for Ember Pro) answer the same held-out test examples, which are never used in training: every `data\splits\test.<source>.jsonl` file, both jobs. The report shows, for each job, valid JSON, the right safe/unsafe call, recall, precision and the right category, for both models side by side, and says plainly whether the new model scores better on the overall safe/unsafe call. A new model replaces the old one only when it does.
+Ember and the plain base model from Ollama's library (for example `qwen3.5:4b` for Ember Pro) answer the same held-out test examples, which are never used in training: every `data\splits\test.<source>.jsonl` file, both jobs. The report shows, for each job, valid JSON, the right safe/unsafe call, recall, precision and the right category, for both models side by side, and says plainly whether the new model makes the right safe/unsafe call more often than the plain base model. What the scores mean: [EVALUATION.md](EVALUATION.md).
 
-The labelled data sources are pinned to exact versions (`llm/ember/data_pins.json`), so the PC rebuilds the same splits as the laptop. To be certain the test set is identical, copy the laptop's `data\splits` folder into the PC's `data\` folder before the first build; the build then uses it as it is.
+The labelled data sources are pinned to exact versions (`llm/ember/data_pins.json`), so every computer rebuilds the same splits. To be certain the test set is identical to another computer's, copy its `data\splits` folder into the PC's `data\` folder before the first build; the build then uses it as it is.
 
 ## Uploading to GitHub Releases
 
@@ -127,12 +127,12 @@ When the build is done the script says that the repository is public, so an uplo
 - If you are not signed in to GitHub yet, the GitHub CLI opens the browser to sign in. Nothing is stored in the scripts.
 - GitHub release files must be under 2 GB, so a larger model is cut into parts (`.part001`, `.part002`, ...). A `manifest.json` lists the SHA-256 checksum of every part and of the whole file.
 - The release is named after the model and the date, for example `ember-pro-20261222`, and carries the parts, the manifest, the Modelfile, the report and the scores.
-- A new release is first created as a draft. Once every file is up, the script checks each file's size on GitHub and only then publishes the release, so the laptop never sees a half-uploaded model.
+- A new release is first created as a draft. Once every file is up, the script checks each file's size on GitHub and only then publishes the release, so another computer never sees a half-uploaded model.
 - Running it again on the same day replaces the files of that release and checks them again; the build itself is not repeated. A rerun only to upload does not need the free disk space again.
 
-## Getting the model onto the laptop
+## Getting the model onto another computer
 
-From the `llm` folder on the laptop:
+From the `llm` folder on the other computer (with the Python setup from [llm/README.md](../llm/README.md#setup)):
 
 ```
 .venv\Scripts\python.exe -m ember.fetch_release --size pro
@@ -144,7 +144,7 @@ The Ember agent then lists `ember-pro` as installed (`npm run dev -- --setup`, o
 
 ## When something goes wrong
 
-Every stop prints a plain message saying what to do (a network problem says so; run the same file again to resume), and the full log, including technical details, is in `output\<size>uild.log`. The common ones:
+Every stop prints a plain message saying what to do (a network problem says so; run the same file again to resume), and the full log, including technical details, is in `output\<size>\build.log`. The common ones:
 
 | Message | What to do |
 |---|---|
