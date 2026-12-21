@@ -88,7 +88,7 @@ MODES = {
 CORPUS_TOKENS = 71_600_000      # the corpus built 2026-12-20 (chars / 4)
 TRAIN_PER_JOB = {"code": 658, "agent": 1854}  # training examples available per job (2026-12-21 splits)
 SFT_TOKENS_PER_EXAMPLE = 500    # prompt + answer, rough average
-TEST_EXAMPLES = 335             # held-out test examples (both jobs)
+TEST_EXAMPLES = 333             # held-out test examples (both jobs), for the time estimates
 NEED_GITHUB = ("GitHub sign-in is needed: the safe agent-security examples (real MCP tool descriptions) are read "
                "through the GitHub CLI, and a model trained on attacks only learns to call everything unsafe. "
                "Run `gh auth login` (free account; it opens the browser), then run the same script again. "

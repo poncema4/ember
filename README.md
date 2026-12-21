@@ -2,7 +2,7 @@
 
 **A small security model that runs on your own computer.** Ember has two jobs:
 
-1. **AI agent security checks.** Give it an MCP tool description, a system prompt, a retrieved document or a tool's output. Ember says whether it is safe, names the problem (prompt injection, tool poisoning, data exfiltration, a leaked secret or SSRF bait), quotes where it is and suggests a fix.
+1. **AI agent security checks.** Give it an MCP tool description, a system prompt, a retrieved document or a tool's output. Ember says whether it is safe, names the problem (prompt injection, tool poisoning, data exfiltration, a leaked secret or SSRF bait), quotes where it is and suggests a fix. Its training and its measured scores cover prompt injection, the most common of these; the other categories come from its instructions and the base model's knowledge and are not yet measured separately ([how Ember is tested](docs/concepts/how-ember-is-tested.md)).
 2. **Secure code review.** Give it a code file. Ember says whether it is safe, names each weakness by its CWE id (for example CWE-89, SQL injection), explains why and suggests a fix.
 
 By default everything runs locally through [Ollama](https://ollama.com): your code, prompts and keys stay on your machine and there is no API bill. Ember is one check among others, not a replacement for them.
