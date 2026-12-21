@@ -452,7 +452,12 @@ export type LocalModelOption = {
    * newest published one. Without a record nothing is compared and this stays unset.
    */
   update?: EmberRelease;
+  /** The entry setup starts on: the size recommended for this computer. */
+  recommended?: boolean;
 };
+
+/** The plain Qwen3.5 models Ember sizes are built from, smallest first (listed after the Ember sizes). */
+export const QWEN_BASES = ["qwen3.5:0.8b", "qwen3.5:2b", "qwen3.5:4b", "qwen3.5:9b"] as const;
 
 /** Installed release tag by Ember size, from releases.ts readInstalledRecord. */
 export type InstalledTags = ReadonlyMap<EmberModel, string>;
@@ -548,19 +553,42 @@ export function localModelOptions(
     if (update) option.update = update;
     options.push(option);
   };
-  if (recommended) {
-    const plan = planEmberSizes(recommended, installed, published);
-    if (plan.pick) add(plan.pick, `recommended for this computer, ${emberSize(plan.pick).params}`);
-    for (const s of EMBER_SIZES) if (!plan.comingSoon.includes(s.model)) add(s.model, `Ember ${s.params}`);
-    add(RECOMMENDED_LOCAL_MODEL, plan.pick ? "base model" : "recommended, base model");
+  // One fixed order, so the list reads the same on every computer: the Ember sizes smallest first
+  // (Mini, Ember, Pro, Max), then the plain Qwen3.5 base models, then any other installed model.
+  // The recommended entry is marked (and setup starts on it) instead of being moved to the top.
+  const addBases = (recommendBase: boolean) => {
+    // The default base (qwen3.5:2b) is always offered; the other sizes only when already installed.
+    for (const b of QWEN_BASES) {
+      if (b === RECOMMENDED_LOCAL_MODEL) {
+        add(b, recommendBase ? "recommended, base model" : "base model");
+        if (recommendBase) options[options.length - 1]!.recommended = true;
+      } else if (isModelInstalled(b, installed)) {
+        add(b, "base model");
+      }
+    }
+  };
+  const rest = () => {
     for (const m of installed) add(m.name, m.size ? formatBytes(m.size) : "");
     return options;
+  };
+  if (recommended) {
+    const plan = planEmberSizes(recommended, installed, published);
+    for (const s of EMBER_SIZES) {
+      if (plan.comingSoon.includes(s.model)) continue;
+      const pick = s.model === plan.pick;
+      add(s.model, pick ? `recommended for this computer, ${s.params}` : `Ember ${s.params}`);
+      if (pick) options[options.length - 1]!.recommended = true;
+    }
+    addBases(!plan.pick);
+    return rest();
   }
-  const emberInstalled = isModelInstalled("ember", installed);
-  if (emberInstalled) add("ember", "recommended, Ember's own model");
-  add(RECOMMENDED_LOCAL_MODEL, emberInstalled ? "base model" : "recommended");
-  for (const m of installed) add(m.name, m.size ? formatBytes(m.size) : "");
-  return options;
+  for (const s of EMBER_SIZES) {
+    if (!isModelInstalled(s.model, installed)) continue;
+    add(s.model, s.model === "ember" ? "recommended, Ember's own model" : `Ember ${s.params}`);
+    if (s.model === "ember") options[options.length - 1]!.recommended = true;
+  }
+  addBases(!options.some((o) => o.recommended));
+  return rest();
 }
 
 /** Download size of a published Ember size: the real size of its release files, else the estimate. */
