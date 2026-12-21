@@ -23,12 +23,14 @@ function printHelp(): void {
   process.stdout.write(`  npm run dev\n`);
   process.stdout.write(`  npm run dev -- "summarize this project"\n`);
   process.stdout.write(`  npm run dev -- --model qwen3.5:2b      (local Ollama, the default)\n`);
-  process.stdout.write(`  npm run dev -- --provider gemini --model gemini-2.5-flash\n\n`);
+  process.stdout.write(`  npm run dev -- --provider gemini --model gemini-2.5-flash\n`);
+  process.stdout.write(`  npm run dev -- --provider openai --model gpt-5-mini\n`);
+  process.stdout.write(`    (any OpenAI-compatible server: set OPENAI_BASE_URL, e.g. OpenRouter, Groq, LM Studio, vLLM)\n\n`);
   process.stdout.write(`Flags:\n`);
   process.stdout.write(`  --help   Show this help text\n`);
   process.stdout.write(`  --tools  List available local tools\n`);
   process.stdout.write(`  --cwd    Set the workspace root\n`);
-  process.stdout.write(`  --provider  local (default, Ollama on this machine), anthropic or gemini\n`);
+  process.stdout.write(`  --provider  local (default, Ollama on this machine), openai, anthropic or gemini\n`);
   process.stdout.write(`  --model  Override the model for the chosen provider\n`);
 }
 
@@ -119,6 +121,7 @@ async function main(): Promise<void> {
     model: config.model,
     cwd,
     ...(config.baseURL ? { baseURL: config.baseURL } : {}),
+    ...(config.reasoningEffort ? { reasoningEffort: config.reasoningEffort } : {}),
   });
 
   if (prompt) {

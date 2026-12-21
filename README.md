@@ -75,7 +75,22 @@ Inside the agent:
 | `/review <file>` | Secure code review of a file in the workspace, with CWE findings and fixes |
 | anything else | A normal conversation with tool use (read, search and edit files in the workspace) |
 
-Settings live in `agent/.env` (copy `.env.example`): `EMBER_MODEL` picks the local model (`qwen3.5:2b` today, `ember` once the fine-tuned model is packaged), and `EMBER_PROVIDER=anthropic` or `gemini` switches to a hosted model.
+Settings live in `agent/.env` (copy `.env.example`): `EMBER_MODEL` picks the local model (`qwen3.5:2b` today, `ember` once the fine-tuned model is packaged), and `EMBER_PROVIDER` switches to another provider (see below).
+
+### Use any model
+
+Ember runs locally by default, but the agent works with any model. Pick one with `EMBER_PROVIDER` in `agent/.env` or `--provider` on the command line:
+
+| Provider | `EMBER_PROVIDER` | Settings |
+|---|---|---|
+| Local Ollama (default, no key, nothing leaves the machine) | `local` | `EMBER_MODEL`, `OLLAMA_BASE_URL` |
+| OpenAI, or any OpenAI-compatible endpoint (OpenRouter, Groq, LM Studio, vLLM, Ollama `/v1`) | `openai` | `OPENAI_API_KEY`, `OPENAI_BASE_URL` (default `https://api.openai.com/v1`), `OPENAI_MODEL` (default `gpt-5-mini`). No key needed when the URL is `localhost` or `127.0.0.1` |
+| Anthropic | `anthropic` | `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL` |
+| Google Gemini | `gemini` | `GEMINI_API_KEY`, `GEMINI_MODEL` |
+
+Example: `npm run dev -- --provider openai --model gpt-5-mini`.
+
+Outputs from hosted models are never used as Ember training data.
 
 See [llm/README.md](llm/README.md) for training, datasets and evaluation commands.
 
