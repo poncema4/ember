@@ -125,6 +125,8 @@ What this shows:
 
 ## Documentation
 
+The full index is [docs/README.md](docs/README.md). New to Ember or to language models? Start with the concept pages: [what Ember is](docs/concepts/what-ember-is.md), [models and sizes](docs/concepts/models-and-sizes.md), [how it is trained](docs/concepts/how-ember-is-trained.md), [how it is tested](docs/concepts/how-ember-is-tested.md), [running it](docs/concepts/running-ember.md) and the [glossary](docs/concepts/glossary.md).
+
 | Document | What it covers |
 |---|---|
 | [docs/SETUP.md](docs/SETUP.md) | Step-by-step setup on Windows, macOS and Linux, API keys, an example of every command, updating, uninstalling, troubleshooting |
