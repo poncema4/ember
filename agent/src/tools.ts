@@ -1,10 +1,9 @@
-import { exec, execFile } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 
-const execAsync = promisify(exec);
 const execFileAsync = promisify(execFile);
 
 export type ToolDefinition = {
@@ -113,18 +112,92 @@ async function searchText(input: Record<string, unknown>, cwd: string): Promise<
   }
 }
 
+export const DEFAULT_SHELL_TIMEOUT_MS = 60_000;
+export const MAX_SHELL_OUTPUT_BYTES = 100 * 1024;
+
+/** EMBER_SHELL_TIMEOUT_MS (milliseconds), or 60 seconds. */
+export function shellTimeoutMs(env: NodeJS.ProcessEnv = process.env): number {
+  const n = Number(env.EMBER_SHELL_TIMEOUT_MS);
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : DEFAULT_SHELL_TIMEOUT_MS;
+}
+
+export type CommandResult = { output: string; exitCode: number | null; timedOut: boolean; truncated: boolean };
+
+/**
+ * Run a program with a time limit and an output cap. On timeout the whole process tree is
+ * stopped. Output past the cap is dropped (the run continues) and the result says so.
+ */
+export function runCommand(
+  file: string,
+  args: string[],
+  opts: { cwd: string; timeoutMs: number; maxOutputBytes: number },
+): Promise<CommandResult> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(file, args, { cwd: opts.cwd, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+    const chunks: Buffer[] = [];
+    let size = 0;
+    let truncated = false;
+    let timedOut = false;
+    const collect = (chunk: Buffer) => {
+      if (size >= opts.maxOutputBytes) {
+        truncated = true;
+        return;
+      }
+      const room = opts.maxOutputBytes - size;
+      if (chunk.length > room) truncated = true;
+      const part = chunk.subarray(0, room);
+      chunks.push(part);
+      size += part.length;
+    };
+    child.stdout.on("data", collect);
+    child.stderr.on("data", collect);
+    const timer = setTimeout(() => {
+      timedOut = true;
+      killTree(child.pid);
+      child.kill();
+    }, opts.timeoutMs);
+    child.on("error", (error) => {
+      clearTimeout(timer);
+      reject(error);
+    });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      resolve({ output: Buffer.concat(chunks).toString("utf8"), exitCode: code, timedOut, truncated });
+    });
+  });
+}
+
+function killTree(pid: number | undefined): void {
+  if (pid === undefined) return;
+  if (process.platform === "win32") {
+    try {
+      execFileSync("taskkill", ["/pid", String(pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
+    } catch {
+      // already gone
+    }
+  }
+}
+
 async function runShell(input: Record<string, unknown>, cwd: string): Promise<ToolResult> {
   if (typeof input.command !== "string" || input.command.length === 0) {
     throw new Error("command is required");
   }
-  const { stdout, stderr } = await execAsync(input.command, {
+  const timeoutMs = shellTimeoutMs();
+  const r = await runCommand("powershell.exe", ["-NoLogo", "-NonInteractive", "-Command", input.command], {
     cwd,
-    shell: "powershell.exe",
-    windowsHide: true,
-    maxBuffer: 1024 * 1024,
+    timeoutMs,
+    maxOutputBytes: MAX_SHELL_OUTPUT_BYTES,
   });
-  const content = [stdout.trim(), stderr.trim()].filter(Boolean).join("\n");
-  return { content: content || "(command produced no output)" };
+  return shellToolResult(r, timeoutMs);
+}
+
+export function shellToolResult(r: CommandResult, timeoutMs: number): ToolResult {
+  const notes: string[] = [];
+  if (r.truncated) notes.push(`[output cut at ${MAX_SHELL_OUTPUT_BYTES / 1024} KB]`);
+  if (r.timedOut) notes.push(`[command stopped after ${Math.round(timeoutMs / 1000)} s time limit]`);
+  else if (r.exitCode !== 0 && r.exitCode !== null) notes.push(`[exit code ${r.exitCode}]`);
+  const content = [r.output.trim(), ...notes].filter(Boolean).join("\n");
+  return { content: content || "(command produced no output)", ...(r.timedOut || (r.exitCode ?? 0) !== 0 ? { isError: true } : {}) };
 }
 
 export const toolDefinitions: ToolDefinition[] = [
@@ -151,7 +224,7 @@ export const toolDefinitions: ToolDefinition[] = [
   },
   {
     name: "write_file",
-    description: "Write a UTF-8 text file inside the workspace.",
+    description: "Write a UTF-8 text file inside the workspace. The user must approve each write first.",
     input_schema: {
       type: "object",
       properties: {
@@ -176,7 +249,7 @@ export const toolDefinitions: ToolDefinition[] = [
   {
     name: "run_shell",
     description:
-      "Run a PowerShell command in the current workspace and capture stdout and stderr. NOT sandboxed: the command runs with the user's full permissions.",
+      "Run a PowerShell command in the current workspace and capture stdout and stderr. NOT sandboxed: the command runs with the user's full permissions, so the user is shown the exact command and must approve it first (a denied call returns \"denied by user\"). Stopped after 60 seconds by default (EMBER_SHELL_TIMEOUT_MS); output is cut at 100 KB.",
     input_schema: {
       type: "object",
       properties: {
@@ -194,3 +267,75 @@ export const toolHandlers: Record<string, ToolHandler> = {
   search_text: searchText,
   run_shell: runShell,
 };
+
+// ---------------------------------------------------------------------------------------------
+// The confirmation gate
+// ---------------------------------------------------------------------------------------------
+
+/** Tools that change files or run programs. Every call needs a yes from the user. */
+export const SIDE_EFFECT_TOOLS: ReadonlySet<string> = new Set(["write_file", "run_shell"]);
+
+/** Tools that only read inside the workspace. These run without asking. */
+export const READ_ONLY_TOOLS: ReadonlySet<string> = new Set(["list_files", "read_file", "search_text"]);
+
+export function needsConfirmation(name: string): boolean {
+  // Anything not listed as read-only is gated, so a tool added later asks until proven harmless.
+  return !READ_ONLY_TOOLS.has(name);
+}
+
+/** Asks the user whether a tool call may run. Resolves true only for an explicit yes. */
+export type ConfirmTool = (name: string, input: Record<string, unknown>) => Promise<boolean>;
+
+export const DENIED_MESSAGE = "denied by user";
+
+/**
+ * Run one tool call through the gate. Read-only tools run right away; side-effecting ones run
+ * only when `confirm` says yes. With no `confirm` at all they are denied.
+ */
+export async function executeTool(
+  name: string,
+  input: Record<string, unknown>,
+  cwd: string,
+  confirm?: ConfirmTool,
+): Promise<ToolResult> {
+  const handler = toolHandlers[name];
+  if (!handler) {
+    return { isError: true, content: `Unknown tool: ${name}` };
+  }
+  if (needsConfirmation(name)) {
+    let allowed = false;
+    try {
+      allowed = confirm ? (await confirm(name, input)) === true : false;
+    } catch {
+      allowed = false;
+    }
+    if (!allowed) return { isError: true, content: DENIED_MESSAGE };
+  }
+  try {
+    return await handler(input, cwd);
+  } catch (error) {
+    return { isError: true, content: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+const PREVIEW_LINES = 8;
+const PREVIEW_CHARS = 600;
+
+/**
+ * What the user sees before approving a call: the exact command, or the target path plus the
+ * start of the new content. Plain text; the caller strips control characters before drawing it.
+ */
+export function describeToolCall(name: string, input: Record<string, unknown>): { title: string; body: string } {
+  if (name === "run_shell") {
+    return { title: "Run this PowerShell command?", body: String(input.command ?? "") };
+  }
+  if (name === "write_file") {
+    const content = typeof input.content === "string" ? input.content : "";
+    const lines = content.split(/\r?\n/);
+    let preview = lines.slice(0, PREVIEW_LINES).join("\n");
+    if (preview.length > PREVIEW_CHARS) preview = preview.slice(0, PREVIEW_CHARS);
+    const more = preview.length < content.length ? `\n... (${content.length} characters in total)` : "";
+    return { title: `Write the file ${String(input.path ?? "")}?`, body: `${preview}${more}` };
+  }
+  return { title: `Run the tool ${name}?`, body: JSON.stringify(input).slice(0, PREVIEW_CHARS) };
+}

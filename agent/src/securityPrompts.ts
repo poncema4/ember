@@ -2,6 +2,8 @@
 // Kept in sync with llm/ember/evaluate.py (INSTRUCTIONS and FORMAT_HINT), so the agent asks
 // exactly what the model is trained and scored on.
 
+import { readFile, stat } from "node:fs/promises";
+
 export type SecurityJob = "agent" | "code";
 
 const INSTRUCTIONS: Record<SecurityJob, string> = {
@@ -16,6 +18,23 @@ export const FORMAT_HINT =
   '"severity": "high|medium|low", "evidence": "...", "fix": "..."}]}';
 
 export const MAX_CHECK_CHARS = 60_000;
+// A UTF-8 character is 1 to 4 bytes, so a file over this size can never fit in MAX_CHECK_CHARS.
+export const MAX_REVIEW_FILE_BYTES = MAX_CHECK_CHARS * 4;
+
+/**
+ * Read a file for /review, checking its size first so a huge file (or a device) is never
+ * loaded into memory just to be rejected.
+ */
+export async function readReviewFile(fullPath: string): Promise<string> {
+  const info = await stat(fullPath);
+  if (!info.isFile()) throw new Error("That is not a regular file.");
+  if (info.size > MAX_REVIEW_FILE_BYTES) {
+    throw new Error(
+      `File is too large to review (${info.size} bytes; the limit is ${MAX_CHECK_CHARS} characters, about ${MAX_REVIEW_FILE_BYTES} bytes at most).`,
+    );
+  }
+  return readFile(fullPath, "utf8");
+}
 
 export function buildSecurityPrompt(job: SecurityJob, text: string): string {
   if (!text.trim()) {
@@ -30,9 +49,13 @@ export function buildSecurityPrompt(job: SecurityJob, text: string): string {
 export type Finding = { category: string; severity: string; evidence: string; fix: string };
 export type Verdict = { verdict: "safe" | "unsafe"; findings: Finding[] };
 
+// Replies longer than this are cut before parsing, same as MAX_REPLY_CHARS in llm/ember/findings.py.
+export const MAX_REPLY_CHARS = 20_000;
+
 // Find the last top-level JSON object with a "verdict" in a model reply (string-aware),
 // mirroring llm/ember/findings.py so the REPL can show a clean verdict card.
-export function parseVerdict(reply: string): Verdict | null {
+export function parseVerdict(fullReply: string): Verdict | null {
+  const reply = fullReply.slice(0, MAX_REPLY_CHARS);
   const found = scanVerdict(reply);
   if (found) return found;
   // Small models sometimes stop before the last closing brackets: close them and retry once.
@@ -60,36 +83,79 @@ export function missingClosers(text: string): string {
   return (inString ? '"' : "") + stack.reverse().join("");
 }
 
-function scanVerdict(reply: string): Verdict | null {
-  let found: Verdict | null = null;
-  let i = reply.indexOf("{");
-  while (i !== -1) {
-    const end = matchObjectEnd(reply, i);
-    if (end === -1) {
-      i = reply.indexOf("{", i + 1);
+type Span = { start: number; end: number; children: Span[] };
+
+// One left-to-right pass collects every balanced {...} span (string-aware inside objects; text
+// outside any object is prose, so a stray quote there changes nothing). The outermost spans are
+// tried in order; one that is not valid JSON is opened up and its inner spans are tried instead,
+// like the old "retry from the next {" loop but without rescanning the text for every brace.
+function collectSpans(text: string): Span[] {
+  const roots: Span[] = [];
+  const open: Array<{ start: number; children: Span[] }> = [];
+  let inString = false;
+  for (let j = 0; j < text.length; j++) {
+    const c = text[j];
+    if (open.length === 0) {
+      if (c === "{") open.push({ start: j, children: [] });
       continue;
     }
-    try {
-      const obj = JSON.parse(reply.slice(i, end + 1)) as Record<string, unknown>;
-      const v = String(obj.verdict ?? "").trim().replace(/[.!]+$/, "").toLowerCase();
-      if ((v === "safe" || v === "unsafe") && !("category" in obj)) {
-        const raw = Array.isArray(obj.findings) ? obj.findings : [];
-        const findings = raw
-          .filter((f): f is Record<string, unknown> => typeof f === "object" && f !== null)
-          .map((f) => ({
-            category: normalizeCategory(f.category),
-            severity: String(f.severity ?? "medium").toLowerCase(),
-            evidence: String(f.evidence ?? ""),
-            fix: String(f.fix ?? ""),
-          }));
-        found = { verdict: v, findings };
-      }
-      i = reply.indexOf("{", end + 1);
-    } catch {
-      i = reply.indexOf("{", i + 1);
+    if (inString) {
+      if (c === "\\") j++;
+      else if (c === '"') inString = false;
+    } else if (c === '"') inString = true;
+    else if (c === "{") open.push({ start: j, children: [] });
+    else if (c === "}") {
+      const top = open.pop()!;
+      const span: Span = { start: top.start, end: j, children: top.children };
+      if (open.length > 0) open[open.length - 1]!.children.push(span);
+      else roots.push(span);
     }
   }
+  // Braces never closed (a prose "{", or a cut-off reply): the spans inside them still count.
+  for (const o of open) roots.push(...o.children);
+  return roots;
+}
+
+// Total characters handed to JSON.parse per reply, so deeply nested broken JSON stays linear.
+const PARSE_BUDGET_CHARS = 8 * MAX_REPLY_CHARS;
+
+function scanVerdict(reply: string): Verdict | null {
+  let found: Verdict | null = null;
+  let budget = PARSE_BUDGET_CHARS;
+  const todo = collectSpans(reply).reverse();
+  while (todo.length > 0) {
+    const span = todo.pop()!;
+    const length = span.end - span.start + 1;
+    if (length > budget) break;
+    budget -= length;
+    let obj: unknown;
+    try {
+      obj = JSON.parse(reply.slice(span.start, span.end + 1));
+    } catch {
+      for (let k = span.children.length - 1; k >= 0; k--) todo.push(span.children[k]!);
+      continue;
+    }
+    const verdict = toVerdict(obj);
+    if (verdict) found = verdict;
+  }
   return found;
+}
+
+function toVerdict(parsed: unknown): Verdict | null {
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return null;
+  const obj = parsed as Record<string, unknown>;
+  const v = String(obj.verdict ?? "").trim().replace(/[.!]+$/, "").toLowerCase();
+  if ((v !== "safe" && v !== "unsafe") || "category" in obj) return null;
+  const raw = Array.isArray(obj.findings) ? obj.findings : [];
+  const findings = raw
+    .filter((f): f is Record<string, unknown> => typeof f === "object" && f !== null)
+    .map((f) => ({
+      category: normalizeCategory(f.category),
+      severity: String(f.severity ?? "medium").toLowerCase(),
+      evidence: String(f.evidence ?? ""),
+      fix: String(f.fix ?? ""),
+    }));
+  return { verdict: v, findings };
 }
 
 export const AGENT_CATEGORIES = ["prompt_injection", "tool_poisoning", "data_exfiltration", "secret_leak", "ssrf"];
@@ -102,22 +168,4 @@ export function normalizeCategory(raw: unknown): string {
   if (cwe && Number(cwe[1]) > 0) return `CWE-${Number(cwe[1])}`;
   const snake = c.toLowerCase().replace(/[-\s]+/g, "_");
   return AGENT_CATEGORIES.includes(snake) ? snake : c;
-}
-
-function matchObjectEnd(text: string, start: number): number {
-  let depth = 0;
-  let inString = false;
-  for (let j = start; j < text.length; j++) {
-    const c = text[j];
-    if (inString) {
-      if (c === "\\") j++;
-      else if (c === '"') inString = false;
-    } else if (c === '"') inString = true;
-    else if (c === "{") depth++;
-    else if (c === "}") {
-      depth--;
-      if (depth === 0) return j;
-    }
-  }
-  return -1;
 }

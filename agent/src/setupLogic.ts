@@ -3,11 +3,17 @@
 // Ollama checks and the model download. Nothing is downloaded or saved unless the caller
 // passes an explicit yes.
 
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 
+import { parse as parseDotenv } from "dotenv";
+
+import { defaultEnvPath } from "./envPath.js";
 import type { ProviderName } from "./providers.js";
+import { redactSecret } from "./sanitize.js";
+
+export { defaultEnvPath };
 
 export type FetchLike = typeof fetch;
 
@@ -92,16 +98,48 @@ export function isLocalUrl(raw: string): boolean {
   }
 }
 
+/**
+ * Check a server address typed in setup. Returns an error to show, or null when it is fine.
+ * Keys travel with every request, so plain http is only accepted for a server on this machine.
+ */
+export function baseUrlProblem(raw: string): string | null {
+  let u: URL;
+  try {
+    u = new URL(raw);
+  } catch {
+    return `That isn't a valid address. Use one like ${DEFAULT_BASE_URLS.openai}`;
+  }
+  if (u.protocol !== "http:" && u.protocol !== "https:") {
+    return "The address must start with https:// (or http:// for a server on this computer).";
+  }
+  if (u.protocol === "http:" && !LOCAL_HOSTS.has(u.hostname)) {
+    return "Use https:// for a server that is not on this computer, so your key is not sent in plain text.";
+  }
+  return null;
+}
+
+/**
+ * The saved key setup may offer to reuse. A saved key is only offered for the provider's own
+ * default server: a key saved for OpenAI is never sent to a different address typed in setup.
+ */
+export function reusableSavedKey(env: NodeJS.ProcessEnv, provider: Exclude<ProviderName, "local">, baseURL?: string): string {
+  if (baseURL && trimBase(baseURL) !== trimBase(DEFAULT_BASE_URLS[provider])) return "";
+  const v = env[providerChoice(provider).keyVar ?? ""]?.trim() ?? "";
+  // A placeholder such as "your_openai_api_key_here" copied from .env.example is not a key.
+  return /^your_.*_here$/i.test(v) ? "" : v;
+}
+
 // ---------------------------------------------------------------------------------------------
 // Startup decision
 // ---------------------------------------------------------------------------------------------
 
-export type StartupDecision = "setup" | "run" | "fail";
+export type StartupDecision = "setup" | "run" | "fail" | "needs-terminal";
 
 /**
  * Decide whether to show setup. Flags (--provider / --model) always skip it; --setup forces it.
  * Without flags, setup runs when EMBER_PROVIDER is not set (in the environment or agent/.env).
- * With no terminal to ask in, an unconfigured start fails instead of prompting.
+ * With no terminal to ask in, an unconfigured start fails ("fail") and an explicit --setup
+ * fails with "needs-terminal" instead of prompting.
  */
 export function decideStartup(opts: {
   env: NodeJS.ProcessEnv;
@@ -113,8 +151,15 @@ export function decideStartup(opts: {
   const configured = Boolean(opts.env.EMBER_PROVIDER?.trim()) || opts.hasProviderFlag || opts.hasModelFlag;
   const wantsSetup = opts.forceSetup || !configured;
   if (!wantsSetup) return "run";
-  return opts.isTTY ? "setup" : "fail";
+  if (opts.isTTY) return "setup";
+  return opts.forceSetup ? "needs-terminal" : "fail";
 }
+
+export const SETUP_NEEDS_TERMINAL_MESSAGE = [
+  "--setup asks questions, so it needs an interactive terminal.",
+  "Run `npm run dev -- --setup` in a terminal window,",
+  "or set EMBER_PROVIDER (and its model and key) in agent/.env, or pass --provider and --model.",
+].join("\n");
 
 export const NOT_CONFIGURED_MESSAGE = [
   "Ember is not set up yet, and there is no terminal to ask in.",
@@ -145,42 +190,26 @@ export function maskKey(key: string): string {
 // .env reading and merging
 // ---------------------------------------------------------------------------------------------
 
-const AGENT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-
-/** agent/.env, or the file named by EMBER_ENV_FILE (used by tests and unusual setups). */
-export function defaultEnvPath(env: NodeJS.ProcessEnv = process.env): string {
-  const override = env.EMBER_ENV_FILE?.trim();
-  return override ? path.resolve(override) : path.join(AGENT_DIR, ".env");
-}
-
 const LINE_RE = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/;
 
-function unquote(raw: string): string {
-  const v = raw.trim();
-  if (v.length >= 2 && (v[0] === '"' || v[0] === "'") && v.endsWith(v[0])) {
-    const inner = v.slice(1, -1);
-    return v[0] === '"' ? inner.replace(/\\n/g, "\n").replace(/\\"/g, '"').replace(/\\\\/g, "\\") : inner;
-  }
-  // Unquoted: a " #" starts a comment.
-  const hash = v.search(/\s#/);
-  return (hash >= 0 ? v.slice(0, hash) : v).trim();
-}
-
-/** Parse the active (uncommented) KEY=value lines. Later lines win, like dotenv. */
+/** Parse a .env text exactly the way dotenv (which loads the file at startup) reads it. */
 export function parseEnvText(text: string): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const line of text.split(/\r?\n/)) {
-    if (/^\s*#/.test(line)) continue;
-    const m = LINE_RE.exec(line);
-    if (m?.[1] !== undefined) out[m[1]] = unquote(m[2] ?? "");
-  }
-  return out;
+  return parseDotenv(text);
 }
 
-function formatValue(value: string): string {
-  if (value.includes("\n")) throw new Error("setting values cannot contain line breaks");
+/**
+ * Write a value so dotenv reads back exactly the same string. dotenv has no escape for quotes
+ * or backslashes: single quotes keep everything literally, double quotes turn \n into a line
+ * break, backticks keep everything literally. Pick the first quoting that fits the value.
+ */
+export function formatEnvValue(value: string): string {
+  if (/[\r\n]/.test(value)) throw new Error("setting values cannot contain line breaks");
   if (/^[A-Za-z0-9_\-.:/@+,=~]*$/.test(value)) return value;
-  return `"${value.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
+  const candidates = [`'${value}'`, `"${value}"`, `\`${value}\``];
+  for (const c of candidates) {
+    if (parseDotenv(`K=${c}`).K === value) return c;
+  }
+  throw new Error("this value cannot be saved in a .env file (it mixes ', \" and ` quotes); set it in the environment instead");
 }
 
 /**
@@ -203,10 +232,10 @@ export function mergeEnvText(text: string, updates: Record<string, string>): str
     if (key === undefined || !pending.has(key)) return line;
     seen.add(key);
     const prefix = /^\s*export\s+/.test(line) ? "export " : "";
-    return `${prefix}${key}=${formatValue(pending.get(key) ?? "")}`;
+    return `${prefix}${key}=${formatEnvValue(pending.get(key) ?? "")}`;
   });
   for (const [key, value] of pending) {
-    if (!seen.has(key)) result.push(`${key}=${formatValue(value)}`);
+    if (!seen.has(key)) result.push(`${key}=${formatEnvValue(value)}`);
   }
   return result.join(eol) + (result.length > 0 ? eol : "");
 }
@@ -215,10 +244,39 @@ export function readEnvFile(filePath: string): Record<string, string> {
   return existsSync(filePath) ? parseEnvText(readFileSync(filePath, "utf8")) : {};
 }
 
+export type AtomicWriteFs = {
+  writeFileSync: typeof writeFileSync;
+  renameSync: typeof renameSync;
+  rmSync: typeof rmSync;
+};
+
+/**
+ * Write a file in one step: the new text goes to a temporary file in the same folder, which then
+ * replaces the old file. A crash or a full disk midway leaves the old file as it was.
+ */
+export function writeFileAtomic(
+  filePath: string,
+  text: string,
+  fsImpl: AtomicWriteFs = { writeFileSync, renameSync, rmSync },
+): void {
+  const tmp = path.join(path.dirname(filePath), `.${path.basename(filePath)}.${randomBytes(6).toString("hex")}.tmp`);
+  try {
+    fsImpl.writeFileSync(tmp, text, { encoding: "utf8", mode: 0o600, flag: "wx" });
+    fsImpl.renameSync(tmp, filePath);
+  } catch (error) {
+    try {
+      fsImpl.rmSync(tmp, { force: true });
+    } catch {
+      // nothing more to clean up
+    }
+    throw error;
+  }
+}
+
 /** Update (or create) a .env file with only the given keys changed. */
-export function writeEnvUpdates(filePath: string, updates: Record<string, string>): void {
+export function writeEnvUpdates(filePath: string, updates: Record<string, string>, fsImpl?: AtomicWriteFs): void {
   const before = existsSync(filePath) ? readFileSync(filePath, "utf8") : "";
-  writeFileSync(filePath, mergeEnvText(before, updates), { encoding: "utf8", mode: 0o600 });
+  writeFileAtomic(filePath, mergeEnvText(before, updates), fsImpl);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -292,14 +350,29 @@ export async function validateApiKey(
   apiKey: string,
   opts: { baseURL?: string; fetchImpl?: FetchLike; timeoutMs?: number } = {},
 ): Promise<CheckResult> {
-  const { url, headers } = keyCheckRequest(provider, apiKey.trim(), opts.baseURL);
+  const key = apiKey.trim();
+  // A pasted key with a line break or space in it is not a key, and fetch would put the whole
+  // thing in its error message ("... is an invalid header value").
+  if (/[\s\x00-\x1f\x7f]/.test(key)) {
+    return { ok: false, message: "That doesn't look like an API key (it has spaces or line breaks in it). Paste it again." };
+  }
+  if (provider === "openai" && opts.baseURL) {
+    const problem = baseUrlProblem(opts.baseURL);
+    if (problem) return { ok: false, message: problem };
+  }
+  const { url, headers } = keyCheckRequest(provider, key, opts.baseURL);
   const doFetch = opts.fetchImpl ?? fetch;
   let res: Response;
   try {
     res = await doFetch(url, { headers, signal: AbortSignal.timeout(opts.timeoutMs ?? 15_000) });
   } catch (error) {
-    const reason = error instanceof Error ? error.message : String(error);
-    return { ok: false, message: `Could not reach ${new URL(url).host} (${reason}). Check your internet connection.` };
+    // Never show fetch's own text: it can quote the request headers, key included. Only a
+    // network error code (ECONNREFUSED, ENOTFOUND...) or a timeout is passed on.
+    const e = error as { name?: string; cause?: { code?: unknown } };
+    const code = typeof e.cause?.code === "string" && /^[A-Z_]+$/.test(e.cause.code) ? e.cause.code : "";
+    const why = e.name === "TimeoutError" ? "timed out" : code;
+    const message = `Could not reach ${new URL(url).host}${why ? ` (${why})` : ""}. Check your internet connection and the server address.`;
+    return { ok: false, message: redactSecret(message, key) };
   }
   if (res.ok) {
     await res.body?.cancel().catch(() => {});
@@ -453,6 +526,8 @@ export function progressBar(percent: number, width = 24): string {
   return `${"█".repeat(filled)}${"░".repeat(width - filled)}`;
 }
 
+export const MAX_PULL_LINE_CHARS = 1024 * 1024;
+
 /** Download a model with POST /api/pull, reporting each progress line. Throws on error or cancel. */
 export async function pullOllamaModel(
   baseURL: string,
@@ -489,6 +564,11 @@ export async function pullOllamaModel(
       handle(buffer.slice(0, nl));
       buffer = buffer.slice(nl + 1);
       nl = buffer.indexOf("\n");
+    }
+    // Progress lines are tiny; a server that never sends a line break must not fill memory.
+    if (buffer.length > MAX_PULL_LINE_CHARS) {
+      await res.body.cancel().catch(() => {});
+      throw new Error("Ollama sent a progress line longer than 1 MB; stopping the download");
     }
   }
   handle(buffer + decoder.decode());

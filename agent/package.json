@@ -13,7 +13,7 @@
     "proxy:ollama": "tsx src/ollamaCompatProxy.ts",
     "proxy:gemini": "tsx src/anthropicCompatProxy.ts",
     "start": "tsx src/index.ts",
-    "test": "node --test \"tests/**/*.test.mjs\""
+    "test": "node --import tsx --test \"tests/**/*.test.mjs\""
   },
   "engines": {
     "node": ">=22"
