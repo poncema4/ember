@@ -1,0 +1,31 @@
+{
+  "code": {
+    "n": 108,
+    "format_ok": 0.972,
+    "accuracy": 0.546,
+    "precision": 0.538,
+    "recall": 0.926,
+    "category_hit": 0.04
+  },
+  "overall": {
+    "n": 233,
+    "format_ok": 0.987,
+    "accuracy": 0.558,
+    "precision": 0.738,
+    "recall": 0.676,
+    "category_hit": 0.595
+  },
+  "agent": {
+    "n": 125,
+    "format_ok": 1.0,
+    "accuracy": 0.568,
+    "precision": 1.0,
+    "recall": 0.568,
+    "category_hit": 0.986
+  },
+  "_meta": {
+    "model": "qwen3.5:2b",
+    "examples": 233,
+    "seconds": 4434.6
+  }
+}

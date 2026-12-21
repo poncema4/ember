@@ -1,0 +1,45 @@
+{"time": 9.9, "event": "start", "base": "models/hf/Qwen3.5-0.8B", "train": 298, "train_skipped_too_long": 2, "val": 24, "val_skipped_too_long": 0, "trainable_params": 10822656, "total_params": 763215680, "args": {"base": "models/hf/Qwen3.5-0.8B", "data": "data/sft", "out": "models/ft-0.8b", "epochs": 1, "lr": 0.0002, "rank": 16, "alpha": 0, "dropout": 0.05, "max_len": 768, "limit": 300, "val_limit": 24, "grad_accum": 8, "max_steps": 0, "eval_every": 10, "eval_at_start": true, "threads": 8, "dtype": "float32", "grad_checkpoint": true, "merge": false, "seed": 13}}
+{"time": 126.5, "event": "eval", "step": 0, "val_loss": 1.0422556757306058}
+{"time": 248.5, "event": "step", "step": 1, "of": 38, "epoch": 0, "train_loss": 1.0045, "lr": 0.000199658449300667, "sec": 122.06}
+{"time": 377.3, "event": "step", "step": 2, "of": 38, "epoch": 0, "train_loss": 0.5894, "lr": 0.00019863613034027224, "sec": 128.79}
+{"time": 516.5, "event": "step", "step": 3, "of": 38, "epoch": 0, "train_loss": 0.3473, "lr": 0.00019694002659393305, "sec": 139.19}
+{"time": 633.9, "event": "step", "step": 4, "of": 38, "epoch": 0, "train_loss": 0.4099, "lr": 0.00019458172417006347, "sec": 117.37}
+{"time": 737.7, "event": "step", "step": 5, "of": 38, "epoch": 0, "train_loss": 0.0567, "lr": 0.00019157733266550575, "sec": 103.79}
+{"time": 866.6, "event": "step", "step": 6, "of": 38, "epoch": 0, "train_loss": 0.099, "lr": 0.0001879473751206489, "sec": 128.9}
+{"time": 972.5, "event": "step", "step": 7, "of": 38, "epoch": 0, "train_loss": 0.4969, "lr": 0.00018371664782625287, "sec": 105.97}
+{"time": 1072.3, "event": "step", "step": 8, "of": 38, "epoch": 0, "train_loss": 0.4869, "lr": 0.00017891405093963938, "sec": 99.73}
+{"time": 1203.2, "event": "step", "step": 9, "of": 38, "epoch": 0, "train_loss": 0.1966, "lr": 0.00017357239106731317, "sec": 130.92}
+{"time": 1300.3, "event": "step", "step": 10, "of": 38, "epoch": 0, "train_loss": 0.0368, "lr": 0.00016772815716257412, "sec": 97.14}
+{"time": 1378.5, "event": "eval", "step": 10, "val_loss": 0.19922126607464938}
+{"time": 1481.5, "event": "step", "step": 11, "of": 38, "epoch": 0, "train_loss": 0.1903, "lr": 0.0001614212712689668, "sec": 102.98}
+{"time": 1590.4, "event": "step", "step": 12, "of": 38, "epoch": 0, "train_loss": 0.1609, "lr": 0.0001546948158122427, "sec": 108.96}
+{"time": 1712.0, "event": "step", "step": 13, "of": 38, "epoch": 0, "train_loss": 0.0168, "lr": 0.00014759473930370736, "sec": 121.54}
+{"time": 1808.8, "event": "step", "step": 14, "of": 38, "epoch": 0, "train_loss": 0.0667, "lr": 0.00014016954246529696, "sec": 96.78}
+{"time": 1936.9, "event": "step", "step": 15, "of": 38, "epoch": 0, "train_loss": 0.0759, "lr": 0.00013246994692046836, "sec": 128.13}
+{"time": 2050.0, "event": "step", "step": 16, "of": 38, "epoch": 0, "train_loss": 0.2347, "lr": 0.00012454854871407994, "sec": 113.1}
+{"time": 2159.6, "event": "step", "step": 17, "of": 38, "epoch": 0, "train_loss": 0.5868, "lr": 0.00011645945902807338, "sec": 109.63}
+{"time": 2268.0, "event": "step", "step": 18, "of": 38, "epoch": 0, "train_loss": 0.2018, "lr": 0.00010825793454723325, "sec": 108.34}
+{"time": 2377.9, "event": "step", "step": 19, "of": 38, "epoch": 0, "train_loss": 0.1256, "lr": 0.0001, "sec": 109.9}
+{"time": 2483.8, "event": "step", "step": 20, "of": 38, "epoch": 0, "train_loss": 0.0052, "lr": 9.174206545276677e-05, "sec": 105.95}
+{"time": 2559.3, "event": "eval", "step": 20, "val_loss": 0.18267998239389271}
+{"time": 2677.8, "event": "step", "step": 21, "of": 38, "epoch": 0, "train_loss": 0.6631, "lr": 8.354054097192661e-05, "sec": 118.41}
+{"time": 2784.7, "event": "step", "step": 22, "of": 38, "epoch": 0, "train_loss": 0.1449, "lr": 7.545145128592011e-05, "sec": 106.97}
+{"time": 2890.9, "event": "step", "step": 23, "of": 38, "epoch": 0, "train_loss": 0.1618, "lr": 6.753005307953168e-05, "sec": 106.13}
+{"time": 2983.0, "event": "step", "step": 24, "of": 38, "epoch": 0, "train_loss": 0.0288, "lr": 5.9830457534703065e-05, "sec": 92.14}
+{"time": 3078.7, "event": "step", "step": 25, "of": 38, "epoch": 0, "train_loss": 0.0752, "lr": 5.240526069629265e-05, "sec": 95.7}
+{"time": 3179.2, "event": "step", "step": 26, "of": 38, "epoch": 0, "train_loss": 0.1735, "lr": 4.53051841877573e-05, "sec": 100.48}
+{"time": 3301.9, "event": "step", "step": 27, "of": 38, "epoch": 0, "train_loss": 0.0936, "lr": 3.857872873103322e-05, "sec": 122.71}
+{"time": 3403.8, "event": "step", "step": 28, "of": 38, "epoch": 0, "train_loss": 0.0087, "lr": 3.227184283742591e-05, "sec": 101.9}
+{"time": 3506.7, "event": "step", "step": 29, "of": 38, "epoch": 0, "train_loss": 0.2568, "lr": 2.6427608932686843e-05, "sec": 102.92}
+{"time": 3602.4, "event": "step", "step": 30, "of": 38, "epoch": 0, "train_loss": 0.3498, "lr": 2.1085949060360654e-05, "sec": 95.63}
+{"time": 3682.6, "event": "eval", "step": 30, "val_loss": 0.17368185002912165}
+{"time": 3790.3, "event": "step", "step": 31, "of": 38, "epoch": 0, "train_loss": 0.1089, "lr": 1.628335217374717e-05, "sec": 107.67}
+{"time": 3903.8, "event": "step", "step": 32, "of": 38, "epoch": 0, "train_loss": 0.1949, "lr": 1.2052624879351104e-05, "sec": 113.55}
+{"time": 4025.1, "event": "step", "step": 33, "of": 38, "epoch": 0, "train_loss": 0.1962, "lr": 8.422667334494249e-06, "sec": 121.23}
+{"time": 4154.8, "event": "step", "step": 34, "of": 38, "epoch": 0, "train_loss": 0.0006, "lr": 5.418275829936525e-06, "sec": 129.71}
+{"time": 4293.5, "event": "step", "step": 35, "of": 38, "epoch": 0, "train_loss": 0.4444, "lr": 3.059973406066963e-06, "sec": 138.7}
+{"time": 4423.7, "event": "step", "step": 36, "of": 38, "epoch": 0, "train_loss": 0.1025, "lr": 1.3638696597277679e-06, "sec": 130.22}
+{"time": 4530.0, "event": "step", "step": 37, "of": 38, "epoch": 0, "train_loss": 0.0985, "lr": 3.415506993330153e-07, "sec": 106.28}
+{"time": 4554.7, "event": "step", "step": 38, "of": 38, "epoch": 0, "train_loss": 0.2732, "lr": 0.0, "sec": 24.77}
+{"time": 4632.3, "event": "eval", "step": 38, "val_loss": 0.17301511114055756}
+{"time": 4632.7, "event": "done", "steps": 38, "seconds": 4632.7, "out": "models/ft-0.8b"}

@@ -1,0 +1,35 @@
+# Results
+
+The measured record behind the scores in the main README and [docs/EVALUATION.md](../docs/EVALUATION.md): every scoring run, the training logs of the models trained on a laptop CPU, and the corpus leak check. Files are named `<date>_<model>_<test set>`. Paths inside them are relative to the repository root.
+
+## Scores (`scores/`)
+
+Each file is the output of `python -m ember.evaluate`: per job (`code`, `agent`) and overall, the number of tests, valid JSON (`format_ok`), right safe/unsafe call (`accuracy`), `precision`, `recall`, right category (`category_hit`), plus the model, the number of examples and the seconds taken. What each measure means: [docs/EVALUATION.md](../docs/EVALUATION.md#what-is-measured).
+
+| File | Model | Test set |
+|---|---|---|
+| `2026-12-20_qwen3.5-2b_test-v1.json` | plain `qwen3.5:2b` | first combined test set (108 code review, 125 agent security) |
+| `2026-12-21_qwen3.5-0.8b_securecodepairs-first60.json` | plain `qwen3.5:0.8b` | first 60 SecureCodePairs tests |
+| `2026-12-21_ember-0.8b-first-finetune_securecodepairs-first60.json` | first Ember 0.8B fine-tune (300 examples) | first 60 SecureCodePairs tests |
+| `2026-12-21_qwen3.5-0.8b_test-v2.json` | plain `qwen3.5:0.8b` | `test.baseline-v2` (335 tests) |
+| `2026-12-21_ember-mini_test-v2.json` | Ember Mini | `test.baseline-v2` (335 tests) |
+| `2026-12-21_ember-mini_test-v3.json` | Ember Mini | `test.baseline-v3` (335 tests; advice comments stripped from 2 code inputs) |
+
+Ember Mini scores the same on v2 and v3.
+
+## Training logs (`training/`)
+
+The `train_log.jsonl` of each laptop fine-tune, one JSON object per line: a `start` record with the settings and parameter counts, a `step` record per optimizer step (training loss, learning rate, time) and an `eval` record with the validation loss, then `done`.
+
+| File | Model |
+|---|---|
+| `2026-12-21_ember-0.8b-first-finetune_train_log.jsonl` | first Ember 0.8B fine-tune: 300 examples (298 within the length limit), one pass |
+| `2026-12-21_ember-mini_train_log.jsonl` | Ember Mini: 1,342 balanced examples, 168 steps, 5.2 hours on a laptop CPU |
+
+The models built on an NVIDIA GPU (Ember, Ember Pro, Ember Max) carry their training summary, validation losses and scores in the `report.md` and `scores.json` of their GitHub release.
+
+## Checks (`checks/`)
+
+| File | What it checks |
+|---|---|
+| `2026-12-20_corpus-vs-test-13gram-leakscan.json` | Whether any 13-word sequence of a test example appears in the pre-training corpus (496 test examples of that date): 0 overlaps |
