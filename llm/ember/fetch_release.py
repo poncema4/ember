@@ -137,7 +137,14 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--no-create", action="store_true", help="download and check only; skip `ollama create`")
     p.add_argument("--keep-parts", action="store_true", help="keep the .partNNN files after joining")
     a = p.parse_args(argv)
-    fetch(a.tag, a.size, a.repo, Path(a.dest) if a.dest else None, create=not a.no_create, keep_parts=a.keep_parts)
+    try:
+        fetch(a.tag, a.size, a.repo, Path(a.dest) if a.dest else None, create=not a.no_create, keep_parts=a.keep_parts)
+    except (OSError, ValueError, subprocess.CalledProcessError) as e:
+        first = (str(e).strip().splitlines() or [""])[0][:300]
+        print(f"stopped: {type(e).__name__}: {first}\n"
+              "If this is a network problem, check the connection. Run the "
+              "same command again to resume: parts that are already complete and correct are kept.", file=sys.stderr)
+        return 1
     return 0
 
 

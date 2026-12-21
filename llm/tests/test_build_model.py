@@ -211,3 +211,56 @@ def test_without_llama_quantize_pro_falls_back_to_q8(tmp_path):
     assert b.outtype == "q8_0"
     b.mark("tools", llama_cpp="x", quantize="llama-quantize.exe")
     assert b.outtype == "Q4_K_M"
+
+
+def test_missing_shards_catches_a_partial_download(tmp_path):
+    d = tmp_path / "base"
+    d.mkdir()
+    assert bm.missing_shards(d) == ["config.json"]
+    (d / "config.json").write_text("{}", encoding="utf-8")
+    (d / "model.safetensors.index.json").write_text(json.dumps({"weight_map": {
+        "a": "model-00001-of-00002.safetensors", "b": "model-00002-of-00002.safetensors"}}), encoding="utf-8")
+    (d / "model-00001-of-00002.safetensors").write_bytes(b"x")
+    assert bm.missing_shards(d) == ["model-00002-of-00002.safetensors"]
+    (d / "model-00002-of-00002.safetensors").write_bytes(b"x")
+    assert bm.missing_shards(d) == []
+
+
+def test_base_stage_always_asks_the_hub_and_checks_shards(tmp_path, monkeypatch):
+    b, _ = make_builder(tmp_path, "pro")
+    calls = []
+    import huggingface_hub
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", lambda *a, **k: calls.append(a))
+    monkeypatch.setattr(bm, "missing_shards", lambda d: ["model-00002-of-00002.safetensors"])
+    with pytest.raises(SystemExit, match="incomplete"):
+        b.stage_base()
+    assert calls and not b.done("base")
+    monkeypatch.setattr(bm, "missing_shards", lambda d: [])
+    b.stage_base()
+    assert len(calls) == 2 and b.done("base")
+
+
+def test_disk_check_is_skipped_once_the_model_is_built():
+    p, _, _ = bm.check_machine("max", GPU16, (32, 20), 5, need_disk=False)
+    assert not p
+
+
+def test_data_stage_requires_github_before_anything_long(tmp_path, monkeypatch):
+    b, _ = make_builder(tmp_path)
+    called = []
+    monkeypatch.setattr(bm, "github_status", lambda: {"gh": False, "token": ""})
+    monkeypatch.setattr(bm, "build_splits", lambda *a, **k: called.append("splits"))
+    monkeypatch.setattr(bm, "build_corpus", lambda *a, **k: called.append("corpus"))
+    with pytest.raises(SystemExit, match="gh auth login"):
+        b.stage_data()
+    assert called == []
+
+
+def test_plain_failure_hides_the_traceback_but_logs_it(tmp_path):
+    log = tmp_path / "build.log"
+    try:
+        raise ConnectionError("Connection reset by peer")
+    except ConnectionError as e:
+        msg = bm.plain_failure(e, log)
+    assert "network problem" in msg and "Run the same script again" in msg and "Traceback" not in msg
+    assert "Traceback" in log.read_text(encoding="utf-8")

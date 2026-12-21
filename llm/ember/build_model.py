@@ -30,7 +30,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-from .fetch_data import ROOT, LLM, build_corpus, build_splits, corpus_present, github_status, load_pins, stream_download
+from .fetch_data import (ROOT, LLM, build_corpus, build_splits, corpus_present, github_status, load_pins,
+                         splits_present, stream_download)
 from .finetune import fmt_duration
 
 DATA = ROOT / "data"
@@ -77,6 +78,10 @@ CORPUS_TOKENS = 71_600_000      # the corpus built 2026-12-20 (chars / 4)
 TRAIN_PER_JOB = {"code": 658, "agent": 1854}  # training examples available per job (2026-12-21 splits)
 SFT_TOKENS_PER_EXAMPLE = 500    # prompt + answer, rough average
 TEST_EXAMPLES = 335             # held-out test examples (both jobs)
+NEED_GITHUB = ("GitHub sign-in is needed: the safe agent-security examples (real MCP tool descriptions) are read "
+               "through the GitHub CLI, and a model trained on attacks only learns to call everything unsafe. "
+               "Run `gh auth login` (free account; it opens the browser), then run the same script again. "
+               "Everything downloaded so far is kept.")
 STAGES = ["check", "data", "base", "pretrain", "sft", "finetune", "tools", "package", "evaluate", "output"]
 
 
@@ -158,8 +163,10 @@ def gpu_info() -> dict:
             "cuda_version": torch.version.cuda}
 
 
-def check_machine(size: str, gpu: dict, ram: tuple[float, float], disk_free_gb: float, allow_cpu: bool = False) -> tuple[list[str], list[str], bool]:
-    """(problems that stop the run, warnings, use_4bit)."""
+def check_machine(size: str, gpu: dict, ram: tuple[float, float], disk_free_gb: float, allow_cpu: bool = False,
+                  need_disk: bool = True) -> tuple[list[str], list[str], bool]:
+    """(problems that stop the run, warnings, use_4bit). need_disk=False once the model is built
+    (a rerun only to add it to Ollama, score it or write the output folder)."""
     s = SIZES[size]
     problems, warnings = [], []
     use_4bit = s.load_4bit
@@ -179,7 +186,7 @@ def check_machine(size: str, gpu: dict, ram: tuple[float, float], disk_free_gb: 
     total, _ = ram
     if total and total < 15:
         warnings.append(f"only {total:.0f} GB of RAM; 32 GB is recommended (merging the model copies it in memory)")
-    if disk_free_gb < s.disk_gb:
+    if need_disk and disk_free_gb < s.disk_gb:
         problems.append(f"needs about {s.disk_gb} GB of free disk space, {disk_free_gb:.0f} GB free")
     return problems, warnings, use_4bit
 
@@ -266,7 +273,8 @@ class Builder:
         self.say(f"  GPU: {gpu.get('name', 'none')}" + (f", {gpu['vram_gb']} GB, PyTorch {gpu['torch']} CUDA "
                                                        f"{gpu['cuda_version']}" if gpu.get("cuda") else ""))
         self.say(f"  RAM: {ram[0]:.0f} GB ({ram[1]:.0f} GB free); disk: {free:.0f} GB free at {ROOT}")
-        problems, warnings, self.use_4bit = check_machine(self.size, gpu, ram, free, self.allow_cpu)
+        problems, warnings, self.use_4bit = check_machine(self.size, gpu, ram, free, self.allow_cpu,
+                                                          need_disk=not self.done("package"))
         for w in warnings:
             self.say(f"  note: {w}")
         if problems:
@@ -277,10 +285,13 @@ class Builder:
 
     def stage_data(self) -> None:
         gh = github_status()
-        if not gh["gh"]:
-            self.say("  GitHub sign-in: not signed in (MCP tool descriptions, real-code pairs and GitHub "
-                     "advisories need it and are skipped)")
+        splits_dir = self.data / "splits"
+        if not gh["gh"] and not all(splits_present(splits_dir, s) for s in ("mcp_tools", "zenodo_clean")):
+            raise SystemExit(NEED_GITHUB)
         splits = build_splits(self.data, gh, log=self.say)
+        missing = [s for s, v in splits.items() if v.startswith("skipped")]
+        if "mcp_tools" in missing:  # checked before the corpus, which takes over an hour the first time
+            raise SystemExit(NEED_GITHUB)
         manifest = self.data / "pretrain" / "manifest.json"
         have_ghsa = manifest.exists() and "ghsa" in json.loads(manifest.read_text(encoding="utf-8")).get("sources", {})
         if corpus_present(self.data / "pretrain") and (have_ghsa or not gh["token"]):
@@ -288,22 +299,20 @@ class Builder:
             corpus = {"status": "present"}
         else:
             corpus = build_corpus(self.data, gh, log=self.say)
-        missing = [s for s, v in splits.items() if v.startswith("skipped")]
-        if "mcp_tools" in missing:
-            raise SystemExit("the agent-security job has no safe examples without the MCP tool descriptions, and a "
-                             "model trained on attacks only learns to call everything unsafe. Sign in to GitHub "
-                             "(`gh auth login`, free account) and run again; everything downloaded so far is kept.")
         self.mark("data", splits=splits, corpus=corpus, skipped=missing)
 
     def stage_base(self) -> None:
-        if (self.base_dir / "config.json").exists() and list(self.base_dir.glob("*.safetensors")):
-            self.say(f"  {self.s.hf_id} is already in {self.base_dir}")
-        else:
-            self.say(f"  downloading {self.s.hf_id} (about {self.s.download_gb} GB; resumes if stopped)")
-            from huggingface_hub import snapshot_download
+        # Always asked: snapshot_download skips files that are already complete and finishes the rest,
+        # so a download cut off between shards is completed instead of being taken for finished.
+        self.say(f"  {self.s.hf_id}: checking / downloading (about {self.s.download_gb} GB; resumes if stopped)")
+        from huggingface_hub import snapshot_download
 
-            snapshot_download(self.s.hf_id, local_dir=str(self.base_dir),
-                              allow_patterns=["*.json", "*.safetensors", "*.txt", "*.jinja", "LICENSE*", "*.model"])
+        snapshot_download(self.s.hf_id, local_dir=str(self.base_dir),
+                          allow_patterns=["*.json", "*.safetensors", "*.txt", "*.jinja", "LICENSE*", "*.model"])
+        missing = missing_shards(self.base_dir)
+        if missing:
+            raise SystemExit(f"the download of {self.s.hf_id} is incomplete (missing {', '.join(missing[:3])}); "
+                             "run the same script again to finish it")
         self.mark("base", path=str(self.base_dir))
 
     def stage_pretrain(self) -> None:
@@ -542,6 +551,35 @@ class Builder:
         self.say(f"Finished in {fmt_duration(time.time() - self.t0)}. Output: {self.output}")
 
 
+def missing_shards(folder: Path) -> list[str]:
+    """Weight files the checkpoint's index lists but the folder lacks ([] = complete)."""
+    folder = Path(folder)
+    if not (folder / "config.json").exists():
+        return ["config.json"]
+    idx = folder / "model.safetensors.index.json"
+    if idx.exists():
+        files = sorted(set(json.loads(idx.read_text(encoding="utf-8"))["weight_map"].values()))
+        return [f for f in files if not (folder / f).exists()]
+    return [] if list(folder.glob("*.safetensors")) else ["*.safetensors"]
+
+
+def plain_failure(e: Exception, log: Path) -> str:
+    """A short message for the screen; the full traceback is appended to the log."""
+    import traceback
+
+    try:
+        with open(log, "a", encoding="utf-8") as f:
+            f.write("".join(traceback.format_exception(e)))
+    except OSError:
+        pass
+    first = (str(e).strip().splitlines() or [""])[0][:300]
+    network = isinstance(e, (OSError, ConnectionError, TimeoutError)) or "HTTP" in type(e).__name__ \
+        or "Connection" in type(e).__name__ or "Timeout" in type(e).__name__
+    hint = "This looks like a network problem: check the internet connection. " if network else ""
+    return (f"The build stopped: {type(e).__name__}: {first}\n{hint}Run the same script again to resume; "
+            f"finished work is kept. Details: {log}")
+
+
 def verdict(results: dict, base: str, ember: str) -> dict:
     b, e = results[base]["overall"], results[ember]["overall"]
     better = e["accuracy"] > b["accuracy"]
@@ -601,7 +639,7 @@ def main(argv: list[str] | None = None) -> int:
     g.add_argument("--quick", action="store_true", help="the default: a pre-training slice, the balanced set")
     g.add_argument("--full", action="store_true", help="the whole corpus and more epochs")
     p.add_argument("--output", default="", help="folder for the final .gguf, Modelfile and report "
-                                                "(default models/output/<size>)")
+                                                "(default output/<size> in the repo)")
     p.add_argument("--plan", action="store_true", help="print the settings and time estimates, do nothing")
     p.add_argument("--restart", action="store_true", help="forget finished stages (downloads and data are kept)")
     p.add_argument("--allow-cpu", action="store_true", help="run without an NVIDIA GPU (only for tiny tests)")
@@ -613,9 +651,16 @@ def main(argv: list[str] | None = None) -> int:
         print(estimate_table())
         return 0
     os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
-    output = Path(a.output) if a.output else MODELS / "output" / a.size
+    output = Path(a.output) if a.output else ROOT / "output" / a.size
     output.mkdir(parents=True, exist_ok=True)
-    Builder(a.size, mode, output, allow_cpu=a.allow_cpu, log_file=output / "build.log").build(a.restart)
+    log = output / "build.log"
+    try:
+        Builder(a.size, mode, output, allow_cpu=a.allow_cpu, log_file=log).build(a.restart)
+    except (SystemExit, KeyboardInterrupt):
+        raise
+    except Exception as e:  # noqa: BLE001 - shown in plain words; the traceback goes to the log
+        print(plain_failure(e, log), file=sys.stderr, flush=True)
+        return 1
     return 0
 
 

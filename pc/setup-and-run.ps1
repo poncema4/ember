@@ -25,7 +25,8 @@ $Py = Join-Path $Venv 'Scripts\python.exe'
 $Names = @{ mini = 'ember-mini'; ember = 'ember'; pro = 'ember-pro'; max = 'ember-max' }
 $Name = $Names[$Size]
 $Mode = if ($Full) { 'full' } else { 'quick' }
-$Out = Join-Path $env:USERPROFILE "Desktop\Ember-Output\$Size"
+# Inside the repo folder (git-ignored), not on the Desktop: a OneDrive-synced Desktop would upload the multi-GB model.
+$Out = Join-Path $Repo "output\$Size"
 
 function Say([string]$Text) { Write-Host $Text }
 function Step([string]$Text) { Write-Host ''; Write-Host "== $Text" -ForegroundColor Cyan }
@@ -44,6 +45,12 @@ Say ''
 Say "Ember builder: $Name ($Size, $Mode build)"
 Say "Repo folder: $Repo"
 Say "Output folder: $Out"
+if ($Repo -match 'OneDrive') {
+    Say ''
+    Say 'Warning: this folder is inside OneDrive. The build writes tens of GB (data, models), which OneDrive would'
+    Say 'try to upload. Move the extracted folder outside OneDrive (for example D:\ember or C:\ember) and run it from there.'
+    if (-not (Ask-YesNo 'Continue here anyway?')) { exit 1 }
+}
 
 # ---------------------------------------------------------------- 1. NVIDIA GPU
 Step 'Checking the graphics card'
@@ -76,27 +83,31 @@ if (-not $Torch) {
 }
 
 # ---------------------------------------------------------------- 2. Python 3.12 and git
-Step 'Checking Python 3.12 and git'
+# Python 3.12 or 3.13: every pinned package has Windows wheels for both (checked 2026-12-21).
+Step 'Checking Python (3.12 or 3.13) and git'
 $SysPy = $null
 if (Test-Command 'py') {
-    $p = (& py -3.12 -c "import sys; print(sys.executable)" 2>$null)
-    if ($LASTEXITCODE -eq 0 -and $p) { $SysPy = $p.Trim() }
+    foreach ($ver in @('3.12', '3.13')) {
+        $p = (& py "-$ver" -c "import sys; print(sys.executable)" 2>$null)
+        if ($LASTEXITCODE -eq 0 -and $p) { $SysPy = "$p".Trim(); break }
+    }
 }
 if (-not $SysPy) {
     foreach ($n in @('python', 'python3')) {
         $c = Get-Command $n -ErrorAction SilentlyContinue
         if ($c) {
             $v = (& $c.Source -c "import sys; print('%d.%d' % sys.version_info[:2])" 2>$null)
-            if ($LASTEXITCODE -eq 0 -and "$v".Trim() -eq '3.12') { $SysPy = $c.Source; break }
+            if ($LASTEXITCODE -eq 0 -and @('3.12', '3.13') -contains "$v".Trim()) { $SysPy = $c.Source; break }
         }
     }
 }
 if (-not $SysPy) {
-    Stop-With ("Python 3.12 is not installed.`n" +
-        "Download it from https://www.python.org/downloads/windows/ (pick the latest 3.12 'Windows installer (64-bit)'),`n" +
+    Stop-With ("Python 3.12 or 3.13 is not installed.`n" +
+        "Download the Python 3.12.10 installer: https://www.python.org/ftp/python/3.12.10/python-3.12.10-amd64.exe`n" +
+        "(or the latest 3.13 'Windows installer (64-bit)' from https://www.python.org/downloads/windows/),`n" +
         "tick 'Add python.exe to PATH' in the installer, then run this again.")
 }
-Say "Python 3.12: $SysPy"
+Say "Python: $SysPy"
 if (-not (Test-Command 'git')) {
     Stop-With ("git is not installed. Download it from https://git-scm.com/download/win (the default options are fine),`n" +
         "then run this again.")
@@ -111,22 +122,24 @@ else {
     Say 'Ollama: not installed. The model will still be built, but it cannot be added to Ollama or scored.'
     Say '        Install it from https://ollama.com/download and run this again to finish those steps.'
 }
-$HaveGh = Test-Command 'gh'
-$GhSignedIn = $false
-if ($HaveGh) { & gh auth status 2>&1 | Out-Null; $GhSignedIn = ($LASTEXITCODE -eq 0) }
-if ($GhSignedIn) { Say 'GitHub: signed in' }
-else {
-    Say 'GitHub: not signed in. Signing in (free account) lets the script download three more data sources:'
-    Say '        MCP tool descriptions (needed), real-code pairs and GitHub security advisories.'
-    if (-not $HaveGh) {
-        Say '        The GitHub CLI is not installed: get it from https://cli.github.com/ and run this again.'
-    }
-    elseif (Ask-YesNo 'Sign in to GitHub now (opens your browser)?') {
-        & gh auth login --hostname github.com --git-protocol https --web
-        & gh auth status 2>&1 | Out-Null
-        $GhSignedIn = ($LASTEXITCODE -eq 0)
-    }
+# GitHub sign-in is required (checked here, before anything long): the safe agent-security examples
+# (real MCP tool descriptions) are read through the GitHub CLI.
+if (-not (Test-Command 'gh')) {
+    Stop-With ("The GitHub CLI (gh) is needed: Ember's training data includes real MCP tool descriptions read from GitHub.`n" +
+        "Install it from https://cli.github.com/ (a free GitHub account is enough), then run this again.")
 }
+& gh auth status 2>&1 | Out-Null
+if ($LASTEXITCODE -ne 0) {
+    Say 'GitHub: not signed in. Signing in (free account) is needed for part of the training data.'
+    if (-not (Ask-YesNo 'Sign in to GitHub now (opens your browser)?')) {
+        Stop-With 'Not signed in, so the build cannot start. Run this again and answer y, or run  gh auth login  first.'
+    }
+    & gh auth login --hostname github.com --git-protocol https --web
+    & gh auth status 2>&1 | Out-Null
+    if ($LASTEXITCODE -ne 0) { Stop-With 'GitHub sign-in did not finish. Run this again to retry.' }
+}
+Say 'GitHub: signed in'
+$PyVer = (& $SysPy -c "import sys; print('%d.%d' % sys.version_info[:2])" 2>$null)
 
 # ---------------------------------------------------------------- 4. Python environment
 Step "Preparing the Python environment ($Venv)"
@@ -138,7 +151,7 @@ if (-not (Test-Path $Py)) {
 $ReqFiles = @('requirements.txt', 'requirements-finetune.txt', 'requirements-pc.txt') | ForEach-Object { Join-Path $Llm $_ }
 $ReqHash = ($ReqFiles | ForEach-Object { (Get-FileHash $_ -Algorithm SHA256).Hash }) -join ''
 $Stamp = Join-Path $Venv 'ember-installed.txt'
-$Want = "torch=$($Torch.torch)+$($Torch.cu) req=$ReqHash"
+$Want = "py=$PyVer torch=$($Torch.torch)+$($Torch.cu) req=$ReqHash"
 if ((Test-Path $Stamp) -and ((Get-Content $Stamp -Raw).Trim() -eq $Want)) {
     Say 'Packages already installed.'
 }
@@ -185,7 +198,8 @@ Invoke-Item $Out
 
 # ---------------------------------------------------------------- 7. Upload to GitHub Releases (asks first)
 Say ''
-if (-not (Ask-YesNo "Upload the model to the GitHub Releases of $GitHubRepo so your laptop can download it?")) {
+Say "The repository $GitHubRepo is PUBLIC: an uploaded model file can be downloaded by anyone."
+if (-not (Ask-YesNo "Upload the model to the public GitHub Releases of $GitHubRepo so your laptop can download it?")) {
     Say 'Not uploaded. You can run this file again later and answer y; the build itself is not repeated.'
     exit 0
 }
@@ -208,18 +222,30 @@ if ($PrepCode -ne 0) { Stop-With 'Preparing the upload failed (see the message a
 $Upload = Join-Path $Out 'upload'
 $Files = @(Get-ChildItem -Path $Upload -File | ForEach-Object { $_.FullName })
 $Tag = "$Name-" + (Get-Date -Format 'yyyyMMdd')
+$Retry = 'The upload did not finish. Run this file again and answer y: files are uploaded again, nothing is rebuilt.'
 & gh release view $Tag --repo $GitHubRepo 2>&1 | Out-Null
 if ($LASTEXITCODE -eq 0) {
     Say "Release $Tag already exists: replacing its files..."
     & gh release upload $Tag @Files --repo $GitHubRepo --clobber
 }
 else {
-    Say "Creating release $Tag and uploading $($Files.Count) files (a few GB can take a while)..."
-    & gh release create $Tag @Files --repo $GitHubRepo --title "$Name ($Size, $Mode build) $(Get-Date -Format 'yyyy-MM-dd')" --notes-file (Join-Path $Out 'report.md')
+    # A draft is invisible to the laptop's fetch_release until every part is up and checked.
+    Say "Creating draft release $Tag and uploading $($Files.Count) files (a few GB can take a while)..."
+    & gh release create $Tag @Files --repo $GitHubRepo --draft --title "$Name ($Size, $Mode build) $(Get-Date -Format 'yyyy-MM-dd')" --notes-file (Join-Path $Out 'report.md')
 }
-if ($LASTEXITCODE -ne 0) { Stop-With 'The upload did not finish. Run this file again and answer y: finished files are replaced, nothing is rebuilt.' }
+if ($LASTEXITCODE -ne 0) { Stop-With $Retry }
+Say 'Checking that every file arrived with the right size...'
+$Remote = (& gh release view $Tag --repo $GitHubRepo --json assets) -join '' | ConvertFrom-Json
+$Bad = @()
+foreach ($f in Get-ChildItem -Path $Upload -File) {
+    $a = $Remote.assets | Where-Object { $_.name -eq $f.Name }
+    if (-not $a -or [int64]$a.size -ne $f.Length) { $Bad += $f.Name }
+}
+if ($Bad.Count -gt 0) { Stop-With ("These files are missing or incomplete on GitHub: $($Bad -join ', ')`n" + $Retry) }
+& gh release edit $Tag --repo $GitHubRepo --draft=false
+if ($LASTEXITCODE -ne 0) { Stop-With 'All files are uploaded but publishing the release failed. Run this again and answer y.' }
 Say ''
-Say "Uploaded: https://github.com/$GitHubRepo/releases/tag/$Tag"
+Say "Published: https://github.com/$GitHubRepo/releases/tag/$Tag"
 Say "On the laptop, from the llm folder:  .venv\Scripts\python.exe -m ember.fetch_release --size $Size"
 Remove-Item -Recurse -Force $Upload
 exit 0

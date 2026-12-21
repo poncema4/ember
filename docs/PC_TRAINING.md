@@ -1,21 +1,21 @@
 # Building Ember on a Windows PC with an NVIDIA GPU
 
-One double-click builds a complete Ember model on a gaming PC: it downloads the data and the base model, trains, packages the model for Ollama, scores it against the plain base model and puts the result in a folder on the Desktop. It can then upload the model to GitHub so a laptop can download and use it.
+One double-click builds a complete Ember model on a gaming PC: it downloads the data and the base model, trains, packages the model for Ollama, scores it against the plain base model and puts the result in the `output` folder inside the repo folder. It can then upload the model to GitHub so a laptop can download and use it.
 
 ## What you need
 
 - Windows 10 or 11 with an NVIDIA graphics card (8 GB or more; 12 GB or more for Ember Pro and Ember Max) and a current NVIDIA driver from https://www.nvidia.com/Download/index.aspx
-- Python 3.12 from https://www.python.org/downloads/windows/ (in the installer, tick "Add python.exe to PATH")
+- Python 3.12 or 3.13. The 3.12 installer: https://www.python.org/ftp/python/3.12.10/python-3.12.10-amd64.exe (python.org has no newer 3.12 Windows installer), or the latest 3.13 from https://www.python.org/downloads/windows/. In the installer, tick "Add python.exe to PATH".
 - git from https://git-scm.com/download/win (the default options are fine)
+- The GitHub CLI from https://cli.github.com/ and a free GitHub account, signed in. This is required: part of the training data (real MCP tool descriptions) is read through it. The script checks it before anything else and offers to sign in in the browser.
 - Recommended: Ollama from https://ollama.com/download (without it the model is built but not added to Ollama or scored)
-- Recommended: the GitHub CLI from https://cli.github.com/ and a free GitHub account (needed for three of the data sources and for the upload)
-- Free disk space: about 20 GB for Ember Mini, 35 GB for Ember, 65 GB for Ember Pro, 115 GB for Ember Max
+- Free disk space, checked by the script before it starts: 15 GB for Ember Mini, 30 GB for Ember, 60 GB for Ember Pro, 110 GB for Ember Max, plus about 8 GB once for the data and the Python packages
 
 ## Step by step
 
 1. On https://github.com/poncema4/ember click **Code > Download ZIP**.
 2. Right-click the ZIP, choose **Properties**, tick **Unblock** and click OK. (This stops Windows from asking about every script inside.)
-3. Extract the ZIP to a folder with plenty of space, for example `D:\ember`.
+3. Extract the ZIP to a folder with plenty of space that is **not inside OneDrive**, for example `D:\ember` or `C:\ember`. (The build writes tens of GB; OneDrive would try to upload all of it. The script warns if it finds itself in a OneDrive folder.)
 4. Open the `pc` folder and double-click the size you want:
 
 | File | Builds | Based on |
@@ -26,14 +26,14 @@ One double-click builds a complete Ember model on a gaming PC: it downloads the 
 
 If Windows shows "Windows protected your PC", click **More info > Run anyway**.
 
-Ember Mini (Qwen3.5 0.8B) has no shortcut file; open a terminal in the `pc` folder and run `powershell -ExecutionPolicy Bypass -File setup-and-run.ps1 -Size mini`.
+Ember Mini (Qwen3.5 0.8B) has no shortcut file; open the `pc` folder, click the address bar, type `powershell`, press Enter and run `powershell -ExecutionPolicy Bypass -File .\setup-and-run.ps1 -Size mini`.
 
-5. Answer the one question at the start: whether to sign in to GitHub (y opens the browser). Then leave it running.
+5. If you are not signed in to GitHub yet, the script asks once at the start (y opens the browser). Then leave it running.
 6. When it finishes, the output folder opens by itself, and the script asks whether to upload the model to GitHub Releases (y or N).
 
 ## Quick and full builds
 
-A double-click runs the **quick** build. For the **full** build, open a terminal in the `pc` folder and add `-Full`, for example `Ember-Pro.cmd -Full`.
+A double-click runs the **quick** build. For the **full** build: open the `pc` folder, click the address bar, type `powershell` and press Enter, then run the file with `-Full` after it, for example `.\Ember-Pro.cmd -Full` (PowerShell needs the `.\` in front).
 
 | Size | Mode | Pre-training text | Fine-tuning examples (at most per job) | Epochs | Model file | Trains with |
 |---|---|---|---|---|---|---|
@@ -99,7 +99,7 @@ Close the window or press Ctrl+C at any time. Double-click the same file again a
 
 ## Where the output lands
 
-`Desktop\Ember-Output\<size>\`, for example `Desktop\Ember-Output\pro\`:
+`output\<size>\` inside the repo folder, for example `D:\ember\output\pro\`. It opens by itself at the end. It is kept out of git and away from the Desktop, which OneDrive often syncs.
 
 | File | What it is |
 |---|---|
@@ -122,12 +122,13 @@ The labelled data sources are pinned to exact versions (`llm/ember/data_pins.jso
 
 ## Uploading to GitHub Releases
 
-When the build is done the script asks `Upload the model to the GitHub Releases of poncema4/ember so your laptop can download it? [y/N]`. Only `y` uploads.
+When the build is done the script says that the repository is public, so an uploaded model file can be downloaded by anyone, and asks `Upload the model to the public GitHub Releases of poncema4/ember so your laptop can download it? [y/N]`. Only `y` uploads.
 
 - If you are not signed in to GitHub yet, the GitHub CLI opens the browser to sign in. Nothing is stored in the scripts.
 - GitHub release files must be under 2 GB, so a larger model is cut into parts (`.part001`, `.part002`, ...). A `manifest.json` lists the SHA-256 checksum of every part and of the whole file.
 - The release is named after the model and the date, for example `ember-pro-20261222`, and carries the parts, the manifest, the Modelfile, the report and the scores.
-- Running it again on the same day replaces the files of that release; the build itself is not repeated.
+- A new release is first created as a draft. Once every file is up, the script checks each file's size on GitHub and only then publishes the release, so the laptop never sees a half-uploaded model.
+- Running it again on the same day replaces the files of that release and checks them again; the build itself is not repeated. A rerun only to upload does not need the free disk space again.
 
 ## Getting the model onto the laptop
 
@@ -143,13 +144,14 @@ The Ember agent then lists `ember-pro` as installed (`npm run dev -- --setup`, o
 
 ## When something goes wrong
 
-Every stop prints a plain message saying what to do, and the full log is in `build.log`. The common ones:
+Every stop prints a plain message saying what to do (a network problem says so; run the same file again to resume), and the full log, including technical details, is in `output\<size>uild.log`. The common ones:
 
 | Message | What to do |
 |---|---|
 | No NVIDIA graphics card driver found | Install the NVIDIA driver, restart, run again |
 | PyTorch cannot see the GPU | Update the NVIDIA driver and restart; if it still fails, delete `.venv-pc` and run again |
-| Python 3.12 is not installed / git is not installed | Install it from the link shown, run again |
-| The agent-security job has no safe examples without the MCP tool descriptions | Sign in to GitHub (`gh auth login`), run again |
+| Python 3.12 or 3.13 is not installed / git is not installed | Install it from the link shown, run again |
+| The GitHub CLI (gh) is needed / GitHub sign-in is needed | Install gh, or run `gh auth login`, then run again |
+| The download of Qwen/... is incomplete | Run again: the download continues |
 | needs about N GB of free disk space | Free up space or extract the ZIP to a bigger drive |
 | Ollama is not installed or not running | Install or start Ollama, run again: only packaging and scoring are redone |
