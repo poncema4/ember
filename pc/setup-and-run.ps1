@@ -64,7 +64,23 @@ if (-not $gpu) {
     Stop-With 'nvidia-smi did not report a GPU. Restart the computer or reinstall the NVIDIA driver, then run this again.'
 }
 $cudaDriver = [version]'0.0'
-if ($smi -match 'CUDA Version:\s*([0-9]+\.[0-9]+)') { $cudaDriver = [version]$Matches[1] }
+# Newer drivers word this line differently ("CUDA Version", "CUDA Driver Version", "CUDA UMD Version"),
+# so accept any "CUDA ... <major>.<minor>" on one line.
+if ($smi -match 'CUDA[A-Za-z ]{0,25}:?\s*([0-9]{1,2}\.[0-9]{1,2})') { $cudaDriver = [version]$Matches[1] }
+if ($cudaDriver -lt [version]'1.0') {
+    # Fallback: the driver version number. NVIDIA's minimums: CUDA 13.0 needs driver 580+, CUDA 12.8 needs 570+.
+    $drv = (& nvidia-smi '--query-gpu=driver_version' '--format=csv,noheader' 2>$null | Select-Object -First 1)
+    if ("$drv" -match '^\s*([0-9]+)\.') {
+        $major = [int]$Matches[1]
+        if ($major -ge 580) { $cudaDriver = [version]'13.0' } elseif ($major -ge 570) { $cudaDriver = [version]'12.8' }
+        Say "Driver $("$drv".Trim()): using the CUDA level it guarantees ($cudaDriver)"
+    }
+}
+if ($cudaDriver -lt [version]'1.0') {
+    # Still unknown: use the CUDA 12.8 build. If the driver can't run it, the GPU test after installing PyTorch says so.
+    $cudaDriver = [version]'12.8'
+    Say 'Could not read the CUDA version from the driver; trying the CUDA 12.8 build (checked once PyTorch is installed).'
+}
 Say "GPU: $gpu (driver supports CUDA $cudaDriver)"
 
 # PyTorch builds for Windows / Python 3.12 on download.pytorch.org (checked 2026-12-21). The newest
