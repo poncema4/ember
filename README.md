@@ -99,11 +99,11 @@ See [llm/README.md](llm/README.md) for training, datasets and evaluation command
 | Phase | What | Status |
 |---|---|---|
 | 0 | Repo, agent, tests | done |
-| 1 | Baby GPT from scratch | done (full training run in progress) |
-| 2 | Playground: base model + CLI + agent | next |
-| 3 | Reference library for retrieval | planned |
+| 1 | Baby GPT from scratch | done (val loss 4.23 → 1.62) |
+| 2 | Playground: base model + CLI + agent | done |
+| 3 | Reference library for retrieval | done (957 CWE notes) |
 | 4 | Licensed datasets, converters, splits | in progress |
-| 5 | Baseline score of the plain base model | planned |
+| 5 | Baseline score of the plain base model | running |
 | 6 | LoRA fine-tune | planned |
 | 7 | Package as `ollama run ember` | planned |
 | 8 | Evaluate and publish results | planned |
