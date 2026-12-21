@@ -1,10 +1,13 @@
-import React, { useCallback, useMemo, useState } from "react";
-import { Box, Newline, render, Text, useApp, useInput } from "ink";
+import React, { useCallback, useState } from "react";
+import { readFile } from "node:fs/promises";
+import { Box, render, Text, useApp, useInput } from "ink";
 import TextInput from "ink-text-input";
 
 import type { CodingAgent } from "./agent.js";
-import { toolDefinitions } from "./tools.js";
+import { toolDefinitions, resolveWithinCwd } from "./tools.js";
 import type { ProviderName } from "./providers.js";
+import { buildSecurityPrompt, parseVerdict, type Verdict } from "./securityPrompts.js";
+import { flame, glyph, productName, tagline, theme } from "./theme.js";
 
 type StartReplOptions = {
   provider: ProviderName;
@@ -12,172 +15,186 @@ type StartReplOptions = {
   cwd: string;
 };
 
-type ChatEntry = {
-  role: "system" | "user" | "assistant";
-  text: string;
-};
+type ChatEntry =
+  | { role: "system" | "user" | "assistant"; text: string }
+  | { role: "verdict"; text: string; verdict: Verdict };
 
-function titleForProvider(provider: ProviderName): string {
-  return provider === "gemini" ? "Gemini Code" : "Claude Style Code";
+const HELP = [
+  "/check <text>    check a prompt, tool description or tool output (agent security)",
+  "/review <file>   review a code file for vulnerabilities (secure code review)",
+  "/tools           list the local tools the agent can use",
+  "/clear           start a new conversation",
+  "/exit            quit (or press Esc)",
+].join("\n");
+
+function VerdictCard({ verdict }: { verdict: Verdict }) {
+  const unsafe = verdict.verdict === "unsafe";
+  return (
+    <Box borderStyle="round" borderColor={unsafe ? theme.unsafe : theme.safe} flexDirection="column" paddingX={1}>
+      <Text bold color={unsafe ? theme.unsafe : theme.safe}>
+        {unsafe ? "UNSAFE" : "SAFE"}
+        <Text color={theme.ash}>
+          {"  "}
+          {verdict.findings.length} finding{verdict.findings.length === 1 ? "" : "s"}
+        </Text>
+      </Text>
+      {verdict.findings.map((f, i) => (
+        <Box key={`${f.category}-${i}`} flexDirection="column" marginTop={1}>
+          <Text>
+            <Text bold color={theme.glow}>{f.category}</Text>
+            <Text color={theme.ash}> · {f.severity}</Text>
+          </Text>
+          {f.evidence ? <Text>  {f.evidence}</Text> : null}
+          {f.fix ? <Text color={theme.safe}>  fix: {f.fix}</Text> : null}
+        </Box>
+      ))}
+    </Box>
+  );
+}
+
+function Header({ options }: { options: StartReplOptions }) {
+  return (
+    <Box borderStyle="round" borderColor={theme.smoke} paddingX={1}>
+      <Box marginRight={2}>
+        <Text color={theme.ember}>{flame}</Text>
+      </Box>
+      <Box flexDirection="column">
+        <Text>
+          <Text bold color={theme.glow}>{productName}</Text>
+          <Text color={theme.ash}> · {tagline}</Text>
+        </Text>
+        <Text color={theme.ash}>
+          {options.provider} · {options.model}
+        </Text>
+        <Text color={theme.ash}>{options.cwd}</Text>
+        <Text color={theme.smoke}>/check · /review · /help</Text>
+      </Box>
+    </Box>
+  );
+}
+
+function Entry({ entry }: { entry: ChatEntry }) {
+  if (entry.role === "verdict") return <VerdictCard verdict={entry.verdict} />;
+  if (entry.role === "user") {
+    return (
+      <Text color={theme.user}>
+        {glyph.user} {entry.text}
+      </Text>
+    );
+  }
+  if (entry.role === "assistant") {
+    return (
+      <Box>
+        <Text color={theme.ember}>{glyph.assistant} </Text>
+        <Text color={theme.assistant}>{entry.text}</Text>
+      </Box>
+    );
+  }
+  return (
+    <Text color={theme.ash}>
+      {glyph.system} {entry.text}
+    </Text>
+  );
 }
 
 function App({ agent, options }: { agent: CodingAgent; options: StartReplOptions }) {
   const { exit } = useApp();
   const [entries, setEntries] = useState<ChatEntry[]>([
-    {
-      role: "system",
-      text: "Ready. Ask naturally, or use /help, /tools, /clear, /exit.",
-    },
+    { role: "system", text: "Ready. Ask anything, or try /check and /review. /help lists commands." },
   ]);
   const [input, setInput] = useState("");
   const [isBusy, setIsBusy] = useState(false);
 
-  useInput((input, key) => {
-    if (key.escape && !isBusy) {
-      exit();
-    }
-    if (key.ctrl && input === "c") {
-      exit();
-    }
+  useInput((value, key) => {
+    if ((key.escape && !isBusy) || (key.ctrl && value === "c")) exit();
   });
 
-  const sidebarLines = useMemo(
-    () => [
-      "Tips",
-      "Type naturally to chat with the agent.",
-      "Use /tools to see local tool access.",
-      "Use /clear to reset the conversation.",
-      "Use /exit or Esc to quit.",
-    ],
-    [],
+  const push = (...more: ChatEntry[]) => setEntries((current) => [...current, ...more]);
+
+  const ask = useCallback(
+    async (prompt: string, security: boolean) => {
+      setIsBusy(true);
+      try {
+        const result = await agent.runTurn(prompt);
+        const verdict = security ? parseVerdict(result.text) : null;
+        push(
+          verdict
+            ? { role: "verdict", text: result.text, verdict }
+            : { role: "assistant", text: result.text || "(empty response)" },
+        );
+      } catch (error) {
+        push({ role: "system", text: error instanceof Error ? error.message : String(error) });
+      } finally {
+        setIsBusy(false);
+      }
+    },
+    [agent],
   );
 
   const submit = useCallback(
     async (value: string) => {
       const line = value.trim();
-      if (!line || isBusy) {
-        return;
-      }
-
+      if (!line || isBusy) return;
       setInput("");
+      const [command = "", ...rest] = line.split(/\s+/);
+      const arg = line.slice(command.length).trim();
 
-      if (line === "/exit") {
-        exit();
-        return;
-      }
-
-      if (line === "/clear") {
-        agent.clear();
-        setEntries([
-          {
-            role: "system",
-            text: "Conversation cleared.",
-          },
-        ]);
-        return;
-      }
-
-      if (line === "/help") {
-        setEntries((current) => [
-          ...current,
-          { role: "user", text: line },
-          {
-            role: "system",
-            text: "/help, /tools, /clear, /exit",
-          },
-        ]);
-        return;
-      }
-
-      if (line === "/tools") {
-        setEntries((current) => [
-          ...current,
-          { role: "user", text: line },
-          {
-            role: "system",
-            text: toolDefinitions.map((tool) => `${tool.name}: ${tool.description}`).join("\n"),
-          },
-        ]);
-        return;
-      }
-
-      setEntries((current) => [...current, { role: "user", text: line }]);
-      setIsBusy(true);
-
-      try {
-        const result = await agent.runTurn(line);
-        setEntries((current) => [
-          ...current,
-          {
-            role: "assistant",
-            text: result.text || "(empty response)",
-          },
-        ]);
-      } catch (error) {
-        setEntries((current) => [
-          ...current,
-          {
-            role: "system",
-            text: error instanceof Error ? error.message : String(error),
-          },
-        ]);
-      } finally {
-        setIsBusy(false);
+      switch (command) {
+        case "/exit":
+          exit();
+          return;
+        case "/clear":
+          agent.clear();
+          setEntries([{ role: "system", text: "Conversation cleared." }]);
+          return;
+        case "/help":
+          push({ role: "user", text: line }, { role: "system", text: HELP });
+          return;
+        case "/tools":
+          push(
+            { role: "user", text: line },
+            { role: "system", text: toolDefinitions.map((t) => `${t.name}: ${t.description}`).join("\n") },
+          );
+          return;
+        case "/check":
+        case "/review": {
+          push({ role: "user", text: line });
+          try {
+            let text = arg;
+            if (command === "/review") {
+              if (!arg || rest.length === 0) throw new Error("Usage: /review <file>");
+              text = await readFile(resolveWithinCwd(options.cwd, arg), "utf8");
+            }
+            await ask(buildSecurityPrompt(command === "/review" ? "code" : "agent", text), true);
+          } catch (error) {
+            push({ role: "system", text: error instanceof Error ? error.message : String(error) });
+          }
+          return;
+        }
+        default:
+          push({ role: "user", text: line });
+          await ask(line, false);
       }
     },
-    [agent, exit, isBusy],
+    [agent, ask, exit, isBusy, options.cwd],
   );
 
   return (
     <Box flexDirection="column" paddingX={1}>
-      <Text color="gray" italic>
-        Esc to cancel
-      </Text>
-      <Box marginTop={1} borderStyle="round" borderColor="#d97757" flexDirection="column" paddingX={1} paddingY={1}>
-        <Text color="#ff9c73">
-          {titleForProvider(options.provider)} v0.2
-        </Text>
-        <Box marginTop={1}>
-          <Box width="50%" flexDirection="column" paddingRight={2}>
-            <Text bold>Welcome back!</Text>
-            <Text>
-              Backend: {options.provider} · Model: {options.model}
-            </Text>
-            <Text>CWD: {options.cwd}</Text>
-            <Text color="#ff9c73">
-              {"  /\\_/\\\\\n ( o.o )\n  > ^ <"}
-            </Text>
-          </Box>
-          <Box width="50%" flexDirection="column" borderLeft paddingLeft={2}>
-            {sidebarLines.map((line) => (
-              <Text key={line}>{line}</Text>
-            ))}
-          </Box>
-        </Box>
-      </Box>
-      <Box marginTop={1}>
-        <Text color="gray">Interactive coding session with local tools.</Text>
-      </Box>
+      <Header options={options} />
       <Box flexDirection="column" marginTop={1}>
-        {entries.slice(-10).map((entry, index) => (
-          <Box key={`${entry.role}-${index}`} marginBottom={1} flexDirection="column">
-            <Text color={entry.role === "user" ? "cyan" : entry.role === "assistant" ? "green" : "yellow"}>
-              {entry.role === "user" ? ">" : entry.role === "assistant" ? "└" : "i"} {entry.role}
-            </Text>
-            <Text>{entry.text}</Text>
+        {entries.slice(-12).map((entry, index) => (
+          <Box key={`${entry.role}-${index}`} marginBottom={1}>
+            <Entry entry={entry} />
           </Box>
         ))}
       </Box>
-      {isBusy ? (
-        <Text color="gray">
-          thinking...
-          <Newline />
-        </Text>
-      ) : null}
-      <Box borderStyle="single" borderColor="gray" paddingX={1}>
-        <Text color="gray">{"> "}</Text>
-        <TextInput value={input} onChange={setInput} onSubmit={submit} />
+      {isBusy ? <Text color={theme.glow}>{glyph.assistant} working…</Text> : null}
+      <Box borderStyle="round" borderColor={isBusy ? theme.smoke : theme.ember} paddingX={1}>
+        <Text color={theme.ember}>{glyph.prompt}</Text>
+        <TextInput value={input} onChange={setInput} onSubmit={submit} placeholder="ask, /check <text>, /review <file>" />
       </Box>
+      <Text color={theme.smoke}>Esc to quit</Text>
     </Box>
   );
 }

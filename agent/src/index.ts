@@ -5,12 +5,12 @@ import pc from "picocolors";
 
 import { CodingAgent } from "./agent.js";
 import { startRepl } from "./cli.js";
-import { loadConfig } from "./config.js";
+import { loadConfig, PROVIDERS } from "./config.js";
 import { toolDefinitions } from "./tools.js";
 
 type ParsedArgs = {
   cwd: string;
-  provider?: "anthropic" | "gemini";
+  provider?: (typeof PROVIDERS)[number];
   model?: string;
   prompt?: string;
   showHelp: boolean;
@@ -22,12 +22,13 @@ function printHelp(): void {
   process.stdout.write(`Usage:\n`);
   process.stdout.write(`  npm run dev\n`);
   process.stdout.write(`  npm run dev -- "summarize this project"\n`);
-  process.stdout.write(`  npm run dev -- --provider gemini --cwd E:\\\\repo --model gemini-2.5-flash\n\n`);
+  process.stdout.write(`  npm run dev -- --model qwen3.5:2b      (local Ollama, the default)\n`);
+  process.stdout.write(`  npm run dev -- --provider gemini --model gemini-2.5-flash\n\n`);
   process.stdout.write(`Flags:\n`);
   process.stdout.write(`  --help   Show this help text\n`);
   process.stdout.write(`  --tools  List available local tools\n`);
   process.stdout.write(`  --cwd    Set the workspace root\n`);
-  process.stdout.write(`  --provider  Choose anthropic or gemini\n`);
+  process.stdout.write(`  --provider  local (default, Ollama on this machine), anthropic or gemini\n`);
   process.stdout.write(`  --model  Override the model for the chosen provider\n`);
 }
 
@@ -40,7 +41,7 @@ function printTools(): void {
 
 function parseArgs(argv: string[]): ParsedArgs {
   let cwd = process.cwd();
-  let provider: "anthropic" | "gemini" | undefined;
+  let provider: (typeof PROVIDERS)[number] | undefined;
   let model: string | undefined;
   const promptParts: string[] = [];
   let showHelp = false;
@@ -69,10 +70,11 @@ function parseArgs(argv: string[]): ParsedArgs {
     }
     if (arg === "--provider") {
       const next = argv[i + 1];
-      if (next !== "anthropic" && next !== "gemini") {
-        throw new Error(`--provider must be "anthropic" or "gemini" (got ${JSON.stringify(next ?? "")})`);
+      const match = PROVIDERS.find((p) => p === next);
+      if (match === undefined) {
+        throw new Error(`--provider must be one of ${PROVIDERS.join(", ")} (got ${JSON.stringify(next ?? "")})`);
       }
-      provider = next;
+      provider = match;
       i += 1;
       continue;
     }
@@ -116,6 +118,7 @@ async function main(): Promise<void> {
     apiKey: config.apiKey,
     model: config.model,
     cwd,
+    ...(config.baseURL ? { baseURL: config.baseURL } : {}),
   });
 
   if (prompt) {

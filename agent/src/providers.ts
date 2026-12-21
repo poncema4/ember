@@ -8,11 +8,13 @@ export type AgentTurnResult = {
   text: string;
 };
 
-export type ProviderName = "anthropic" | "gemini";
+export type ProviderName = "local" | "anthropic" | "gemini";
 
 const SYSTEM_PROMPT = `
-You are MyClaudeCode, a clean-room terminal coding assistant.
+You are Ember, a terminal assistant focused on security: checking AI agent inputs (prompts, MCP tool
+descriptions, tool outputs) and reviewing code for vulnerabilities. You also help with general coding.
 Work step by step, prefer inspecting files before editing, and use tools when needed.
+When asked for a security verdict, answer with only the requested JSON.
 When you use tools, keep tool inputs minimal and precise.
 Assume the workspace root is the allowed boundary and do not request paths outside it.
 `.trim();
@@ -28,8 +30,9 @@ export class AnthropicProvider implements LlmProvider {
   private readonly cwd: string;
   private readonly messages: MessageParam[] = [];
 
-  constructor(args: { apiKey: string; model: string; cwd: string }) {
-    this.client = new Anthropic({ apiKey: args.apiKey });
+  // baseURL lets the same Messages-API client talk to a local Ollama server (which serves /v1/messages).
+  constructor(args: { apiKey: string; model: string; cwd: string; baseURL?: string }) {
+    this.client = new Anthropic({ apiKey: args.apiKey, ...(args.baseURL ? { baseURL: args.baseURL } : {}) });
     this.model = args.model;
     this.cwd = args.cwd;
   }
