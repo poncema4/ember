@@ -77,6 +77,12 @@ const press = async (stdin, keys) => {
   await new Promise((r) => setTimeout(r, 60));
 };
 
+// A y/N question is a one-letter input: type the letter, then Enter confirms it.
+const answer = async (stdin, letter) => {
+  await press(stdin, letter);
+  await press(stdin, "\r");
+};
+
 async function fakeOllama({ tags = [] } = {}) {
   const requests = [];
   const server = http.createServer((req, res) => {
@@ -120,7 +126,7 @@ test("wizard, local: model not installed, answering no never downloads", async (
     await waitFor(stdout, "Which local model?");
     await press(stdin, "\r"); // qwen3.5:2b, not installed
     await waitFor(stdout, "Download qwen3.5:2b (about 2.7 GB)?");
-    await press(stdin, "n");
+    await answer(stdin, "n");
     await waitFor(stdout, "Not downloaded. Pick another model.");
     await press(stdin, "1");
     await waitFor(stdout, "Download qwen3.5:2b");
@@ -143,11 +149,11 @@ test("wizard, local: yes downloads with progress, then asks before saving", asyn
     await waitFor(stdout, "Which local model?");
     await press(stdin, "\r");
     await waitFor(stdout, "Download qwen3.5:2b");
-    await press(stdin, "y");
+    await answer(stdin, "y");
     await waitFor(stdout, "Remember this choice?");
     assert.equal(ollama.pulls(), 1);
     assert.match(stdout.all, /40%/);
-    await press(stdin, "n");
+    await answer(stdin, "n");
     assert.deepEqual(await done, { provider: "local", model: "qwen3.5:2b", saveChoice: false, saveKey: false });
   } finally {
     await ollama.close();
@@ -163,7 +169,7 @@ test("wizard, local: an installed model is used without any download question", 
     await waitFor(stdout, "llama3.2:3b");
     await press(stdin, "2");
     await waitFor(stdout, "Remember this choice?");
-    await press(stdin, "y");
+    await answer(stdin, "y");
     assert.deepEqual(await done, { provider: "local", model: "llama3.2:3b", saveChoice: true, saveKey: false });
     assert.equal(ollama.pulls(), 0);
     assert.ok(!stdout.all.includes("Download"), "no download prompt for an installed model");
@@ -194,8 +200,8 @@ test("wizard, hosted: bad key is re-asked, good key masked, then model and save 
   };
   const { stdin, stdout, done } = start({}, { fetchImpl });
   await waitFor(stdout, "Which model do you want Ember to use?");
-  await press(stdin, "3");
-  await waitFor(stdout, "Paste your Anthropic / Claude API key");
+  await press(stdin, "2");
+  await waitFor(stdout, "Paste your Anthropic (Claude) API key");
   await press(stdin, "sk-ant-wrong-key-0000");
   await press(stdin, "\r");
   await waitFor(stdout, "not accepted (HTTP 401)");
@@ -205,9 +211,10 @@ test("wizard, hosted: bad key is re-asked, good key masked, then model and save 
   await press(stdin, "\r"); // default model
   await waitFor(stdout, "Save the key?");
   assert.match(stdout.all, /9876/);
-  await press(stdin, "y");
+  await answer(stdin, "y");
   await waitFor(stdout, "Remember this choice?");
-  await press(stdin, "y");
+  assert.match(stdout.fresh, /Save the key\? answered y/);
+  await answer(stdin, "y");
   assert.deepEqual(await done, {
     provider: "anthropic",
     model: "claude-sonnet-4-20250514",
@@ -252,7 +259,7 @@ test("wizard, local: any key other than y at the download question answers no", 
     await waitFor(stdout, "Which local model?");
     await press(stdin, "\r");
     await waitFor(stdout, "Download qwen3.5:2b");
-    await press(stdin, "x");
+    await answer(stdin, "x");
     await waitFor(stdout, "Not downloaded. Pick another model.");
     stdin.write("\u0003");
     assert.equal(await done, null);
@@ -262,7 +269,7 @@ test("wizard, local: any key other than y at the download question answers no", 
   }
 });
 
-test("wizard, openai: a bad address shows an error; a local server needs no key", async () => {
+test("wizard, other server: a bad address shows an error; a local server needs no key", async () => {
   const calls = [];
   const fetchImpl = async (url, init) => {
     calls.push({ url, auth: init.headers.authorization });
@@ -270,7 +277,7 @@ test("wizard, openai: a bad address shows an error; a local server needs no key"
   };
   const { stdin, stdout, done } = start({ OPENAI_API_KEY: "sk-saved-key-for-openai-0001" }, { fetchImpl });
   await waitFor(stdout, "Which model do you want Ember to use?");
-  await press(stdin, "2");
+  await press(stdin, "0"); // the 10th entry, "Other OpenAI-compatible server"
   await waitFor(stdout, "Which server?");
   await press(stdin, "not a url");
   await press(stdin, "\r");
@@ -300,8 +307,8 @@ test("wizard, hosted: a pasted key with a line break is refused and never shown"
   };
   const { stdin, stdout, done } = start({}, { fetchImpl });
   await waitFor(stdout, "Which model do you want Ember to use?");
-  await press(stdin, "3");
-  await waitFor(stdout, "Paste your Anthropic / Claude API key");
+  await press(stdin, "2");
+  await waitFor(stdout, "Paste your Anthropic (Claude) API key");
   await press(stdin, "sk-line1 line2-0000");
   await press(stdin, "\r");
   await waitFor(stdout, "doesn't look like an API key");
@@ -329,4 +336,92 @@ test("no terminal with --setup: says setup needs a terminal, not 'not set up yet
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("wizard, y/N: the typed letter shows before Enter, Backspace changes it, the answer stays visible", async () => {
+  const ollama = await fakeOllama();
+  try {
+    const { stdin, stdout, done } = start({ OLLAMA_BASE_URL: ollama.base });
+    await waitFor(stdout, "Which model do you want Ember to use?");
+    await press(stdin, "1");
+    await waitFor(stdout, "Which local model?");
+    await press(stdin, "\r");
+    await waitFor(stdout, "Download qwen3.5:2b");
+    await press(stdin, "y");
+    await waitFor(stdout, "[y/N] y");
+    assert.equal(ollama.pulls(), 0, "a letter alone does not answer");
+    await press(stdin, "\x7f"); // Backspace
+    await new Promise((r) => setTimeout(r, 80));
+    assert.doesNotMatch(stdout.last.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, ""), /\[y\/N\] y/);
+    await press(stdin, "n");
+    await waitFor(stdout, "[y/N] n");
+    await press(stdin, "\r");
+    await waitFor(stdout, "Not downloaded. Pick another model.");
+    assert.match(stdout.fresh, /Download qwen3\.5:2b \(about 2\.7 GB\)\? answered n/);
+    stdin.write("\u0003");
+    assert.equal(await done, null);
+    assert.equal(ollama.pulls(), 0);
+  } finally {
+    await ollama.close();
+  }
+});
+
+test("wizard, Kimi preset: no URL to type, its own key variable, Moonshot's address", async () => {
+  const calls = [];
+  const fetchImpl = async (url, init) => {
+    calls.push({ url, auth: init.headers.authorization });
+    return new Response("{}", { status: 200 });
+  };
+  // A saved OpenAI key must never be offered to (or sent to) Moonshot.
+  const { stdin, stdout, done } = start({ OPENAI_API_KEY: "sk-saved-key-for-openai-0001" }, { fetchImpl });
+  await waitFor(stdout, "Which model do you want Ember to use?");
+  await press(stdin, "6");
+  await waitFor(stdout, "Paste your Kimi (Moonshot AI) API key");
+  assert.match(stdout.fresh, /Ember reads it from MOONSHOT_API_KEY\./);
+  assert.ok(!stdout.fresh.includes("already saved"));
+  await press(stdin, "sk-moonshot-test-key-4242");
+  await press(stdin, "\r");
+  await waitFor(stdout, "Key accepted.");
+  assert.match(stdout.fresh, /kimi-k3\.1-pro/);
+  await press(stdin, "\r"); // the default model
+  await waitFor(stdout, "Save the key?");
+  assert.match(stdout.fresh, /as MOONSHOT_API_KEY/);
+  await answer(stdin, "n");
+  await waitFor(stdout, "Remember this choice?");
+  await answer(stdin, "y");
+  assert.deepEqual(await done, {
+    provider: "openai",
+    model: "kimi-k3.1-pro",
+    apiKey: "sk-moonshot-test-key-4242",
+    baseURL: "https://api.moonshot.ai/v1",
+    preset: "kimi",
+    saveChoice: true,
+    saveKey: false,
+  });
+  assert.deepEqual(calls, [{ url: "https://api.moonshot.ai/v1/models", auth: "Bearer sk-moonshot-test-key-4242" }]);
+});
+
+test("wizard, provider list: Local first, cloud presets alphabetical, Other last", async () => {
+  const { stdin, stdout, done } = start({});
+  await waitFor(stdout, "Which model do you want Ember to use?");
+  const screen = stdout.all.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "");
+  const order = [
+    "Local model with Ollama",
+    "Anthropic (Claude)",
+    "DeepSeek",
+    "Gemini (Google)",
+    "Groq",
+    "Kimi (Moonshot AI)",
+    "OpenAI (ChatGPT)",
+    "OpenRouter",
+    "Qwen (Alibaba Cloud Model Studio)",
+    "Other OpenAI-compatible server",
+  ];
+  const at = order.map((label) => screen.indexOf(label));
+  assert.ok(at.every((i) => i >= 0), `all listed: ${at}`);
+  assert.deepEqual([...at].sort((a, b) => a - b), at, "in this order");
+  // No line wider than the 120-column fake terminal (nothing wraps into the next entry).
+  for (const line of screen.split("\n")) assert.ok(line.length <= 120, `too wide: ${line}`);
+  stdin.write("\u0003");
+  assert.equal(await done, null);
 });

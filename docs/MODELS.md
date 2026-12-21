@@ -74,22 +74,41 @@ The recommendation is only the first entry in the list. When the size from these
 | Best for | Checking many inputs fast | Tricky code or long prompts |
 
 - Start in Deep mode with `npm run dev -- --deep` or `EMBER_MODE=deep` in `agent/.env`. Switch at any time with `/mode deep` and `/mode quick`. The current mode is shown in the header, and `/check`, `/review` and chat all use it.
-- On Ollama models (Ember and Qwen) Quick mode switches thinking off. On an OpenAI-compatible server on your own computer, Quick sends `reasoning_effort: none` and Deep leaves it out, so a thinking model can reason. Any other `OPENAI_REASONING_EFFORT` you set is kept in both modes. Gemini requests are the same in both modes.
+- On Ollama models (Ember and Qwen) Quick mode switches thinking off. On DeepSeek and Qwen (Model Studio) Quick sends each provider's own switch (`thinking: {type: "disabled"}`, `enable_thinking: false`) and Deep leaves thinking on. Kimi K3 models always think, so both modes are the same there. On an OpenAI-compatible server on your own computer, Quick sends `reasoning_effort: none` and Deep leaves it out, so a thinking model can reason. Any other `OPENAI_REASONING_EFFORT` you set is kept in both modes. Gemini requests are the same in both modes.
 
 ## Using Ember with other models
 
-The agent works with any of these providers. Pick one in setup, with `/model`, with `--provider` and `--model` on the command line, or with `EMBER_PROVIDER` in `agent/.env`.
+The agent works with any of these providers. Pick one in setup or with `/model`; setup has a ready entry for each cloud provider below, so there is no address to type.
+
+| Choice in setup | What you need | Default model | Key variable |
+|---|---|---|---|
+| Local model with Ollama | [Ollama](https://ollama.com/download) on this computer, no key | `qwen3.5:2b` (or the Ember size that fits) | none |
+| Anthropic (Claude) | an API key from [console.anthropic.com](https://console.anthropic.com/settings/keys) | `claude-sonnet-4-20250514` | `ANTHROPIC_API_KEY` |
+| DeepSeek | an API key from [platform.deepseek.com](https://platform.deepseek.com/api_keys) | `deepseek-flash` | `DEEPSEEK_API_KEY` |
+| Gemini (Google) | an API key from [Google AI Studio](https://aistudio.google.com/apikey) | `gemini-2.5-flash` | `GEMINI_API_KEY` |
+| Groq | an API key from [console.groq.com](https://console.groq.com/keys) | `openai/gpt-oss-120b` | `GROQ_API_KEY` |
+| Kimi (Moonshot AI) | an API key from [platform.kimi.ai](https://platform.kimi.ai/console/api-keys) | `kimi-k3.1-pro` | `MOONSHOT_API_KEY` |
+| OpenAI (ChatGPT) | an API key from [platform.openai.com](https://platform.openai.com/api-keys) | `gpt-5-mini` | `OPENAI_API_KEY` |
+| OpenRouter (Kimi, Qwen, DeepSeek, Llama and more with one key) | an API key from [openrouter.ai](https://openrouter.ai/settings/keys) | `moonshotai/kimi-k3.1-pro` | `OPENROUTER_API_KEY` |
+| Qwen (Alibaba Cloud Model Studio) | an API key for the international (Singapore) region from [Model Studio](https://modelstudio.console.alibabacloud.com/) | `qwen3.7-plus` | `DASHSCOPE_API_KEY` |
+| Other OpenAI-compatible server | its address (LM Studio, vLLM, a company gateway); a key unless it runs on this computer | you type it | `OPENAI_API_KEY` |
+
+DeepSeek, Groq, Kimi, OpenAI, OpenRouter, Qwen and Other all run on Ember's OpenAI-compatible client: setup saves `EMBER_PROVIDER=openai`, the provider's address as `OPENAI_BASE_URL` and the model as `OPENAI_MODEL`. The key goes in the provider's own variable, so each key is only ever sent to its own provider: with `OPENAI_BASE_URL` set to Moonshot's address, Ember reads `MOONSHOT_API_KEY` and never `OPENAI_API_KEY`. The addresses are `https://api.deepseek.com`, `https://api.groq.com/openai/v1`, `https://api.moonshot.ai/v1`, `https://openrouter.ai/api/v1` and `https://dashscope-intl.aliyuncs.com/compatible-mode/v1`. Model Studio keys belong to one region; this address is the international (Singapore) one.
+
+Thinking models (Kimi, DeepSeek, Qwen, many OpenRouter models) send their reasoning with each answer; Ember sends it back unchanged during a tool conversation, as those providers require.
+
+You can also set things by hand, with `--provider` and `--model` on the command line or `EMBER_PROVIDER` in `agent/.env`:
 
 | Provider | `EMBER_PROVIDER` | Settings |
 |---|---|---|
 | Local Ollama (default; no key; nothing leaves the computer) | `local` | `EMBER_MODEL`, `OLLAMA_BASE_URL` (default `http://127.0.0.1:11434`) |
-| OpenAI, or any OpenAI-compatible server (OpenRouter, Groq, LM Studio, vLLM, Ollama's `/v1`) | `openai` | `OPENAI_API_KEY`, `OPENAI_BASE_URL` (default `https://api.openai.com/v1`), `OPENAI_MODEL` (default `gpt-5-mini`) |
+| OpenAI, the presets above, or any OpenAI-compatible server (LM Studio, vLLM, Ollama's `/v1`) | `openai` | `OPENAI_BASE_URL` (default `https://api.openai.com/v1`), `OPENAI_MODEL` (default `gpt-5-mini`), and the key: the preset's variable for a preset address, `OPENAI_API_KEY` for OpenAI and any other server |
 | Anthropic | `anthropic` | `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL` |
 | Google Gemini | `gemini` | `GEMINI_API_KEY`, `GEMINI_MODEL` |
 
 Example: `npm run dev -- --provider openai --model gpt-5-mini`.
 
-- **Keys stay safe in transit.** `OPENAI_BASE_URL` must use `https://`, except for a server on your own computer (`localhost`, `127.0.0.1` or `::1`), which also needs no key. A key saved for OpenAI is never sent to a different address typed in setup.
+- **Keys stay safe in transit.** `OPENAI_BASE_URL` must use `https://`, except for a server on your own computer (`localhost`, `127.0.0.1` or `::1`), which also needs no key. A saved key is only offered for, and only sent to, the provider it belongs to.
 - **Only `agent/.env` is read**, never a `.env` in the folder you start Ember from. `EMBER_ENV_FILE` points to a different settings file.
 - **Other settings:** `EMBER_MODE` (quick or deep), `EMBER_REFERENCE_DIR` (where the reference notes are; MITRE's CWE notes are in its `cwe` folder, default `data/reference`), `EMBER_SHELL_TIMEOUT_MS` (the shell time limit, default 60 seconds), `EMBER_ALLOW_TOOLS=1` (same as `--allow-tools`).
 - **Claude-format proxies.** `npm run proxy:ollama` and `npm run proxy:compat` let clients that speak the Claude Messages API use a local or OpenAI-compatible model. They listen only on `127.0.0.1` and always need a session token: set `ANTHROPIC_AUTH_TOKEN`, or use the random token they print at start. Clients send it as `x-api-key` or `Authorization: Bearer`.

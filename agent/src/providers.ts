@@ -3,6 +3,7 @@ import type { MessageParam, ToolResultBlockParam } from "@anthropic-ai/sdk/resou
 import { GoogleGenAI, FunctionCallingConfigMode } from "@google/genai";
 
 import { maxTokensFor, type Mode } from "./mode.js";
+import { presetForBaseURL } from "./presets.js";
 import { redactSecret } from "./sanitize.js";
 import { executeTool, toolDefinitions, type ConfirmTool } from "./tools.js";
 
@@ -317,13 +318,18 @@ type OpenAIToolCall = {
   function: { name: string; arguments: string };
 };
 
+// reasoning_content (Kimi, DeepSeek, Qwen) and reasoning_details (OpenRouter) are kept on the
+// assistant message and sent back as received: Kimi K3 and DeepSeek in thinking mode refuse a tool
+// conversation without them. Servers that never send them (OpenAI, Groq) never get them back.
+type OpenAIReasoning = { reasoning_content?: string; reasoning_details?: unknown[] };
+
 type OpenAIMessage =
   | { role: "system" | "user"; content: string }
-  | { role: "assistant"; content: string | null; tool_calls?: OpenAIToolCall[] }
+  | ({ role: "assistant"; content: string | null; tool_calls?: OpenAIToolCall[] } & OpenAIReasoning)
   | { role: "tool"; tool_call_id: string; content: string };
 
 type OpenAIChatResponse = {
-  choices?: Array<{ message?: { content?: string | null; tool_calls?: OpenAIToolCall[] } }>;
+  choices?: Array<{ message?: { content?: string | null; tool_calls?: OpenAIToolCall[] } & OpenAIReasoning }>;
 };
 
 const OPENAI_DEFAULT_TIMEOUT_MS = 120_000;
@@ -345,6 +351,8 @@ export class OpenAIProvider implements LlmProvider {
   private readonly timeoutMs: number;
   private readonly maxResponseBytes: number;
   private readonly reasoningEffort: string | undefined;
+  private readonly quickBody: Readonly<Record<string, unknown>>;
+  private readonly fetchImpl: typeof fetch;
   private readonly messages: OpenAIMessage[] = [];
 
   constructor(args: {
@@ -357,6 +365,8 @@ export class OpenAIProvider implements LlmProvider {
     confirmTool?: ConfirmTool;
     maxResponseBytes?: number;
     mode?: Mode;
+    /** Tests pass a fake; defaults to the global fetch. */
+    fetchImpl?: typeof fetch;
   }) {
     this.apiKey = args.apiKey;
     this.model = args.model;
@@ -367,14 +377,19 @@ export class OpenAIProvider implements LlmProvider {
     this.confirmTool = args.confirmTool;
     this.reasoningEffort = args.reasoningEffort || undefined;
     this.mode = args.mode ?? "quick";
+    this.fetchImpl = args.fetchImpl ?? fetch;
+    // A preset server's documented Quick-mode switch (thinking off), matched on its address.
+    this.quickBody = presetForBaseURL(this.baseURL)?.quickBody ?? {};
   }
 
   // Deep drops reasoning_effort "none" (the fast default for servers on this computer), so a
   // thinking model reasons before it answers. Any other effort the user set is kept.
-  private extra(): { reasoning_effort?: string } {
+  // Quick also adds the preset's thinking-off switch (DeepSeek, Qwen on Model Studio).
+  private extra(): Record<string, unknown> {
+    const quick = this.mode === "quick" ? this.quickBody : {};
     const effort = this.reasoningEffort;
-    if (!effort || (this.mode === "deep" && effort.toLowerCase() === "none")) return {};
-    return { reasoning_effort: effort };
+    if (!effort || (this.mode === "deep" && effort.toLowerCase() === "none")) return { ...quick };
+    return { ...quick, reasoning_effort: effort };
   }
 
   clear(): void {
@@ -439,6 +454,8 @@ export class OpenAIProvider implements LlmProvider {
         role: "assistant",
         content,
         ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {}),
+        ...(typeof message.reasoning_content === "string" ? { reasoning_content: message.reasoning_content } : {}),
+        ...(Array.isArray(message.reasoning_details) ? { reasoning_details: message.reasoning_details } : {}),
       });
 
       if (content && content.length > 0) {
@@ -483,7 +500,7 @@ export class OpenAIProvider implements LlmProvider {
     let res: Response;
     let text: string;
     try {
-      res = await fetch(url, {
+      res = await this.fetchImpl(url, {
         method: "POST",
         headers: {
           "content-type": "application/json",
