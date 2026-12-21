@@ -35,7 +35,8 @@ from .fetch_data import ROOT, stream_download
 from .release import PART_BYTES, join_parts, sha256_file, split_file
 
 NAME = "ember-data"
-REPO = "poncema4/ember"
+# The data has its own repository so the Ember repository's Releases hold only the four models.
+REPO = "poncema4/ember-data"
 API = "https://api.github.com"
 HOSTS = {"api.github.com", "github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"}
 RAW_HOSTS = {"raw.githubusercontent.com"}

@@ -47,3 +47,17 @@ test("reference folder: EMBER_REFERENCE_DIR wins, else data/reference/cwe in the
   assert.equal(defaultCweDir({ EMBER_REFERENCE_DIR: "/x/ref" }), path.join("/x/ref", "cwe"));
   assert.ok(defaultCweDir({}).endsWith(path.join("data", "reference", "cwe")));
 });
+
+test("the card's mitigation ends at a whole sentence; /explain keeps the full text", async () => {
+  const { shortenToSentences } = await import("../src/cweNotes.ts");
+  const long = "Use a vetted library or framework that does not allow this weakness to occur. " +
+    "For example, consider using persistence layers such as Hibernate, which can provide significant protection against SQL injection if used properly. " +
+    "Another sentence that would push it well past the limit of three hundred and twenty characters for sure, yes.";
+  const short = shortenToSentences(long);
+  assert.ok(short.length <= 320 && short.endsWith("."), short);
+  assert.ok(!short.endsWith("protec…"));
+  const oneLong = "word ".repeat(100).trim();
+  const cut = shortenToSentences(oneLong);
+  assert.ok(cut.endsWith("…") && !cut.includes("wor…") && cut.length <= 320);
+  assert.equal(shortenToSentences("Short."), "Short.");
+});

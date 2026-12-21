@@ -172,7 +172,7 @@ function CweCard({ note }: { note: CweNote }) {
         <Text color={theme.assistant}> {clean(note.name)}</Text>
       </Text>
       {note.alsoKnownAs ? <Text color={theme.ash}>also known as: {clean(note.alsoKnownAs)}</Text> : null}
-      {note.mitigation ? <Text color={theme.safe}>mitigation: {clean(note.mitigation)}</Text> : null}
+      {note.mitigationFull ? <Text color={theme.safe}>mitigation: {clean(note.mitigationFull)}</Text> : null}
       <Text color={theme.smoke}>from MITRE's CWE list (local notes)</Text>
     </Box>
   );
