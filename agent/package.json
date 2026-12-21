@@ -1,6 +1,7 @@
 {
   "name": "ember-agent",
   "version": "0.1.0",
+  "license": "MIT",
   "private": true,
   "type": "module",
   "description": "Ember terminal coding agent with a multi-provider setup and a Claude-format proxy that runs on local Ollama models.",

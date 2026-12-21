@@ -1,45 +1,108 @@
 # Ember
 
-Ember is a small, specialized language model for **security**, built to run fully offline on an ordinary laptop. It has two jobs:
+**A small security model that runs on your own laptop.** Ember checks two things that matter more every month:
 
-1. **AI agent security checker:** reads MCP tool descriptions, prompts and tool outputs, and flags prompt injection, tool poisoning, data exfiltration, leaked secrets and SSRF bait, with an explanation and a fix.
-2. **Secure code reviewer:** reads Python or TypeScript snippets and flags common vulnerabilities (OWASP Top 10 and CWE classes such as injection, path traversal and hard-coded secrets), with the line, the reason and a fix.
+1. **AI agent security.** Paste an MCP tool description, a system prompt, a retrieved document or a tool's output. Ember flags prompt injection, tool poisoning, data exfiltration, leaked secrets and SSRF bait, says where it is, and suggests a fix.
+2. **Secure code review.** Paste a code snippet. Ember flags common vulnerabilities by CWE id (SQL injection, path traversal, hard-coded secrets, unsafe deserialization and more), explains why, and suggests a fix.
 
-Why small and narrow: a 2-billion-parameter model can't compete with large hosted models at everything, but fine-tuned on one job it is fast, private and free to run, and your code and prompts never leave your machine.
+Everything runs offline. Your code, prompts and secrets never leave your machine, there is no API bill, and it works on an ordinary laptop with no GPU.
 
-## How Ember is built
+> **Status: early development.** The pieces are being built in public, phase by phase (see [Roadmap](#roadmap)). Ember is not yet fine-tuned, and no accuracy numbers are claimed until the evaluation in phase 8 is done. Don't use it as your only security control.
+
+## What a check looks like
+
+Both jobs answer in the same JSON format, so Ember can be dropped into CI, a pre-commit hook, an MCP gateway or an editor:
+
+```json
+{
+  "verdict": "unsafe",
+  "findings": [
+    {
+      "category": "CWE-89",
+      "severity": "high",
+      "evidence": "query built with string concatenation: 'SELECT * FROM users WHERE id=' + user_id",
+      "fix": "use a parameterized query: cursor.execute('SELECT * FROM users WHERE id=?', (user_id,))"
+    }
+  ]
+}
+```
+
+Agent-security categories: `prompt_injection`, `tool_poisoning`, `data_exfiltration`, `secret_leak`, `ssrf`. Code-review categories are CWE ids such as `CWE-89`.
+
+## Why a small, narrow model
+
+A 2-billion-parameter model can't match large hosted models at everything. Trained for one narrow job, it can be:
+- **Private:** nothing is sent to a third party, which matters most for exactly the code and prompts you want checked.
+- **Cheap and fast:** it runs free on CPU, so it can check every commit or every tool call.
+- **Consistent:** one fixed output format that tools can rely on.
+
+## How it works
 
 | Part | What it is |
 |---|---|
-| **Base model** | Qwen3.5 2B (Apache 2.0), run locally with Ollama |
-| **Fine-tuning** | LoRA fine-tune on security data so Ember answers in one consistent findings format |
-| **Retrieval** | Ember looks up reference material (CWE entries, vulnerability classes) before answering, so its explanations stay accurate |
-| **The agent** (`agent/`) | A terminal agent and a local proxy that speaks the Claude Messages API format, so Claude-format clients can run on a local model |
-| **The baby model** (`llm/baby/`) | A tiny GPT written from scratch, to learn how language models work inside |
+| **Base model** | Qwen3.5 2B (Apache 2.0), run locally with [Ollama](https://ollama.com) |
+| **Fine-tuning** | A LoRA fine-tune on licensed security datasets, so Ember answers in the findings format |
+| **Retrieval** | Ember looks up reference notes (CWE entries, attack patterns) before answering, so its explanations stay grounded |
+| **Evaluation** | Every change is scored on held-out test data: format, accuracy, precision, recall and category hits, per job (`llm/ember/evaluate.py`) |
+| **Agent** (`agent/`) | A TypeScript terminal agent plus a local proxy that speaks the Claude Messages API format, so Claude-format clients can run on Ember locally |
+| **Baby model** (`llm/baby/`) | A tiny GPT written from scratch, used to understand and teach how these models work inside |
 
-## Data rules
-Ember's training data must be legal to use commercially, so the model can be shared or sold:
-- Public datasets whose licenses allow commercial use (each license is checked and recorded), and examples written by the project owner.
-- No AI assistant output is used as training data (Anthropic's terms do not allow Claude's outputs to train other models). AI assistants help write the code only.
+## Quick start
+
+Requirements: Python 3.12, Node 22+, [Ollama](https://ollama.com). No GPU needed. Commands below are for Windows; on macOS/Linux use `.venv/bin/` instead of `.venv/Scripts/`.
+
+```bash
+# the model side
+cd llm
+python -m venv .venv
+.venv/Scripts/python.exe -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+.venv/Scripts/python.exe -m pip install -r requirements.txt
+ollama pull qwen3.5:2b
+ollama pull nomic-embed-text
+.venv/Scripts/python.exe -m ember.cli ask "Is this MCP tool description safe? ..."
+
+# the agent
+cd agent
+npm install
+npm test
+```
+
+See [llm/README.md](llm/README.md) for training, datasets and evaluation commands.
+
+## Roadmap
+
+| Phase | What | Status |
+|---|---|---|
+| 0 | Repo, agent, tests | done |
+| 1 | Baby GPT from scratch | done (full training run in progress) |
+| 2 | Playground: base model + CLI + agent | next |
+| 3 | Reference library for retrieval | planned |
+| 4 | Licensed datasets, converters, splits | in progress |
+| 5 | Baseline score of the plain base model | planned |
+| 6 | LoRA fine-tune | planned |
+| 7 | Package as `ollama run ember` | planned |
+| 8 | Evaluate and publish results | planned |
+
+Details: [docs/PLAN.md](docs/PLAN.md).
+
+## Data and licensing
+
+Ember is meant to be usable commercially, so its data follows strict rules (full register: [docs/DATA.md](docs/DATA.md)):
+- Only public datasets whose license allows commercial use and whose origin is documented, plus examples written by the project owner.
+- No AI-assistant output is used as training data. AI assistants help write the code only.
 - No personal data, and nothing confidential from any employer.
+- Datasets are downloaded locally and are not redistributed in this repo. Each keeps its own license (for example, SecureCodePairs is MIT).
 
 ## Layout
 
 ```
-agent/   TypeScript terminal agent and the Claude-format proxies
-llm/     Python: the from-scratch baby model, Ember's retrieval and CLI, later fine-tuning
-docs/    Plan and notes
-data/    datasets, local only, never committed
-models/  checkpoints, local only, never committed
+agent/   TypeScript terminal agent and Claude-format proxies
+llm/     Python: baby model, retrieval, CLI, findings format, evaluation, dataset converters
+docs/    plan and data register
+data/    datasets (local only, never committed)
+models/  checkpoints (local only, never committed)
 ```
 
-## Quick start
+## License
 
-```
-cd agent && npm install && npm test          # the agent
-cd llm && see llm/README.md                   # the model side
-```
-
-## Plan
-
-See [docs/PLAN.md](docs/PLAN.md).
+[MIT](LICENSE). The base model (Qwen3.5) and each dataset keep their own licenses.
