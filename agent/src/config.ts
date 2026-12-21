@@ -25,6 +25,9 @@ const envSchema = z.object({
   OPENAI_API_KEY: z.string().optional(),
   OPENAI_BASE_URL: z.string().optional(),
   OPENAI_MODEL: z.string().min(1).default("gpt-5-mini"),
+  // Sent as reasoning_effort. Local servers default to "none": thinking models (Qwen3.5 on Ollama /v1)
+  // otherwise reason for a long time before answering (measured: 25 s vs 0.8 s for a tiny reply).
+  OPENAI_REASONING_EFFORT: z.string().optional(),
 });
 
 export type AppConfig = {
@@ -32,6 +35,7 @@ export type AppConfig = {
   apiKey: string;
   model: string;
   baseURL?: string;
+  reasoningEffort?: string;
 };
 
 export function loadConfig(
@@ -75,7 +79,14 @@ export function loadConfig(
         "OPENAI_API_KEY is required for --provider openai (not needed when OPENAI_BASE_URL points at localhost or 127.0.0.1)",
       );
     }
-    return { provider, apiKey, model: overrides?.model ?? d.OPENAI_MODEL, baseURL };
+    const effort = d.OPENAI_REASONING_EFFORT?.trim() ?? (LOCAL_HOSTS.has(url.hostname) ? "none" : "");
+    return {
+      provider,
+      apiKey,
+      model: overrides?.model ?? d.OPENAI_MODEL,
+      baseURL,
+      ...(effort ? { reasoningEffort: effort } : {}),
+    };
   }
 
   if (provider === "gemini") {

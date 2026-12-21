@@ -313,14 +313,16 @@ export class OpenAIProvider implements LlmProvider {
   private readonly cwd: string;
   private readonly baseURL: string;
   private readonly timeoutMs: number;
+  private readonly extra: { reasoning_effort?: string };
   private readonly messages: OpenAIMessage[] = [];
 
-  constructor(args: { apiKey: string; model: string; cwd: string; baseURL: string; timeoutMs?: number }) {
+  constructor(args: { apiKey: string; model: string; cwd: string; baseURL: string; timeoutMs?: number; reasoningEffort?: string }) {
     this.apiKey = args.apiKey;
     this.model = args.model;
     this.cwd = args.cwd;
     this.baseURL = args.baseURL.replace(/\/+$/, "");
     this.timeoutMs = args.timeoutMs ?? OPENAI_DEFAULT_TIMEOUT_MS;
+    this.extra = args.reasoningEffort ? { reasoning_effort: args.reasoningEffort } : {};
   }
 
   clear(): void {
@@ -331,6 +333,7 @@ export class OpenAIProvider implements LlmProvider {
     const body: Record<string, unknown> = {
       model: this.model,
       temperature: 0,
+      ...this.extra,
       messages: [
         { role: "system", content: CHECK_SYSTEM_PROMPT },
         { role: "user", content: prompt },
@@ -364,6 +367,7 @@ export class OpenAIProvider implements LlmProvider {
     for (let i = 0; i < 8; i += 1) {
       const response = await this.post({
         model: this.model,
+        ...this.extra,
         messages: [{ role: "system", content: SYSTEM_PROMPT }, ...this.messages],
         tools,
       });

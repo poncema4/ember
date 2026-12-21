@@ -7,7 +7,7 @@ export type AgentTurnResult = {
 export class CodingAgent {
   private readonly provider: LlmProvider;
 
-  constructor(args: { provider: ProviderName; apiKey: string; model: string; cwd: string; baseURL?: string }) {
+  constructor(args: { provider: ProviderName; apiKey: string; model: string; cwd: string; baseURL?: string; reasoningEffort?: string }) {
     if (args.provider === "gemini") {
       this.provider = new GeminiProvider({
         apiKey: args.apiKey,
@@ -26,6 +26,7 @@ export class CodingAgent {
         model: args.model,
         cwd: args.cwd,
         baseURL: args.baseURL,
+        ...(args.reasoningEffort ? { reasoningEffort: args.reasoningEffort } : {}),
       });
       return;
     }

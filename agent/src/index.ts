@@ -121,6 +121,7 @@ async function main(): Promise<void> {
     model: config.model,
     cwd,
     ...(config.baseURL ? { baseURL: config.baseURL } : {}),
+    ...(config.reasoningEffort ? { reasoningEffort: config.reasoningEffort } : {}),
   });
 
   if (prompt) {

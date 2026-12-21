@@ -161,13 +161,14 @@ test("openai provider: check() is one stateless request, no tools, temperature 0
   const fake = await startFakeServer([answer('{"verdict":"SAFE"}'), answer('{"verdict":"UNSAFE"}')]);
   const ws = makeWorkspace();
   try {
-    const p = new OpenAIProvider({ apiKey: "k", model: "m", cwd: ws.dir, baseURL: fake.baseURL });
+    const p = new OpenAIProvider({ apiKey: "k", model: "m", cwd: ws.dir, baseURL: fake.baseURL, reasoningEffort: "none" });
     assert.equal((await p.check("is this safe?")).text, '{"verdict":"SAFE"}');
     assert.equal((await p.check("and this?")).text, '{"verdict":"UNSAFE"}');
 
     for (const req of fake.requests) {
       assert.equal("tools" in req.body, false);
       assert.equal(req.body.temperature, 0);
+      assert.equal(req.body.reasoning_effort, "none");
       assert.equal(req.body.messages.length, 2);
       assert.equal(req.body.messages[0].role, "system");
       assert.match(req.body.messages[0].content, /security checker/);
