@@ -181,11 +181,32 @@ def mcp_tool_input(tool: dict) -> str:
     return "\n".join(lines)
 
 
+MCP_LARGE_SERVER = 50  # tools; above this a server's tools are split individually
+
+
 def mcp_split(repo: str, tool_name: str) -> str:
-    """Deterministic ~80/10/10 split from a hash of repo + tool name (stable across runs)."""
+    """Deterministic ~80/10/10 split from a hash of the given key (stable across runs)."""
     import hashlib
     b = int(hashlib.sha256(f"{repo}\x00{tool_name}".encode("utf-8")).hexdigest(), 16) % 10
     return "test" if b == 9 else "val" if b == 8 else "train"
+
+
+def mcp_server(tool: dict) -> str:
+    """The MCP server a tool belongs to: repo + its server folder (src/<x> or servers/<x>), so tools
+    written by the same people for the same server are grouped."""
+    parts = (tool.get("path") or "").replace("\\", "/").split("/")
+    folder = "/".join(parts[:2]) if len(parts) > 2 and parts[0] in ("src", "servers", "packages") else parts[0]
+    return f"{tool.get('repo', '')}/{folder}"
+
+
+def mcp_group_split(tool: dict, server_sizes: dict[str, int]) -> str:
+    """Fair test: a server's tools stay together in ONE split (sibling descriptions are written in the
+    same style, so splitting them would let the test set resemble training). Only very large servers
+    (more than MCP_LARGE_SERVER tools) are split per tool, so one server can't fill a whole split."""
+    server = mcp_server(tool)
+    if server_sizes.get(server, 0) > MCP_LARGE_SERVER:
+        return mcp_split(server, tool.get("tool_name", ""))
+    return mcp_split(server, "")
 
 
 def mcp_tools_row(tool: dict) -> dict | None:
@@ -209,6 +230,8 @@ def convert_mcp_tools(raw_dir: Path, out_dir: Path) -> dict[str, int]:
     for path in sorted(raw_dir.glob("tools*.jsonl")):
         tools += [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
     tools.sort(key=lambda t: (t.get("repo", ""), t.get("tool_name", "")))
+    from collections import Counter
+    server_sizes = Counter(mcp_server(t) for t in tools)
     seen: set[str] = set()
     out: dict[str, list] = {"train": [], "val": [], "test": []}
     for tool in tools:
@@ -216,7 +239,7 @@ def convert_mcp_tools(raw_dir: Path, out_dir: Path) -> dict[str, int]:
         if ex is None or (key := _norm_key(ex["input"])) in seen:
             continue
         seen.add(key)
-        out[mcp_split(tool["repo"], tool["tool_name"])].append(ex)
+        out[mcp_group_split(tool, server_sizes)].append(ex)
     for split, rows in out.items():
         (out_dir / f"{split}.mcp_tools.jsonl").write_text(
             "".join(json.dumps(e, ensure_ascii=False) + "\n" for e in rows), encoding="utf-8")

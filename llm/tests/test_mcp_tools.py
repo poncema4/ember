@@ -281,3 +281,14 @@ def test_toolbox_yaml_reads_tools_exactly_or_drops_them():
     assert by["ask"]["description"] == "Use this tool to ask,\nacross lines.\n" and by["ask"]["params"] is None
     assert by["quoted"]["description"] == 'Say "hi"'
     assert sorted(d["tool_name"] for d in dropped) == ["folded", "wrapped"]
+
+
+def test_tools_of_one_server_stay_in_one_split_unless_the_server_is_huge():
+    from ember.datasets import MCP_LARGE_SERVER, mcp_group_split, mcp_server
+    small = [{"repo": "acme/mcp", "path": f"src/billing-server/tools/t{i}.py", "tool_name": f"t{i}"} for i in range(20)]
+    assert len({mcp_server(t) for t in small}) == 1
+    sizes = {mcp_server(small[0]): len(small)}
+    assert len({mcp_group_split(t, sizes) for t in small}) == 1  # whole server in one split
+    big = [{"repo": "acme/mcp", "path": "servers/Huge/tools.json", "tool_name": f"x{i}"} for i in range(200)]
+    sizes = {mcp_server(big[0]): MCP_LARGE_SERVER + 150}
+    assert len({mcp_group_split(t, sizes) for t in big}) == 3  # a huge server is spread over all splits
