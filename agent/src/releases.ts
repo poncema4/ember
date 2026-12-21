@@ -366,7 +366,8 @@ export type InstallOptions = {
 /**
  * Download, check and install one published Ember size, as fetch_release.fetch does. Parts and a
  * .gguf already on disk with the right size and SHA-256 are not downloaded again. The parts are
- * deleted after a successful join. Returns the folder that holds the .gguf and Modelfile.
+ * deleted after a successful join, and the whole download folder after `ollama create` succeeds
+ * (it stays when create fails, so a retry needs no new download). Returns that folder's path.
  */
 export async function installEmberRelease(release: EmberRelease, opts: InstallOptions = {}): Promise<string> {
   const fetchImpl = opts.fetchImpl ?? fetch;
@@ -443,6 +444,9 @@ export async function installEmberRelease(release: EmberRelease, opts: InstallOp
     ...(signal ? { signal } : {}),
     ...(env ? { env } : {}),
   });
+  // Ollama copied the weights into its own store, so the download folder is a redundant copy of
+  // up to 6 GB. It is kept only when create fails (that throws above), so a retry needs no download.
+  await rm(dir, { recursive: true, force: true });
   report({ status: "success", completed: total, total });
   return dir;
 }

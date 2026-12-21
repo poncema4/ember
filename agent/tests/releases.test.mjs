@@ -149,15 +149,19 @@ function tmpRoot() {
   return mkdtempSync(path.join(os.tmpdir(), "ember-releases-"));
 }
 
-function fakeExec() {
+// Records each `ollama create` and what the folder held at that moment (it is deleted afterwards).
+function fakeExec({ fail } = {}) {
   const calls = [];
   const exec = async (command, args, opts) => {
-    calls.push({ command, args, cwd: opts.cwd });
+    const files = readdirSync(opts.cwd).sort();
+    const gguf = readFileSync(path.join(opts.cwd, files.find((f) => f.endsWith(".gguf"))));
+    calls.push({ command, args, cwd: opts.cwd, files, gguf });
+    if (fail) throw new Error(fail);
   };
   return { calls, exec };
 }
 
-test("installEmberRelease: downloads parts through the allowed redirect, checks, joins, deletes parts, runs ollama create", async () => {
+test("installEmberRelease: downloads parts through the allowed redirect, checks, joins, deletes parts, runs ollama create, removes the folder", async () => {
   const root = tmpRoot();
   try {
     const gh = fakeRelease("ember", [Buffer.from("first part "), Buffer.from("second part")]);
@@ -165,9 +169,12 @@ test("installEmberRelease: downloads parts through the allowed redirect, checks,
     const progress = [];
     const dir = await installEmberRelease(gh.release, { fetchImpl: gh.fetchImpl, root, exec, onProgress: (p) => progress.push(p) });
     assert.equal(dir, path.join(root, "ember-20261222"));
-    assert.deepEqual(readFileSync(path.join(dir, gh.gguf)), gh.whole);
-    assert.deepEqual(readdirSync(dir).sort(), ["Modelfile", "ember.q8_0.gguf", "manifest.json"], "parts deleted after the join");
-    assert.deepEqual(calls, [{ command: "ollama", args: ["create", "ember", "-f", "Modelfile"], cwd: dir }]);
+    assert.equal(calls.length, 1);
+    const { command, args, cwd, files, gguf } = calls[0];
+    assert.deepEqual({ command, args, cwd }, { command: "ollama", args: ["create", "ember", "-f", "Modelfile"], cwd: dir });
+    assert.deepEqual(files, ["Modelfile", "ember.q8_0.gguf", "manifest.json"], "parts deleted after the join");
+    assert.deepEqual(gguf, gh.whole);
+    assert.ok(!existsSync(dir), "the download folder is removed once Ollama has the model");
     const last = progress.at(-1);
     assert.equal(last.status, "success");
     assert.equal(last.completed, gh.whole.length);
@@ -178,18 +185,23 @@ test("installEmberRelease: downloads parts through the allowed redirect, checks,
   }
 });
 
-test("installEmberRelease: a single-file release (as ember-mini's) is checked and kept as is", async () => {
+test("installEmberRelease: a failed ollama create keeps the checked download, so a retry needs no new download", async () => {
   const root = tmpRoot();
   try {
     const gh = fakeRelease("ember-mini", [Buffer.from("tiny model")]);
-    const { calls, exec } = fakeExec();
-    const dir = await installEmberRelease(gh.release, { fetchImpl: gh.fetchImpl, root, exec });
-    assert.deepEqual(readFileSync(path.join(dir, gh.gguf)), gh.whole);
-    assert.equal(calls.length, 1);
-    // Run again: the .gguf already matches, so no part is downloaded a second time.
+    const dir = path.join(root, "ember-mini-20261222");
+    await assert.rejects(
+      installEmberRelease(gh.release, { fetchImpl: gh.fetchImpl, root, exec: fakeExec({ fail: "ollama is not running" }).exec }),
+      /ollama is not running/,
+    );
+    assert.deepEqual(readFileSync(path.join(dir, gh.gguf)), gh.whole, "a single-file release (as ember-mini's) is kept as is");
+    // Retry: the .gguf already matches, so it is not downloaded a second time.
     gh.requests.length = 0;
+    const { calls, exec } = fakeExec();
     await installEmberRelease(gh.release, { fetchImpl: gh.fetchImpl, root, exec });
     assert.ok(!gh.requests.some((u) => u.endsWith(".gguf")), "the checked .gguf is not downloaded again");
+    assert.equal(calls.length, 1);
+    assert.ok(!existsSync(dir));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
