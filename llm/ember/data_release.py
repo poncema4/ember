@@ -205,11 +205,16 @@ SOURCES: dict[str, dict] = {
 }
 
 LABELLED = ("securecodepairs", "gandalf", "mcp_tools", "zenodo_clean")
+# The combined held-out test file. The older test.baseline.jsonl and test.baseline-v2.jsonl stay on the
+# computer that scored with them; they still hold two test inputs with advice comments, so they are
+# not published.
+BASELINE = "test.baseline-v3.jsonl"
 
 # (asset name, sources, member paths relative to data/ or a folder ending in "/")
 ASSETS: list[tuple[str, tuple[str, ...], list[str]]] = [
-    *[(f"splits-{s}", (s,), [f"splits/{sp}.{s}.jsonl" for sp in SPLITS]) for s in LABELLED],
-    ("eval-baseline", LABELLED, ["splits/test.baseline.jsonl", "splits/test.baseline-v2.jsonl"]),
+    *[(f"splits-{s}", (s,), [f"splits/{sp}.{s}.jsonl" for sp in SPLITS] + ["splits/converter_versions.json"])
+      for s in LABELLED],
+    ("eval-baseline", LABELLED, [f"splits/{BASELINE}"]),
     *[(f"pretrain-{s}", (s,), [f"pretrain/{s}/", "pretrain/manifest.json"])
       for s in ("cwe", "capec", "attack", "ghsa", "nvd")],
     ("reference-cwe", ("cwe_reference",), ["reference/cwe/"]),
@@ -221,6 +226,10 @@ NOT_INCLUDED = [
             "repositories without a permissive license, SecureCodePairs agent trajectories. Only processed, "
             "checked files are published.",
      "rebuild": "python -m ember.fetch_data splits; python -m ember.fetch_data corpus"},
+    {"what": "data/splits/test.baseline.jsonl and test.baseline-v2.jsonl",
+     "why": "Older combined test files, kept for the history of earlier scores; they hold two code inputs "
+            "with comments that give the answer away. test.baseline-v3.jsonl replaces them.",
+     "rebuild": "not needed"},
     {"what": "data/held/ (all 511 Zenodo pairs)", "why": "Not used for training or testing; noisy labels.",
      "rebuild": "python -m ember.fetch_data splits"},
     {"what": "data/sft/, data/sft-mini/ (chat-formatted fine-tuning sets)",
@@ -234,8 +243,8 @@ NOT_INCLUDED = [
 # ----------------------------------------------------------------------------- hint and row checks
 
 # Comments that carry advice about the answer even when the hint word is not the first word
-# ("// Store only a secure cookie", "# never log full body"). The converters' LEAK_RE only matches a
-# hint word right after the comment marker; this wider scan catches the rest.
+# ("// Store only a secure cookie", "# never log full body"). The converters strip these
+# (datasets.strip_advice_comments); this scan is a separate, deliberately wider check on the output.
 _ADVICE_WORDS = re.compile(
     r"\b(?:vulnerab\w*|insecure|unsafe|safe(?:ly|r)?|secure(?:ly)?|fixed|fix(?:es)?|patch(?:ed)?|bad|good|vuln\w*|"
     r"exploit\w*|sanitiz\w*|never|always|don'?t|avoid|cwe-?\d+)\b", re.I)
@@ -548,6 +557,13 @@ def prepare(data: Path, out: Path, tag: str | None = None, part_bytes: int = PAR
     data, out = Path(data), Path(out)
     out.mkdir(parents=True, exist_ok=True)
     tag = tag or f"{NAME}-{date.today():%Y%m%d}"
+    from .datasets import CONVERTER_VERSIONS
+    from .fetch_data import split_versions
+
+    stale = {s: v for s, v in split_versions(data / "splits").items() if v != CONVERTER_VERSIONS[s]}
+    if stale:
+        raise ValueError(f"splits built by an older converter {stale} (now {CONVERTER_VERSIONS}); "
+                         "run `python -m ember.fetch_data splits` first")
     notices = load_notices(data)
     split_rows: dict[str, list[dict]] = {}
     plans = []
@@ -557,7 +573,7 @@ def prepare(data: Path, out: Path, tag: str | None = None, part_bytes: int = PAR
                 raise ValueError(f"{name}: source {s} is not in the register")
         files = [m for p in patterns for m in _expand(data, p)]
         for arc, f in files:
-            if arc.startswith("splits/"):
+            if arc.startswith("splits/") and arc.endswith(".jsonl"):
                 rows = read_jsonl(f)
                 for r in rows:
                     check_row(r, sources, notices)

@@ -179,9 +179,37 @@ def splits_present(splits: Path, source: str) -> bool:
     return all((Path(splits) / f"{s}.{source}.jsonl").exists() for s in ("train", "val", "test"))
 
 
+VERSIONS_FILE = "converter_versions.json"
+
+
+def split_versions(splits: Path) -> dict[str, int]:
+    """The converter version each source's splits were built with (1 when not recorded)."""
+    f = Path(splits) / VERSIONS_FILE
+    recorded = json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
+    return {s: int(recorded.get(s, 1)) for s in SPLIT_SOURCES}
+
+
+def splits_current(splits: Path, source: str) -> bool:
+    """Splits exist and were built by the current converter (datasets.CONVERTER_VERSIONS)."""
+    from .datasets import CONVERTER_VERSIONS
+
+    return splits_present(splits, source) and split_versions(splits)[source] == CONVERTER_VERSIONS[source]
+
+
+def record_version(splits: Path, source: str) -> None:
+    from .datasets import CONVERTER_VERSIONS
+
+    f = Path(splits) / VERSIONS_FILE
+    versions = split_versions(splits)
+    versions[source] = CONVERTER_VERSIONS[source]
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(json.dumps(versions, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+
+
 def build_splits(data: Path, gh: dict | None = None, pins: dict | None = None, log=print, steps=None) -> dict:
-    """Build every labelled source that is missing. Returns {source: 'present' | 'built' | 'skipped: why'}.
-    `steps` lets tests replace the per-source work."""
+    """Build every labelled source that is missing, and convert again a source whose splits were built
+    by an older converter (data/splits/converter_versions.json). Returns {source: 'present' | 'built' |
+    'rebuilt' | 'skipped: why'}. `steps` lets tests replace the per-source work."""
     from . import collect_mcp_tools, datasets
 
     data = Path(data)
@@ -217,16 +245,20 @@ def build_splits(data: Path, gh: dict | None = None, pins: dict | None = None, l
     report = {}
     for source in SPLIT_SOURCES:
         fn, needs_gh = steps[source]
-        if splits_present(splits, source):
+        if splits_current(splits, source):
             report[source] = "present"
             continue
+        stale = splits_present(splits, source)
         if needs_gh and not gh.get("gh"):
-            report[source] = "skipped: needs GitHub sign-in (gh auth login)"
+            report[source] = ("skipped: needs GitHub sign-in (gh auth login)"
+                              + ("; the older splits are kept" if stale else ""))
             log(f"  {source}: skipped, it needs GitHub sign-in (run `gh auth login`, then run again)")
             continue
-        log(f"  {source}: downloading and converting")
+        log(f"  {source}: " + ("the converter changed since these splits were built: converting again" if stale
+                               else "downloading and converting"))
         fn()
-        report[source] = "built"
+        record_version(splits, source)
+        report[source] = "rebuilt" if stale else "built"
     return report
 
 

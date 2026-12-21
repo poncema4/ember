@@ -2,6 +2,8 @@ import json
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from ember.datasets import (  # noqa: E402
     convert_gandalf, convert_securecodepairs, gandalf_row, securecodepairs_rows, strip_label_comments)
@@ -17,6 +19,57 @@ def test_strip_label_comments_removes_answer_hints_only():
     assert strip_label_comments("x()  /* insecure */ y()") == "x() y()"
     assert strip_label_comments(r"f(x) // Secure\nreturn y") == r"f(x)\nreturn y"
     assert strip_label_comments("#include <stdio.h>\n// read input") == "#include <stdio.h>\n// read input"
+
+
+# The advice comments found in SecureCodePairs on 2026-12-21 (each gives a "safe" verdict away).
+ADVICE_FOUND = [
+    "// Store only a secure, HttpOnly cookie server-side; SPA reads no token.",
+    "// If client must hold it, use memory + short TTL, never localStorage.",
+    "# never log full body",
+    "// Fetch from backend at runtime; never ship secret in bundle",
+    "# Avoid hostPath; use PVC or emptyDir",
+    "// Never log secrets; use redacted identifiers",
+    "// Clients never sign tokens; signing happens server-side with a secret",
+    "// stored in env/secret manager, never shipped to the browser.",
+    "// Never addJavascriptInterface on API < 17; restrict to trusted content",
+    "// Use default validation; do not override the callback",
+    "// Use a schema-validated JSON/Protobuf with strict parsing",
+    "/* sanitize before rendering */",
+    "<!-- escaped by the template engine -->",
+    "-- parameterized query",
+]
+ORDINARY = [
+    "# loop over users", "// TODO: refactor", "// read input", "# build the response",
+    "/* helper for dates */", "-- select active rows", "// export const API_URL = '/api';",
+    "# returns the user's display name", "// see RFC 6265",
+]
+
+
+@pytest.mark.parametrize("comment", ADVICE_FOUND)
+def test_advice_comments_are_stripped(comment):
+    assert strip_label_comments(f"x = 1\n{comment}\ny = 2") == "x = 1\n\ny = 2"
+    assert strip_label_comments(f"x = 1  {comment}\ny = 2") == "x = 1\ny = 2"
+
+
+@pytest.mark.parametrize("comment", ORDINARY)
+def test_ordinary_comments_stay(comment):
+    code = f"x = 1\n{comment}\ny = 2"
+    assert strip_label_comments(code) == code
+
+
+def test_advice_strip_never_touches_code():
+    for code in ("#define SAFE_LEN 64\nint a[SAFE_LEN];", "#include <safe_str.h>", "#!/bin/sh\nrm -f x",
+                 'url = "http://safe.example/never"', "i-- ; // ok", "safe = validate(x)  # count",
+                 "q = '--never'"):
+        assert strip_label_comments(code) == code
+    # a literal "\n" ends a line comment, as in the dataset's escaped rows; the code after it stays
+    assert strip_label_comments(r"// Never log secrets\nLog.d(x)") == r"\nLog.d(x)"
+
+
+def test_zenodo_flattened_function_with_an_advice_comment_is_dropped():
+    from ember.datasets import _zenodo_clean
+    body = "def f(x): # always escape user input before rendering return render(x)" + " pad" * 20
+    assert _zenodo_clean(body) is None
 
 
 def test_strip_label_comments_tester_regressions():

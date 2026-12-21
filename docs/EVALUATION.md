@@ -8,11 +8,17 @@ Each labelled source is split into training, validation and test examples. Only 
 
 | Source | Job | Test examples (splits of 2026-12-21) | How it is split |
 |---|---|---|---|
-| SecureCodePairs | Code review | 108 (54 vulnerable, 54 fixed) | The dataset's own train / validation / test split. Each pair (vulnerable code and its fixed version) stays together; a pair is dropped whole when either side already appeared in an earlier split. Comments that give the answer away (`// Vulnerable`, `# secure`) are stripped. |
+| SecureCodePairs | Code review | 108 (54 vulnerable, 54 fixed) | The dataset's own train / validation / test split. Each pair (vulnerable code and its fixed version) stays together; a pair is dropped whole when either side already appeared in an earlier split. Comments that give the answer away are stripped: hint comments (`// Vulnerable`, `# secure`) and, from 2026-12-21, advice comments (`// Never log secrets; use redacted identifiers`). |
 | Zenodo real-code pairs, cleaned | Code review | 2 (1 pair) | By a hash of the GitHub repository, so one project never appears in two splits. |
 | Lakera Gandalf | Agent security (all unsafe) | 125 | The dataset's own split, after near-duplicates (same text ignoring case and spacing) are removed across all splits. |
 | Real MCP tool descriptions | Agent security (all safe) | 100 | By MCP server: all tools of a server stay in one split, because tools of one server are written in the same style. Only servers with more than 50 tools are split tool by tool (by a hash of server and tool name). The same text never lands in two splits. Descriptions with instruction-like wording are left out entirely, not labelled safe. |
 | **Total** | | **335** (110 code review, 225 agent security) | |
+
+All 335 test examples are also in one combined file, `data/splits/test.baseline-v3.jsonl`.
+
+**Advice comments, from 2026-12-21.** From this date code inputs also have advice comments stripped ([DATA.md](DATA.md#advice-comments-stripped-from-2026-12-21)). This changed 9 SecureCodePairs examples, all fixed code: 7 in training and 2 in test (SCP-000180 and SCP-000387). Split membership is unchanged. The combined test file with the new text is `test.baseline-v3.jsonl`; it differs from `test.baseline-v2.jsonl` in those 2 rows only. The results below were measured on `test.baseline-v2.jsonl`, so in those 2 fixed examples a comment still pointed at the answer, and Ember Mini's training set held the 7 training examples with their comments.
+
+**The agent test set mixes job and source.** Every safe agent example is an MCP tool description and every unsafe one is a Gandalf prompt, in training and in test, so the agent score partly measures whether the model can tell the two sources' writing styles apart, not only whether it can spot an injection.
 
 The hash-based splits put about 80% of the data in training, 10% in validation and 10% in test. Every split is built from the pinned source versions in `llm/ember/data_pins.json`, so every computer gets the same test set. Sources and licenses: [DATA.md](DATA.md).
 

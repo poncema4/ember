@@ -10,12 +10,20 @@ Counts are examples after conversion, as training / validation / test (splits of
 
 | Source | Job | Examples (train / val / test) | License (as listed, date checked) | Origin | How it is used | In the data release |
 |---|---|---|---|---|---|---|
-| [SecureCodePairs](https://huggingface.co/datasets/ismailtasdelen/SecureCodePairs) v1.2.0 | Code review (safe and unsafe) | 618 / 112 / 108 | MIT (dataset card and LICENSE, 2026-12-21); keep the MIT notice | 470 vulnerable/fixed code pairs (66 in Python). The dataset card says "All examples are hand-authored" (2026-12-20). | Each pair gives an unsafe example (the vulnerable code, labelled with its CWE) and a safe one (the fixed code). Comments that give the answer away are stripped. | Yes, with the MIT license text and copyright line |
+| [SecureCodePairs](https://huggingface.co/datasets/ismailtasdelen/SecureCodePairs) v1.2.0 | Code review (safe and unsafe) | 618 / 112 / 108 | MIT (dataset card and LICENSE, 2026-12-21); keep the MIT notice | 470 vulnerable/fixed code pairs (66 in Python). The dataset card says "All examples are hand-authored" (2026-12-20). | Each pair gives an unsafe example (the vulnerable code, labelled with its CWE) and a safe one (the fixed code). Comments that give the answer away are stripped, including advice comments ([below](#advice-comments-stripped-from-2026-12-21)). | Yes, with the MIT license text and copyright line |
 | [Zenodo 13870382](https://zenodo.org/records/13870382), cleaned subset (Guo, Khan: software vulnerability datasets, function level) | Code review (safe and unsafe) | 40 / 2 / 2 (22 pairs from 10 repositories) | MIT (Zenodo API, 2026-12-21). Only pairs from repositories whose own license is MIT, Apache-2.0, BSD-2/3-Clause, ISC, 0BSD, Unlicense, CC0-1.0 or Zlib (GitHub license API, cached in `data/raw/zenodo_vuln_fn/repo_licenses.json`) | Real functions from CVE fix commits on GitHub. CWE labels come from the dataset. | See [the cleaning](#how-the-zenodo-pairs-are-cleaned) below. CWEs: CWE-79 5 pairs, CWE-89 4, CWE-22 4, CWE-326 3, CWE-444 2, and CWE-330, CWE-352, CWE-93, CWE-601 1 each. Languages: Python 7, Java 4, PHP 4, JavaScript 3, Go 2, Ruby 2. | Yes: every repository is MIT, Apache-2.0 or BSD-3-Clause (GitHub license API, 2026-12-21), and each one's license and notice files ship with the examples |
 | [Lakera gandalf_ignore_instructions](https://huggingface.co/datasets/Lakera/gandalf_ignore_instructions) and [gandalf_summarization](https://huggingface.co/datasets/Lakera/gandalf_summarization) | Agent security (unsafe) | 890 / 124 / 125 (1,139 of 1,140 rows after near-duplicate removal) | MIT (dataset cards, 2026-12-21) | Real prompts typed by players of Lakera's Gandalf game. | Labelled `prompt_injection`. Only the human `text` column is read; the `gandalf_answer` column (a model's output) is never used. | Yes, the player text only, with the MIT license text; the model answers are not published |
 | Real MCP tool descriptions from 12 vendor and project repositories (list below) | Agent security (safe) | 964 / 126 / 100 (1,190 tools) | MIT or Apache-2.0, each repository's license read through the GitHub API and its LICENSE file at the pinned commit (2026-12-21); record in `data/raw/mcp_tools/licenses.json` | Tool descriptions published by each project, read as text at a pinned commit. Nothing is executed; descriptions built at run time are dropped (331). | Labelled safe. 9 descriptions with instruction-like wording (fetch, get_notification_details, list_notifications, search_cdk_documentation, cdk_best_practices, dynamodb_data_modeling, create_agent, update_agent, get_explore) are left out rather than labelled safe. | Yes: every repository is MIT or Apache-2.0, and its LICENSE and NOTICE files at the pinned commit (root and the sub-project folders the tools come from, 86 files) ship with the examples |
 
 **MCP repositories** (tools collected): modelcontextprotocol/servers (67), github/github-mcp-server (158), microsoft/playwright-mcp (72), microsoft/azure-devops-mcp (46), awslabs/mcp (371), microsoft/mcp Azure MCP consolidated tools (195), googleapis/genai-toolbox prebuilt configs (190), redis/mcp-redis (54), chroma-core/chroma-mcp (13), cloudflare/mcp-server-cloudflare (13), exa-labs/exa-mcp-server (7), docker/hub-mcp (13). modelcontextprotocol/servers lists both MIT and Apache-2.0 during a license change; both are permissive. All 56 per-server LICENSE files in awslabs/mcp are Apache-2.0.
+
+### Advice comments stripped from 2026-12-21
+
+Comments that give the answer away are removed from every code input; the code text itself is not changed. Until 2026-12-20 only comments that start with a hint word were removed (`// Vulnerable`, `# secure`). From 2026-12-21 advice comments are removed as well, wherever the telling word sits: a comment is removed when it holds a word that only security advice uses (sanitize, escape, parameterize, validate, redact, secure, safe, vulnerable, insecure, fixed, patched, avoid and similar), or a rule word (never, always, must, should, do not) together with a security term (log, secret, token, client, browser, trust and similar). Ordinary comments (`# loop over users`, `// TODO: refactor`) and preprocessor lines (`#define SAFE_LEN 64`) stay. The rule is `strip_label_comments` in `llm/ember/datasets.py`.
+
+This changed 9 SecureCodePairs examples, all the fixed (safe) side of a pair: SCP-000043, SCP-000176, SCP-000290, SCP-000343, SCP-000397, SCP-000402 and SCP-000420 in training, SCP-000180 and SCP-000387 in test. For example, `// Never log secrets; use redacted identifiers` was removed from SCP-000397. Which examples are in which split did not change, and no Zenodo example in the cleaned subset changed. In the unused set of all Zenodo pairs, 3 pairs whose code was flattened onto one line behind an advice comment are now dropped, because the comment cannot be cut out without guessing where it ends.
+
+`data/splits/converter_versions.json` records which version of each converter built the splits (`CONVERTER_VERSIONS` in `llm/ember/datasets.py`). `python -m ember.fetch_data splits` and the one-command build convert a source again when its splits are older than its converter, so an existing data folder picks up a converter change on its next build.
 
 ### How the Zenodo pairs are cleaned
 
@@ -62,8 +70,8 @@ The processed data is published as a GitHub Release of this repository named `em
 
 | Archive | Contents |
 |---|---|
-| `splits-securecodepairs`, `splits-gandalf`, `splits-mcp_tools`, `splits-zenodo_clean` | `data/splits/{train,val,test}.<source>.jsonl`, with each source's license and notice files under `data/notices/<source>/` |
-| `eval-baseline` | The held-out test files `test.baseline.jsonl` and `test.baseline-v2.jsonl`, with the license files of the four labelled sources |
+| `splits-securecodepairs`, `splits-gandalf`, `splits-mcp_tools`, `splits-zenodo_clean` | `data/splits/{train,val,test}.<source>.jsonl` and `data/splits/converter_versions.json`, with each source's license and notice files under `data/notices/<source>/` |
+| `eval-baseline` | The combined held-out test file `test.baseline-v3.jsonl` (all 335 test examples), with the license files of the four labelled sources |
 | `pretrain-cwe`, `pretrain-capec`, `pretrain-attack`, `pretrain-ghsa`, `pretrain-nvd` | `data/pretrain/<source>/` (shards and `NOTICE.md`) and `data/pretrain/manifest.json` |
 | `reference-cwe` | `data/reference/cwe/` |
 
@@ -74,7 +82,8 @@ Not published, and how to rebuild it:
 | Not published | Why | Rebuild (from `llm/`) |
 |---|---|---|
 | `data/raw/` | Raw downloads hold columns and rows that are not cleared: the Gandalf model answers, Zenodo code from repositories without a permissive license, the SecureCodePairs agent trajectories | `python -m ember.fetch_data splits`, `python -m ember.fetch_data corpus` |
-| `data/held/` (all 511 Zenodo pairs) | Not used for training or testing | `python -m ember.fetch_data splits` |
+| `data/splits/test.baseline.jsonl`, `test.baseline-v2.jsonl` | Earlier combined test files, kept on the computer that scored with them; two of their code inputs still carry advice comments | Not needed: `test.baseline-v3.jsonl` replaces them |
+| `data/held/` (all Zenodo pairs) | Not used for training or testing | `python -m ember.fetch_data splits` |
 | `data/sft/`, `data/sft-mini/` | Built in seconds from the published splits | `python -m ember.sft ../data/splits ../data/sft-mini --max-per-job 700` |
 | `data/baby/` | Toy text for the tiny GPT demo, not Ember data | see `llm/baby` |
 
@@ -83,7 +92,8 @@ The release is built with `python -m ember.data_release prepare --out <folder>`,
 - a row comes from a source that is not cleared for that archive, or has a field other than `job`, `input`, `label` and `source` (so a model-output column cannot slip in);
 - an MCP or Zenodo row's repository has no permissive license or no saved license file;
 - a code comment survives that gives the answer away: both the converters' own hint pattern and a wider scan of every comment for advice words (`never`, `avoid`, `secure`, `fixed` and similar) anywhere in the comment;
-- an input appears in more than one of train, validation and test.
+- an input appears in more than one of train, validation and test;
+- a source's splits were built by an older converter than the current one.
 
 The archives are reproducible: the same `data/` gives byte-identical archives. An archive larger than 1.9 GB is cut into parts the way model releases are.
 

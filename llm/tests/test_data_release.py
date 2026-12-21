@@ -44,8 +44,10 @@ def make_data(root: Path) -> Path:
            [code(0, f"def f{sp}(): return q{sp}", src=f"zenodo13870382:Python/{n}:acme/web@CVE-1:MIT")])
     tests = [json.loads(line) for s in ("securecodepairs", "gandalf", "mcp_tools", "zenodo_clean")
              for line in (d / "splits" / f"test.{s}.jsonl").read_text().splitlines()]
-    jl(d / "splits" / "test.baseline.jsonl", tests[:3])
-    jl(d / "splits" / "test.baseline-v2.jsonl", tests)
+    jl(d / "splits" / "test.baseline.jsonl", tests[:3])  # older combined file: stays local
+    jl(d / "splits" / "test.baseline-v3.jsonl", tests)
+    (d / "splits" / "converter_versions.json").write_text(json.dumps(
+        {"securecodepairs": 2, "gandalf": 1, "mcp_tools": 1, "zenodo_clean": 2}), encoding="utf-8")
     for s in ("cwe", "capec", "attack", "ghsa", "nvd"):
         (d / "pretrain" / s).mkdir(parents=True)
         (d / "pretrain" / s / "NOTICE.md").write_text(f"# {s} notice\n", encoding="utf-8")
@@ -99,6 +101,8 @@ def test_prepare_packs_cleared_sources_with_their_licenses(tmp_path):
         everything.update(got)
     # raw downloads (with the model-output column), held-out pairs and sft never leave the computer
     assert not any(p.startswith(("raw/", "held/", "sft")) for p in everything)
+    assert "splits/test.baseline.jsonl" not in everything and "splits/test.baseline-v3.jsonl" in everything
+    assert "splits/converter_versions.json" in members_of(out / "splits-gandalf.tar.gz")
     assert not any(b"MODEL OUTPUT" in body for body in everything.values())
     # each labelled archive carries its sources' license files and the full notice
     mcp = members_of(out / "splits-mcp_tools.tar.gz")
@@ -143,6 +147,7 @@ def test_prepare_is_reproducible(tmp_path):
      "no permissive license"),
     (lambda d: (d / "raw" / "securecodepairs" / "LICENSE").unlink(), "securecodepairs/LICENSE"),
     (lambda d: shutil.rmtree(d / "raw" / "mcp_tools" / "notices"), "run `python -m ember.data_release notices`"),
+    (lambda d: (d / "splits" / "converter_versions.json").unlink(), "older converter"),
 ])
 def test_prepare_refuses_unclean_or_uncleared_data(tmp_path, change, match):
     d = make_data(tmp_path)
