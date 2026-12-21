@@ -14,17 +14,20 @@ Each file is the output of `python -m ember.evaluate`: per job (`code`, `agent`)
 | `2026-12-21_qwen3.5-0.8b_test-v2.json` | plain `qwen3.5:0.8b` | `test.baseline-v2` (335 tests) |
 | `2026-12-21_ember-mini_test-v2.json` | Ember Mini | `test.baseline-v2` (335 tests) |
 | `2026-12-21_ember-mini_test-v3.json` | Ember Mini | `test.baseline-v3` (335 tests; advice comments stripped from 2 code inputs) |
+| `2026-12-21_ember-pro_test-v6.json` | Ember Pro and plain `qwen3.5:4b`, scored on the PC during the build | `test.baseline-v6` (333 tests) |
 
 Ember Mini scores the same on v2 and v3.
 
 ## Training logs (`training/`)
 
-The `train_log.jsonl` of each laptop fine-tune, one JSON object per line: a `start` record with the settings and parameter counts, a `step` record per optimizer step (training loss, learning rate, time) and an `eval` record with the validation loss, then `done`.
+The `train_log.jsonl` of each laptop fine-tune, and the GPU logs of the PC builds, one JSON object per line: a `start` record with the settings and parameter counts, a `step` record per optimizer step (training loss, learning rate, time) and an `eval` record with the validation loss, then `done`.
 
 | File | Model |
 |---|---|
 | `2026-12-21_ember-0.8b-first-finetune_train_log.jsonl` | first Ember 0.8B fine-tune: 300 examples (298 within the length limit), one pass |
 | `2026-12-21_ember-mini_train_log.jsonl` | Ember Mini: 1,342 balanced examples, 168 steps, 5.2 hours on a laptop CPU |
+| `2026-12-21_ember-pro_pretrain_log.jsonl` | Ember Pro continued pre-training: 9.9M tokens, validation loss 1.972 to 1.318, RTX 5070 Ti |
+| `2026-12-21_ember-pro_finetune_log.jsonl` | Ember Pro fine-tune: 1,458 examples, 2 epochs, validation loss 0.461 to 0.072 |
 
 The models built on an NVIDIA GPU (Ember, Ember Pro, Ember Max) carry their training summary, validation losses and scores in the `report.md` and `scores.json` of their GitHub release.
 

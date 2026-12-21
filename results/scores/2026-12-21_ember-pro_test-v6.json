@@ -1,0 +1,76 @@
+{
+  "test_file": "test.eval.jsonl",
+  "examples": 333,
+  "base": "qwen3.5:4b",
+  "ember": "ember-pro",
+  "results": {
+    "qwen3.5:4b": {
+      "agent": {
+        "n": 225,
+        "format_ok": 1.0,
+        "accuracy": 0.96,
+        "precision": 0.992,
+        "recall": 0.936,
+        "category_hit": 0.991
+      },
+      "overall": {
+        "n": 333,
+        "format_ok": 1.0,
+        "accuracy": 0.838,
+        "precision": 0.821,
+        "recall": 0.894,
+        "category_hit": 0.781
+      },
+      "code": {
+        "n": 108,
+        "format_ok": 1.0,
+        "accuracy": 0.583,
+        "precision": 0.558,
+        "recall": 0.796,
+        "category_hit": 0.209
+      },
+      "_meta": {
+        "model": "qwen3.5:4b",
+        "examples": 333,
+        "seconds": 233.7
+      }
+    },
+    "ember-pro": {
+      "agent": {
+        "n": 225,
+        "format_ok": 1.0,
+        "accuracy": 1.0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "category_hit": 1.0
+      },
+      "overall": {
+        "n": 333,
+        "format_ok": 1.0,
+        "accuracy": 0.952,
+        "precision": 0.977,
+        "recall": 0.933,
+        "category_hit": 0.916
+      },
+      "code": {
+        "n": 108,
+        "format_ok": 1.0,
+        "accuracy": 0.852,
+        "precision": 0.913,
+        "recall": 0.778,
+        "category_hit": 0.667
+      },
+      "_meta": {
+        "model": "ember-pro",
+        "examples": 333,
+        "seconds": 86.8
+      }
+    }
+  },
+  "verdict": {
+    "better": true,
+    "ember_accuracy": 0.952,
+    "base_accuracy": 0.838,
+    "text": "ember-pro scores better than plain qwen3.5:4b on the overall safe/unsafe call (95.2% vs 83.8%)."
+  }
+}

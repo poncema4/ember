@@ -608,7 +608,7 @@ class Builder:
         gpu = getattr(self, "gpu", {}) or {}
         skipped = self.state["done"].get("data", {}).get("skipped") or []
         meta = {"size": self.size, "name": self.s.name, "base": self.s.hf_id, "quant": info["quant"],
-                "date": info["built"][:10], "gguf_bytes": gguf_bytes, "parts": max(1, -(-gguf_bytes // PART_BYTES)),
+                "date": info["built"][:10], "gguf_bytes": gguf_bytes, "gguf": gguf.name if gguf.is_file() else None, "parts": max(1, -(-gguf_bytes // PART_BYTES)),
                 "hardware": gpu.get("name") or "CPU", "mode": self.mode, "four_bit": bool(getattr(self, "use_4bit", False)),
                 "pretrain": {"tokens": pre.get("tokens", 0), "val_first": pre.get("val_first"),
                              "val_last": pre.get("val_last"), "seconds": pre.get("seconds", 0)} if pre else None,

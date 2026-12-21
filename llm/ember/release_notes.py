@@ -113,7 +113,8 @@ def notes(meta: dict, scores: dict | None) -> str:
 
 
 def default_files(meta: dict) -> list[tuple[str, str]]:
-    gguf = f"{meta['name']}.{meta['quant'].lower()}.gguf"
+    # The real file name when the build knows it: llama.cpp keeps the quant's case (Q4_K_M) for some sizes.
+    gguf = meta.get("gguf") or f"{meta['name']}.{meta['quant'].lower()}.gguf"
     parts = meta.get("parts", 1)
     files = ([(f"{gguf}.part{i:03d}", f"the model, part {i} of {parts} (each under 2 GB)") for i in range(1, parts + 1)]
              if parts > 1 else [(gguf, "the model")])
