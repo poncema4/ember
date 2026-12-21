@@ -26,3 +26,11 @@ test("redactSecret hides a key, also when it had a line break", () => {
   assert.equal(redactSecret('"Bearer sk-line1 line2-0000"', "sk-line1\nline2-0000"), '"Bearer [redacted] [redacted]"');
   assert.equal(redactSecret("short", "abc"), "short");
 });
+
+test("invisible bidi and zero-width characters are made visible, not hidden (security re-check)", async () => {
+  const { stripControl } = await import("../src/sanitize.ts");
+  const cmd = "echo safe‮;rm -rf ~‬";
+  assert.equal(stripControl(cmd), "echo safe⟨U+202E⟩;rm -rf ~⟨U+202C⟩");
+  assert.equal(stripControl("a​b﻿"), "a⟨U+200B⟩b⟨U+FEFF⟩");
+  assert.equal(stripControl("plain café 日本"), "plain café 日本");
+});

@@ -13,7 +13,13 @@ const ESC_PAIR = /\x1b[\s\S]?/g;
 // C0 controls except \t and \n, DEL, and the C1 range (0x80-0x9f, which includes the one-byte CSI).
 const CONTROL = /[\x00-\x08\x0b-\x1f\x7f-\x9f]/g;
 
-/** Remove terminal control sequences and control characters, keeping newlines and tabs. */
+// Invisible characters that can make text look different from what it is (bidi overrides such as
+// U+202E, zero-width spaces/joiners, BOM). They are made VISIBLE rather than removed, so a shell
+// command shown for approval looks exactly like what will run (security re-check, 2026-12-20).
+const INVISIBLE = /[​-‏‪-‮⁠-⁤⁦-⁩؜﻿]/g;
+
+/** Remove terminal control sequences and control characters (keeping newlines and tabs), and
+ *  show invisible bidi / zero-width characters as visible ⟨U+XXXX⟩ markers. */
 export function stripControl(text: string): string {
   if (!text) return text;
   return text
@@ -21,7 +27,8 @@ export function stripControl(text: string): string {
     .replace(STRING_SEQ, "")
     .replace(CSI, "")
     .replace(ESC_PAIR, "")
-    .replace(CONTROL, "");
+    .replace(CONTROL, "")
+    .replace(INVISIBLE, (c) => `⟨U+${c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}⟩`);
 }
 
 /** Replace every occurrence of a secret (4+ characters) with [redacted]. */
