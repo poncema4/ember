@@ -184,12 +184,14 @@ export function SelectList({
   maxVisible?: number;
 }) {
   const [index, setIndex] = useState(initial);
+  // A number only moves the cursor; Enter picks. ("A number, then Enter", as the footer says: a
+  // number that picked at once left the Enter that followed it to answer the next question.)
   useInput((value, key) => {
     if (key.upArrow) setIndex((i) => (i - 1 + items.length) % items.length);
     else if (key.downArrow) setIndex((i) => (i + 1) % items.length);
     else if (key.return) onSelect(index);
-    else if (/^[1-9]$/.test(value) && Number(value) <= items.length) onSelect(Number(value) - 1);
-    else if (value === "0" && items.length >= 10) onSelect(9);
+    else if (/^[1-9]$/.test(value) && Number(value) <= items.length) setIndex(Number(value) - 1);
+    else if (value === "0" && items.length >= 10) setIndex(9);
   });
   const width = String(items.length).length;
   const { start, end } = listWindow(items.length, index, maxVisible);
@@ -236,10 +238,18 @@ export function yesNoAnswer(typed: string): boolean {
   return typed.trim().toLowerCase() === "y";
 }
 
+/**
+ * A bare Enter this soon after a y/N question appears is ignored: it was pressed for the screen
+ * before (a double Enter, or keys typed ahead), not as an answer to a question not yet read.
+ */
+export const YES_NO_GUARD_MS = 250;
+
 function YesNo({ question, onAnswer }: { question: string; onAnswer: (yes: boolean) => void }) {
   const [typed, setTyped] = useState("");
+  const [shownAt] = useState(() => Date.now());
   useInput((value, key) => {
     if (key.escape || (key.ctrl && value === "c")) return; // handled by the wizard (back / quit)
+    if (key.return && !typed && Date.now() - shownAt < YES_NO_GUARD_MS) return;
     if (key.return) onAnswer(yesNoAnswer(typed));
     else if (key.backspace || key.delete) setTyped("");
     else {

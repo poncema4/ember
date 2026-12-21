@@ -133,6 +133,7 @@ if [ -d "$AGENT/node_modules" ] && [ "$HAVE" = "$WANT" ]; then
   say 'Packages already installed.'
 else
   say 'Installing the agent packages (once, and again only when package-lock.json changes)...'
+  say 'This can take a few minutes. "npm warn" and "npm notice" lines are normal; only a failure stops here.'
   (cd "$AGENT" && "$NPM" ci --no-audit --no-fund) ||
     stop_with 'Installing the packages failed (see the message above). Check the internet connection and run this again.'
   mkdir -p "$AGENT/node_modules"

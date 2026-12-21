@@ -77,15 +77,15 @@ test("localModelOptions, ember-mini published and installed, 16 GB laptop: ember
 });
 
 test("localModelOptions, ember published but not installed: offered as a GitHub download with its real size", () => {
-  const rel = fakeRel("ember", 2_000_000_000);
+  const rel = fakeRel("ember", 2_076_672_544);
   const opts = localModelOptions([{ name: "qwen3.5:2b", size: 1 }], "ember", new Map([["ember", rel], ["ember-mini", fakeRel("ember-mini")]]));
   assert.deepEqual(
     opts.map((o) => o.name),
     ["ember-mini", "ember", "qwen3.5:2b"], // size order; the recommended size is marked, not moved
   );
   assert.equal(opts[1].release, rel);
-  assert.equal(localOptionNote(opts[1]), "recommended for this computer, 2B, not installed: download about 1.9 GB from GitHub?");
-  assert.equal(localOptionNote(opts[0]), "Ember 0.8B, not installed: download about 795.0 MB from GitHub?");
+  assert.equal(localOptionNote(opts[1]), "recommended for this computer, 2B, not installed: download about 2.1 GB from GitHub?");
+  assert.equal(localOptionNote(opts[0]), "Ember 0.8B, not installed: download about 834 MB from GitHub?");
   assert.equal(localOptionNote(opts[2]), "installed, base model");
   assert.deepEqual(planEmberSizes("ember", [], new Map([["ember", rel]])), { pick: "ember", comingSoon: ["ember-mini", "ember-pro", "ember-max"] });
 });
@@ -110,7 +110,7 @@ test("localModelOptions: an installed Ember size is marked installed (ember:late
 
 test("localModelOptions: an installed size with an older recorded release offers the update; no record or same tag shows plain installed", () => {
   const installed = [{ name: "ember:latest", size: 2 * GIB }, { name: "ember-mini", size: GIB }];
-  const newer = { ...fakeRel("ember", 2_000_000_000), tag: "ember-20261230" };
+  const newer = { ...fakeRel("ember", 2_076_672_544), tag: "ember-20261230" };
   const pub = new Map([["ember", newer], ["ember-mini", fakeRel("ember-mini")]]);
   const tags = new Map([["ember", "ember-20261221"], ["ember-mini", "ember-mini-20261221"]]);
   const opts = localModelOptions(installed, "ember", pub, tags);
@@ -118,7 +118,7 @@ test("localModelOptions: an installed size with an older recorded release offers
   assert.equal(opts.find((o) => o.name === "ember").installed, true);
   assert.equal(opts.find((o) => o.name === "ember").update, newer);
   assert.equal(opts.find((o) => o.name === "ember").release, undefined);
-  assert.equal(localOptionNote(opts.find((o) => o.name === "ember")), "recommended for this computer, 2B, installed, update available (download about 1.9 GB from GitHub)?");
+  assert.equal(localOptionNote(opts.find((o) => o.name === "ember")), "recommended for this computer, 2B, installed, update available (download about 2.1 GB from GitHub)?");
   assert.equal(opts[0].update, undefined, "the same tag is current");
   assert.equal(localOptionNote(opts[0]), "installed, Ember 0.8B");
 
@@ -204,6 +204,12 @@ async function press(stdin, stdout, keys) {
   await new Promise((r) => setTimeout(r, 60));
 }
 
+// A number moves the list cursor; Enter picks.
+async function pick(stdin, stdout, number) {
+  await press(stdin, stdout, number);
+  await press(stdin, stdout, "\r");
+}
+
 // A fake Ollama whose registry does not have any Ember size yet.
 async function fakeOllama({ tags = [] } = {}) {
   const pulls = [];
@@ -263,7 +269,7 @@ test("wizard, 16 GB laptop with only ember-mini published: ember-mini is recomme
   try {
     const { stdin, stdout, done } = start({ OLLAMA_BASE_URL: ollama.base }, async () => fakeDevice(16), fakeReleases(["ember-mini"]));
     await waitFor(stdout, "Which model do you want Ember to use?");
-    await press(stdin, stdout, "1");
+    await pick(stdin, stdout, "1");
     await waitFor(stdout, "Which local model?");
     const screen = stdout.fresh.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "");
     assert.match(screen, /16 GB RAM, no NVIDIA GPU -> ember \(2B\)/);
@@ -271,7 +277,7 @@ test("wizard, 16 GB laptop with only ember-mini published: ember-mini is recomme
     assert.match(screen, /Coming soon: ember \(2B\), ember-pro \(4B\), ember-max \(9B\)\./);
     const first = screen.indexOf("1. ember-mini");
     assert.ok(first >= 0, "item 1 is ember-mini");
-    assert.match(screen.slice(first, first + 200), /recommended for this computer, 0\.8B, not installed: download about 2\.0 GB from GitHub\?/);
+    assert.match(screen.slice(first, first + 200), /recommended for this computer, 0\.8B, not installed: download about 2.1 GB from GitHub\?/);
     assert.ok(!/\d\. ember /.test(screen), "ember (2B) is not offered");
     stdin.write("\u0003");
     assert.equal(await done, null);
@@ -287,16 +293,16 @@ test("wizard: a published Ember size downloads from GitHub after a yes, never fr
     const gh = fakeReleases(["ember-mini", "ember"]);
     const { stdin, stdout, done } = start({ OLLAMA_BASE_URL: ollama.base }, async () => fakeDevice(16), gh);
     await waitFor(stdout, "Which model do you want Ember to use?");
-    await press(stdin, stdout, "1");
+    await pick(stdin, stdout, "1");
     await waitFor(stdout, "Which local model?");
     await press(stdin, stdout, "\r"); // ember, recommended
-    await waitFor(stdout, "Download ember (about 2.0 GB) from GitHub?");
+    await waitFor(stdout, "Download ember (about 2.1 GB) from GitHub?");
     await press(stdin, stdout, "n");
 
     await press(stdin, stdout, "\r"); // Enter confirms the letter
     await waitFor(stdout, "Not downloaded. Pick another model.");
     assert.deepEqual(gh.installs, [], "no means no download");
-    await press(stdin, stdout, "2"); // ember is entry 2 (after ember-mini)
+    await pick(stdin, stdout, "2"); // ember is entry 2 (after ember-mini)
     await waitFor(stdout, "from GitHub?");
     await press(stdin, stdout, "y");
 
@@ -319,7 +325,7 @@ test("wizard: a failed GitHub download shows why and the list again", async () =
     const gh = fakeReleases(["ember-mini"], { fail: "ember-mini.q8_0.gguf: SHA-256 does not match the release; the file was not kept" });
     const { stdin, stdout, done } = start({ OLLAMA_BASE_URL: ollama.base }, async () => fakeDevice(4), gh);
     await waitFor(stdout, "Which model do you want Ember to use?");
-    await press(stdin, stdout, "1");
+    await pick(stdin, stdout, "1");
     await waitFor(stdout, "Which local model?");
     await press(stdin, stdout, "\r");
     await waitFor(stdout, "from GitHub?");
@@ -341,14 +347,14 @@ test("wizard: an installed size with a newer release asks first; no keeps the in
     const gh = fakeReleases(["ember"], { tag: "20261230", installedTags: { ember: "ember-20261221" } });
     const { stdin, stdout, done } = start({ OLLAMA_BASE_URL: ollama.base }, async () => fakeDevice(16), gh);
     await waitFor(stdout, "Which model do you want Ember to use?");
-    await press(stdin, stdout, "1");
+    await pick(stdin, stdout, "1");
     await waitFor(stdout, "Which local model?");
     const screen = stdout.fresh.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "");
     const first = screen.indexOf("1. ember");
     assert.ok(first >= 0, "item 1 is ember");
-    assert.match(screen.slice(first, first + 200), /installed, update available \(download about 2\.0 GB from GitHub\)\?/);
+    assert.match(screen.slice(first, first + 200), /installed, update available \(download about 2.1 GB from GitHub\)\?/);
     await press(stdin, stdout, "\r");
-    await waitFor(stdout, "Download ember-20261230 (about 2.0 GB) from GitHub and replace the installed ember?");
+    await waitFor(stdout, "Download ember-20261230 (about 2.1 GB) from GitHub and replace the installed ember?");
     await press(stdin, stdout, "n");
     await press(stdin, stdout, "\r"); // Enter confirms the letter
     await waitFor(stdout, "Remember this choice?");
@@ -364,7 +370,7 @@ test("wizard: an installed size with a newer release asks first; no keeps the in
     const gh = fakeReleases(["ember"], { tag: "20261230", installedTags: { ember: "ember-20261221" } });
     const { stdin, stdout, done } = start({ OLLAMA_BASE_URL: ollama2.base }, async () => fakeDevice(16), gh);
     await waitFor(stdout, "Which model do you want Ember to use?");
-    await press(stdin, stdout, "1");
+    await pick(stdin, stdout, "1");
     await waitFor(stdout, "Which local model?");
     await press(stdin, stdout, "\r");
     await waitFor(stdout, "and replace the installed ember?");
@@ -388,7 +394,7 @@ test("wizard: an installed size with no record (or the newest tag) starts right 
       const gh = fakeReleases(["ember"], { tag: "20261230", ...(installedTags ? { installedTags } : {}) });
       const { stdin, stdout, done } = start({ OLLAMA_BASE_URL: ollama.base }, async () => fakeDevice(16), gh);
       await waitFor(stdout, "Which model do you want Ember to use?");
-      await press(stdin, stdout, "1");
+      await pick(stdin, stdout, "1");
       await waitFor(stdout, "Which local model?");
       assert.ok(!stdout.fresh.includes("update available"));
       await press(stdin, stdout, "\r");
@@ -409,18 +415,18 @@ test("wizard, offline: says GitHub could not be checked; a typed unpublished Emb
     const gh = fakeReleases([], { problem: "Could not check GitHub for Ember downloads (timed out)." });
     const { stdin, stdout, done } = start({ OLLAMA_BASE_URL: ollama.base }, async () => fakeDevice(64), gh);
     await waitFor(stdout, "Which model do you want Ember to use?");
-    await press(stdin, stdout, "1");
+    await pick(stdin, stdout, "1");
     await waitFor(stdout, "Which local model?");
     assert.match(stdout.fresh, /Could not check GitHub for Ember downloads \(timed out\)\. Only Ember sizes already on this computer are listed\./);
     assert.match(stdout.fresh, /1\. qwen3\.5:2b/);
-    await press(stdin, stdout, "2"); // type another model name
+    await pick(stdin, stdout, "2"); // type another model name
     await waitFor(stdout, "Type an Ollama model name");
     await press(stdin, stdout, "ember-max");
     await press(stdin, stdout, "\r");
     await waitFor(stdout, "isn't available to download yet");
     assert.deepEqual(ollama.pulls, [], "ember-max is never pulled from the Ollama registry");
     assert.deepEqual(gh.installs, []);
-    await press(stdin, stdout, "1");
+    await pick(stdin, stdout, "1");
     await waitFor(stdout, "Remember this choice?");
     await press(stdin, stdout, "n");
 
@@ -438,7 +444,7 @@ test("wizard: a failed device check falls back to the plain list", async () => {
       throw new Error("no os info");
     });
     await waitFor(stdout, "Which model do you want Ember to use?");
-    await press(stdin, stdout, "1");
+    await pick(stdin, stdout, "1");
     await waitFor(stdout, "Which local model?");
     assert.ok(!stdout.fresh.includes("recommended for this computer"));
     assert.match(stdout.fresh, /1\. qwen3\.5:2b/);

@@ -8,8 +8,12 @@ rem The folder you started in, so a relative --cwd is read from there (see Ember
 set "EMBER_START_DIR=%CD%"
 cd /d "%~dp0.."
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0Ember-Terminal.ps1" %*
-if errorlevel 1 (
+set "EMBER_CODE=%ERRORLEVEL%"
+rem Double-clicked (no arguments): keep the window open after a failure so the message can be read
+rem ("Press any key to continue"). Run from a terminal with arguments, such as a one-shot
+rem "/check ..." whose exit code says safe (0), unsafe (1) or error (2), it never waits for a key.
+if "%~1"=="" if not "%EMBER_CODE%"=="0" (
   echo.
   pause
 )
-exit /b
+exit /b %EMBER_CODE%

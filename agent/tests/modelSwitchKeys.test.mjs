@@ -199,12 +199,12 @@ test("/model: Type a model name… switches to a model the list does not show (c
   const m = await openModelMenu(agent, { listModels });
   assert.ok(m.screen().includes(TYPE_MODEL) && m.screen().includes(CHANGE_PROVIDER));
   assert.ok(m.screen().indexOf(TYPE_MODEL) < m.screen().indexOf(CHANGE_PROVIDER), "Type a model name comes before Change provider");
-  m.stdin.write("3");
+  m.stdin.write("3"); await sleep(60); m.stdin.write("\r");
   await until(() => m.screen().includes("Type the model id"), "the model name box");
   // Esc goes back to the list; picking it again opens the box.
   m.stdin.write("\u001b");
   await until(() => m.screen().includes(CHANGE_PROVIDER), "the list again");
-  m.stdin.write("3");
+  m.stdin.write("3"); await sleep(60); m.stdin.write("\r");
   await until(() => m.screen().includes("Type the model id"), "the model name box");
   m.stdin.write("claude-fable-5-2");
   await until(() => m.screen().includes("claude-fable-5-2"), "the typed name");
@@ -273,7 +273,7 @@ test("/model Change provider: setup runs and the session continues on the new pr
           // 4 models, then Type a model name (5), then Change provider (6).
           assert.ok(m.screen().includes("6. " + CHANGE_PROVIDER), m.screen());
           agent.mode = "deep"; // a /mode switch made in this REPL carries over
-          m.stdin.write("6");
+          m.stdin.write("6"); await sleep(60); m.stdin.write("\r");
           await until(() => reason === "setup", "the setup exit");
           m.app.unmount();
           return reason;
@@ -285,7 +285,7 @@ test("/model Change provider: setup runs and the session continues on the new pr
           const screen = () => strip(stdout.frames.slice(-3).join(""));
           const done = runSetupWizard({ env, envPath, keysPath, stdin, stdout, fetchImpl });
           await until(() => screen().includes("Which model do you want Ember to use?"), "the provider list");
-          stdin.write("4"); // Gemini (Google)
+          stdin.write("4"); await sleep(60); stdin.write("\r"); // Gemini (Google)
           await until(() => screen().includes("Paste your Gemini (Google) API key"), "the key screen");
           assert.match(flat(strip(stdout.frames.join(""))), new RegExp(`only on this device in ${keysPath.replace(/[\\.]/g, "\\$&")}, never in the repository`));
           stdin.write("AIza-new-test-key-123456");

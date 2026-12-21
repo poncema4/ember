@@ -4,7 +4,7 @@ import { GoogleGenAI, FunctionCallingConfigMode } from "@google/genai";
 
 import { maxTokensFor, type Mode } from "./mode.js";
 import { presetForBaseURL } from "./presets.js";
-import { redactSecret } from "./sanitize.js";
+import { cleanReply, redactSecret, stripThinking } from "./sanitize.js";
 import { executeTool, toolDefinitions, type ConfirmTool } from "./tools.js";
 
 // Every SDK client gets its server address explicitly, so ANTHROPIC_BASE_URL or
@@ -153,7 +153,7 @@ export class AnthropicProvider implements LlmProvider {
   }
 
   remember(user: string, assistant: string): void {
-    this.messages.push({ role: "user", content: user }, { role: "assistant", content: assistant });
+    this.messages.push({ role: "user", content: user }, { role: "assistant", content: cleanReply(assistant) || NO_ANSWER });
   }
 
   // "Connection error." alone does not tell the user that Ollama is simply not running.
@@ -188,7 +188,7 @@ export class AnthropicProvider implements LlmProvider {
       .filter((block) => block.type === "text")
       .map((block) => block.text)
       .join("\n");
-    return { text };
+    return { text: stripThinking(text) };
   }
 
   async runTurn(prompt: string): Promise<AgentTurnResult> {
@@ -208,17 +208,22 @@ export class AnthropicProvider implements LlmProvider {
         tools: toolDefinitions,
       });
 
+      // <think> text that leaked into the answer is dropped before it is stored or shown, so it
+      // never builds up in the conversation (a small model copies what it sees in its history).
+      const content = cleanAnthropicContent(response.content);
       this.messages.push({
         role: "assistant",
-        content: response.content,
+        content,
       });
 
-      const textBlocks = response.content.filter((block) => block.type === "text");
+      const textBlocks = content.filter(
+        (block): block is Anthropic.Messages.TextBlock => block.type === "text" && block.text !== NO_ANSWER,
+      );
       if (textBlocks.length > 0) {
         assistantText = textBlocks.map((block) => block.text).join("\n");
       }
 
-      const toolUses = response.content.filter((block) => block.type === "tool_use");
+      const toolUses = content.filter((block) => block.type === "tool_use");
       if (toolUses.length === 0) {
         return { text: assistantText };
       }
@@ -281,7 +286,7 @@ export class GeminiProvider implements LlmProvider {
   }
 
   remember(user: string, assistant: string): void {
-    this.contents.push({ role: "user", parts: [{ text: user }] }, { role: "model", parts: [{ text: assistant }] });
+    this.contents.push({ role: "user", parts: [{ text: user }] }, { role: "model", parts: [{ text: cleanReply(assistant) || NO_ANSWER }] });
   }
 
   async check(prompt: string): Promise<AgentTurnResult> {
@@ -290,7 +295,7 @@ export class GeminiProvider implements LlmProvider {
       contents: [{ role: "user", parts: [{ text: prompt }] }],
       config: { systemInstruction: CHECK_SYSTEM_PROMPT, temperature: 0 },
     });
-    return { text: response.text ?? "" };
+    return { text: stripThinking(response.text ?? "") };
   }
 
   async runTurn(prompt: string): Promise<AgentTurnResult> {
@@ -325,7 +330,9 @@ export class GeminiProvider implements LlmProvider {
       });
 
       const candidate = response.candidates?.[0];
-      const parts = (candidate?.content?.parts ?? []) as Array<Record<string, unknown>>;
+      const parts = ((candidate?.content?.parts ?? []) as Array<Record<string, unknown>>)
+        .map((part) => (typeof part.text === "string" ? { ...part, text: cleanReply(part.text) } : part))
+        .filter((part) => part.text !== "" || part.functionCall !== undefined);
       this.contents.push({
         role: "model",
         parts,
@@ -343,7 +350,7 @@ export class GeminiProvider implements LlmProvider {
         .filter((call): call is { id?: string; name?: string; args?: unknown } => typeof call === "object" && call !== null);
 
       if (functionCalls.length === 0) {
-        return { text: assistantText || response.text || "" };
+        return { text: assistantText };
       }
 
       const functionResponses: Array<Record<string, unknown>> = [];
@@ -455,12 +462,24 @@ export class OpenAIProvider implements LlmProvider {
     return { ...quick, reasoning_effort: effort };
   }
 
+  /**
+   * Chat turns on a server on this computer (Ollama /v1, LM Studio, vLLM): a small model can loop
+   * on one line until it runs out of tokens. Ollama's OpenAI-compatible endpoint ignores its own
+   * `options` (repeat_penalty, num_predict), so the standard fields it does map are sent instead:
+   * a mild frequency_penalty and max_tokens at the mode's limit (Ollama's num_predict). Hosted
+   * servers, /check and /review get none of this, so verdicts and scores are unchanged.
+   */
+  localChatLimits(): Record<string, unknown> {
+    if (!isLoopbackUrl(this.baseURL)) return {};
+    return { frequency_penalty: LOCAL_CHAT_FREQUENCY_PENALTY, max_tokens: maxTokensFor(this.mode) };
+  }
+
   clear(): void {
     this.messages.length = 0;
   }
 
   remember(user: string, assistant: string): void {
-    this.messages.push({ role: "user", content: user }, { role: "assistant", content: assistant });
+    this.messages.push({ role: "user", content: user }, { role: "assistant", content: cleanReply(assistant) || NO_ANSWER });
   }
 
   async check(prompt: string): Promise<AgentTurnResult> {
@@ -492,7 +511,7 @@ export class OpenAIProvider implements LlmProvider {
         }
       }
     }
-    return { text: response.choices?.[0]?.message?.content ?? "" };
+    return { text: stripThinking(response.choices?.[0]?.message?.content ?? "") };
   }
 
   async runTurn(prompt: string): Promise<AgentTurnResult> {
@@ -509,17 +528,19 @@ export class OpenAIProvider implements LlmProvider {
       const response = await this.post({
         model: this.model,
         ...this.extra(),
+        ...this.localChatLimits(),
         messages: [{ role: "system", content: SYSTEM_PROMPT }, ...this.messages],
         tools,
       });
 
       const message = response.choices?.[0]?.message ?? {};
-      const content = typeof message.content === "string" ? message.content : null;
+      const content = typeof message.content === "string" ? cleanReply(message.content) || null : null;
       const toolCalls = Array.isArray(message.tool_calls) ? message.tool_calls : [];
 
       this.messages.push({
         role: "assistant",
-        content,
+        // An assistant turn with neither text nor tool calls is refused by some servers.
+        content: content ?? (toolCalls.length > 0 ? null : NO_ANSWER),
         ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {}),
         ...(typeof message.reasoning_content === "string" ? { reasoning_content: message.reasoning_content } : {}),
         ...(Array.isArray(message.reasoning_details) ? { reasoning_details: message.reasoning_details } : {}),
@@ -647,6 +668,35 @@ class OpenAIHttpError extends Error {
 function shorten(text: string, max = 300): string {
   const flat = text.replace(/\s+/g, " ").trim();
   return flat.length > max ? `${flat.slice(0, max)}...` : flat;
+}
+
+/** frequency_penalty for chat on a server on this computer (see OpenAIProvider.localChatLimits). */
+export const LOCAL_CHAT_FREQUENCY_PENALTY = 0.3;
+
+/** A server on this computer: localhost, 127.x or ::1. */
+function isLoopbackUrl(url: string): boolean {
+  try {
+    const host = new URL(url).hostname.replace(/^\[|\]$/g, "").toLowerCase();
+    return host === "localhost" || host === "::1" || /^127\./.test(host);
+  } catch {
+    return false;
+  }
+}
+
+/** Stored in the chat history for a reply that had nothing left once <think> text was dropped. */
+export const NO_ANSWER = "(no answer)";
+
+/**
+ * A Messages-API reply as it is stored and shown: text blocks without <think> text or runaway
+ * repetition, empty text blocks dropped (servers refuse them), tool calls and thinking blocks kept.
+ * A reply with nothing left keeps one short placeholder, since an empty assistant turn is refused.
+ */
+export function cleanAnthropicContent(content: Anthropic.Messages.ContentBlock[]): Anthropic.Messages.ContentBlock[] {
+  const out = content
+    .map((block) => (block.type === "text" ? { ...block, text: cleanReply(block.text) } : block))
+    .filter((block) => block.type !== "text" || block.text !== "");
+  if (out.length === 0) return [{ type: "text", text: NO_ANSWER, citations: null }];
+  return out;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

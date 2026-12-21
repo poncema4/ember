@@ -2,6 +2,8 @@
 // the whole task ("Kindling… 4s") and, for a scan, what it is on ("reviewing 3/12 app.py").
 // Pure data and helpers here; the line itself is drawn by ThinkingStatus in cli.tsx.
 
+import os from "node:os";
+
 /** Verbs for the status line: Ember's fire and security theme, plus general ones. */
 export const THINKING_VERBS: readonly string[] = [
   // fire and forge
@@ -62,13 +64,56 @@ export const STAR_GAP = "  ";
 /** The same spark in plain ASCII, for the old Windows console whose fonts lack the star glyphs. */
 export const ASCII_FRAMES: readonly string[] = ["·", "+", "*", "+"];
 
+/** Windows 11 22H2: from this build on, Windows Terminal is the default terminal. */
+export const WINDOWS_TERMINAL_DEFAULT_BUILD = 22621;
+
+/** The build number of a Windows os.release() such as "10.0.26100", or 0 when there is none. */
+export function windowsBuild(release: string): number {
+  const build = Number(release.split(".")[2]);
+  return Number.isFinite(build) ? build : 0;
+}
+
 /**
- * The frames this terminal can draw: the stars everywhere except the classic Windows console
- * (conhost), which is the one Windows terminal that sets none of WT_SESSION, TERM_PROGRAM or TERM.
+ * Whether this terminal can draw the stars.
+ * - EMBER_SPINNER=stars or ascii decides, on every system.
+ * - TERM=linux (the bare Linux console, whose font has no dingbats) and TERM=dumb get ASCII.
+ * - macOS and Linux otherwise get the stars (every graphical terminal has a font with them).
+ * - Windows gets the stars when WT_SESSION, TERM_PROGRAM or TERM is set (Windows Terminal, VS Code,
+ *   Cursor, Git Bash), or on Windows 11 22H2 (build 22621) and later even without them: a
+ *   double-clicked script is handed to Windows Terminal there, and those sessions set none of the
+ *   three. Older builds without them are the classic console (conhost), whose fonts lack the stars.
  */
-export function spinnerFrames(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): readonly string[] {
-  if (platform !== "win32") return STAR_FRAMES;
-  return env.WT_SESSION || env.TERM_PROGRAM || env.TERM ? STAR_FRAMES : ASCII_FRAMES;
+export function canDrawStars(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+  release: string = os.release(),
+): boolean {
+  const forced = env.EMBER_SPINNER?.trim().toLowerCase();
+  if (forced === "stars") return true;
+  if (forced === "ascii") return false;
+  const term = env.TERM?.trim().toLowerCase();
+  if (term === "linux" || term === "dumb") return false;
+  if (platform !== "win32") return true;
+  if (env.WT_SESSION || env.TERM_PROGRAM || term) return true;
+  return windowsBuild(release) >= WINDOWS_TERMINAL_DEFAULT_BUILD;
+}
+
+/** The frames this terminal can draw (see canDrawStars). */
+export function spinnerFrames(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+  release: string = os.release(),
+): readonly string[] {
+  return canDrawStars(env, platform, release) ? STAR_FRAMES : ASCII_FRAMES;
+}
+
+/** The glyph on the finished line: the fullest star of the animation, or "*" with the ASCII frames. */
+export function doneGlyph(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+  release: string = os.release(),
+): string {
+  return canDrawStars(env, platform, release) ? "✻" : "*";
 }
 
 /** How often the spark moves, in milliseconds: a steady, unhurried beat (a full grow-and-shrink takes 1.2 s). */

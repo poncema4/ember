@@ -366,3 +366,15 @@ test("embedding-only models are never offered as chat models (seen live: nomic-e
   assert.equal(isEmbeddingModel("snowflake-arctic-embed:latest"), true);
   assert.equal(isEmbeddingModel("qwen3.5:2b"), false);
 });
+
+test("formatBytes uses decimal units, so sizes match GitHub and Ollama", async () => {
+  const { formatBytes, knownModelSize } = await import("../src/setupLogic.ts");
+  assert.equal(formatBytes(2_815_891_616), "2.8 GB"); // ember-pro
+  assert.equal(formatBytes(2_076_672_544), "2.1 GB"); // ember
+  assert.equal(formatBytes(833_590_240), "834 MB"); // ember-mini
+  assert.equal(formatBytes(999_600_000), "1.0 GB");
+  assert.equal(formatBytes(512), "512 B");
+  assert.equal(knownModelSize("ember-mini"), "about 834 MB");
+  assert.equal(knownModelSize("ember"), "about 2.1 GB");
+  assert.equal(knownModelSize("ember-pro"), "about 2.8 GB");
+});
