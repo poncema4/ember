@@ -85,6 +85,9 @@ test("/review checks the file size before reading it", async () => {
     closeSync(fd);
     await assert.rejects(readReviewFile(big), /too large to review/);
     await assert.rejects(readReviewFile(dir), /not a regular file/);
+    const binary = path.join(dir, "image.py");
+    writeFileSync(binary, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0x01]));
+    await assert.rejects(readReviewFile(binary), /binary file, not text/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

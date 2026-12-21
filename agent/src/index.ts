@@ -132,6 +132,7 @@ async function main(): Promise<void> {
       provider: config.provider,
       model: config.model,
       cwd,
+      ...(config.baseURL ? { baseURL: config.baseURL } : {}),
     });
     mode = agent.mode; // a /mode switch carries over to the next model
     // /model inside the REPL: rerun setup, then start a fresh REPL on the new choice
