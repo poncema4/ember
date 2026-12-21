@@ -39,6 +39,32 @@ def test_sources_needing_github_are_skipped_and_said(tmp_path):
     assert done == ["securecodepairs", "mcp_tools", "zenodo_clean"]
 
 
+def test_a_converter_change_rebuilds_that_source_only(tmp_path, monkeypatch):
+    from ember import datasets
+    done, said = [], []
+    steps = {s: ((lambda s=s: done.append(s)), s in ("mcp_tools", "zenodo_clean")) for s in fd.SPLIT_SOURCES}
+    splits = tmp_path / "splits"
+    splits.mkdir()
+    for source in fd.SPLIT_SOURCES:
+        for split in ("train", "val", "test"):
+            (splits / f"{split}.{source}.jsonl").write_text("", encoding="utf-8")
+    monkeypatch.setattr(datasets, "CONVERTER_VERSIONS", {"securecodepairs": 2, "gandalf": 1, "mcp_tools": 1,
+                                                         "zenodo_clean": 2})
+    # an existing data folder without a record counts as version 1: the two changed sources are converted again
+    rep = fd.build_splits(tmp_path, {"gh": False, "token": ""}, pins={}, log=said.append, steps=steps)
+    assert done == ["securecodepairs"]
+    assert rep["gandalf"] == rep["mcp_tools"] == "present" and rep["securecodepairs"] == "rebuilt"
+    assert rep["zenodo_clean"].startswith("skipped") and "older splits are kept" in rep["zenodo_clean"]
+    assert any("converter changed" in m for m in said)
+    done.clear()
+    rep = fd.build_splits(tmp_path, {"gh": True, "token": "t"}, pins={}, log=said.append, steps=steps)
+    assert done == ["zenodo_clean"] and rep["securecodepairs"] == "present"
+    assert fd.split_versions(splits) == {"securecodepairs": 2, "gandalf": 1, "mcp_tools": 1, "zenodo_clean": 2}
+    done.clear()
+    fd.build_splits(tmp_path, {"gh": True, "token": "t"}, pins={}, log=said.append, steps=steps)
+    assert done == []
+
+
 def test_corpus_skips_advisories_without_a_token(tmp_path):
     collected, built = [], []
     rep = fd.build_corpus(tmp_path, {"gh": False, "token": ""}, log=lambda m: None,

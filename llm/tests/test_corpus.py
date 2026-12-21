@@ -333,3 +333,37 @@ def test_cli_build_and_stats(tmp_path, raw, capsys):
     assert main(["stats", "--out", str(out)]) == 0
     printed = capsys.readouterr().out
     assert "cwe" in printed and "capec" in printed and "total" in printed
+
+
+def test_email_addresses_are_replaced():
+    text = ("Reported by jane.doe+sec@gmail.com and Bob <bob_smith@corp.co.uk>; ping v\u00efct\u00efm@mail.ru, "
+            "https://lore.kernel.org/all/2026.1-1-jiayuan.chen%40linux.dev/, vladislav at vm-0 dot com, "
+            "bob [at] corp [dot] io, x(at)y.com.")
+    out = corpus.scrub_emails(text)
+    assert out == ("Reported by <email> and Bob <<email>>; ping <email>, https://lore.kernel.org/all/<email>/, "
+                   "<email>, <email>, <email>.")
+    for keep in ("npm install lodash@4.17.21", "@scope/pkg", "user@host", "a @ b.com", "https://x.org/@user",
+                 "then use@app.after_request a", "git clone git@github.com:org/repo.git",
+                 "mail cwe@example.com, a@b.example.org, x@host.test, me%40example.com", "mermaid%4011.16.1",
+                 "only at a dot position", "point at github.com"):
+        assert corpus.scrub_emails(keep) == keep
+
+
+def test_build_scrubs_emails_and_records_the_corpus_version(tmp_path, raw):
+    pages = raw / "nvd" / "pages"
+    pages.mkdir(parents=True)
+    rec = {"id": "CVE-2030-0001", "published": "2030-01-01", "status": "Analyzed",
+           "description": "Overflow in the parser found by "
+           "reporter@corp.io allows attackers to crash the service with a long header value.",
+           "cwes": ["CWE-120"], "products": []}
+    (pages / "nvd-99999.jsonl").write_text(json.dumps(rec) + "\n", encoding="utf-8")
+    m = build(raw, tmp_path / "out")
+    assert m["corpus_version"] == corpus.CORPUS_VERSION
+    text = "".join(p.read_text(encoding="utf-8") for p in (tmp_path / "out").rglob("*.txt"))
+    assert "reporter@corp.io" not in text and "<email>" in text
+    assert all(e["corpus_version"] == corpus.CORPUS_VERSION for e in m["sources"].values())
+    from ember.fetch_data import corpus_present
+    assert corpus_present(tmp_path / "out")
+    m["sources"]["nvd"]["corpus_version"] = corpus.CORPUS_VERSION - 1  # one source kept from an older build
+    (tmp_path / "out" / "manifest.json").write_text(json.dumps(m), encoding="utf-8")
+    assert not corpus_present(tmp_path / "out")  # an older corpus is built again

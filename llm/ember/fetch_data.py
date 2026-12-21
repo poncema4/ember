@@ -61,15 +61,33 @@ def file_digest(path: Path, algo: str = "sha256") -> str:
     return h.hexdigest()
 
 
+class CheckedRedirects(urllib.request.HTTPRedirectHandler):
+    """Follows a redirect only to an allow-listed HTTPS host, checked before each hop is requested."""
+
+    def __init__(self, allowed: set[str]):
+        super().__init__()
+        self.allowed = allowed
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        check_host(urllib.parse.urljoin(req.full_url, newurl), self.allowed)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def checked_opener(allowed: set[str]):
+    return urllib.request.build_opener(CheckedRedirects(allowed)).open
+
+
 def stream_download(url: str, dest: Path, allowed: set[str], digest: str = "", max_bytes: int = 4 << 30,
-                    headers: dict | None = None, opener=urllib.request.urlopen, log=print) -> Path:
-    """Download to dest via dest.part, checking the host (also after redirects), a size cap and an
-    optional 'sha256:...' or 'md5:...' digest. An existing dest with the right digest is kept."""
+                    headers: dict | None = None, opener=None, log=print) -> Path:
+    """Download to dest via dest.part, checking the host before every redirect hop and again on the
+    final URL, a size cap and an optional 'sha256:...' or 'md5:...' digest. An existing dest with the
+    right digest is kept."""
     dest = Path(dest)
     algo, _, want = digest.partition(":") if digest else ("", "", "")
     if dest.exists() and (not want or file_digest(dest, algo) == want):
         return dest
     check_host(url, allowed)
+    opener = opener or checked_opener(allowed)
     dest.parent.mkdir(parents=True, exist_ok=True)
     part = dest.with_name(dest.name + ".part")
     req = urllib.request.Request(url, headers={"User-Agent": "ember-builder/1.0", **(headers or {})})
@@ -179,9 +197,37 @@ def splits_present(splits: Path, source: str) -> bool:
     return all((Path(splits) / f"{s}.{source}.jsonl").exists() for s in ("train", "val", "test"))
 
 
+VERSIONS_FILE = "converter_versions.json"
+
+
+def split_versions(splits: Path) -> dict[str, int]:
+    """The converter version each source's splits were built with (1 when not recorded)."""
+    f = Path(splits) / VERSIONS_FILE
+    recorded = json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
+    return {s: int(recorded.get(s, 1)) for s in SPLIT_SOURCES}
+
+
+def splits_current(splits: Path, source: str) -> bool:
+    """Splits exist and were built by the current converter (datasets.CONVERTER_VERSIONS)."""
+    from .datasets import CONVERTER_VERSIONS
+
+    return splits_present(splits, source) and split_versions(splits)[source] == CONVERTER_VERSIONS[source]
+
+
+def record_version(splits: Path, source: str) -> None:
+    from .datasets import CONVERTER_VERSIONS
+
+    f = Path(splits) / VERSIONS_FILE
+    versions = split_versions(splits)
+    versions[source] = CONVERTER_VERSIONS[source]
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(json.dumps(versions, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+
+
 def build_splits(data: Path, gh: dict | None = None, pins: dict | None = None, log=print, steps=None) -> dict:
-    """Build every labelled source that is missing. Returns {source: 'present' | 'built' | 'skipped: why'}.
-    `steps` lets tests replace the per-source work."""
+    """Build every labelled source that is missing, and convert again a source whose splits were built
+    by an older converter (data/splits/converter_versions.json). Returns {source: 'present' | 'built' |
+    'rebuilt' | 'skipped: why'}. `steps` lets tests replace the per-source work."""
     from . import collect_mcp_tools, datasets
 
     data = Path(data)
@@ -217,16 +263,20 @@ def build_splits(data: Path, gh: dict | None = None, pins: dict | None = None, l
     report = {}
     for source in SPLIT_SOURCES:
         fn, needs_gh = steps[source]
-        if splits_present(splits, source):
+        if splits_current(splits, source):
             report[source] = "present"
             continue
+        stale = splits_present(splits, source)
         if needs_gh and not gh.get("gh"):
-            report[source] = "skipped: needs GitHub sign-in (gh auth login)"
+            report[source] = ("skipped: needs GitHub sign-in (gh auth login)"
+                              + ("; the older splits are kept" if stale else ""))
             log(f"  {source}: skipped, it needs GitHub sign-in (run `gh auth login`, then run again)")
             continue
-        log(f"  {source}: downloading and converting")
+        log(f"  {source}: " + ("the converter changed since these splits were built: converting again" if stale
+                               else "downloading and converting"))
         fn()
-        report[source] = "built"
+        record_version(splits, source)
+        report[source] = "rebuilt" if stale else "built"
     return report
 
 
@@ -236,7 +286,15 @@ CORPUS_SOURCES = ("cwe", "capec", "attack", "nvd", "ghsa")
 
 
 def corpus_present(pretrain: Path) -> bool:
-    return (Path(pretrain) / "manifest.json").exists()
+    """A corpus built by the current corpus builder (an older one is built again from the raw files)."""
+    from .corpus import CORPUS_VERSION
+
+    f = Path(pretrain) / "manifest.json"
+    if not f.exists():
+        return False
+    m = json.loads(f.read_text(encoding="utf-8"))
+    sources = m.get("sources") or {}
+    return bool(sources) and all(int(e.get("corpus_version", 1)) >= CORPUS_VERSION for e in sources.values())
 
 
 def build_corpus(data: Path, gh: dict | None = None, log=print, collect=None, build=None) -> dict:

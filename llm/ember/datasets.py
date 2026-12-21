@@ -14,23 +14,41 @@ import re
 import sys
 from pathlib import Path
 
+from .comments import code_tokens, scan, strip_comments_except_headers, strip_hint_comments
+from .comments import is_hint as _is_hint
 from .findings import normalize_category
 
-# Comments that give the answer away ("// Vulnerable", "# Secure: uses params", "/* insecure */",
-# "<!-- Vulnerable -->", Razor "@* Secure *@"). Block comments may span lines. Line comments
-# (#, //, --) count only at the start of a line or after whitespace, so "http://safe.example"
-# is left alone; they end at a real newline or a literal "\n" sequence some rows contain.
-_LEAK_WORDS = r"(?:vulnerable|vulnerability|insecure|secure|unsafe|safe|fixed|fix|bad|good|vuln)\b"
-_BLOCK = (r"(?:/\*[ \t]*{w}.*?\*/|<!--[ \t]*{w}.*?-->|@\*[ \t]*{w}.*?\*@"  # C, HTML, Razor
-          r"|\{{#[ \t]*{w}.*?#\}}|\{{\{{--[ \t]*{w}.*?--\}}\}})").format(w=_LEAK_WORDS)  # Jinja, Blade
-_LINE = r"(?:(?<=[ \t])|^)(?:#|//|--)[ \t]*" + _LEAK_WORDS + r"[^\n]*?(?=\\n|\n|$)"
-LEAK_RE = re.compile(r"[ \t]*(?:" + _BLOCK + "|" + _LINE + ")", re.I | re.S | re.M)
+# Comments are removed from code inputs because they give the answer away ("// Vulnerable",
+# "// Never log secrets", "// SSRF"). SecureCodePairs snippets are hand-written examples: every comment
+# except a bare file-name header ("# settings.py") goes. Zenodo functions are real code: only comments
+# matching the hint vocabulary go. Rules and checks in ember/comments.py.
 SEVERITY = {"critical": "high", "high": "high", "medium": "medium", "moderate": "medium", "low": "low"}
 
+# Bump a source's number whenever its converter changes what it writes. data/splits/converter_versions.json
+# records the number each split was built with (a missing entry counts as 1), and `fetch_data splits` /
+# `build_model` rebuild a source whose splits are older than its converter.
+# 2 (2026-12-21): advice comments that give the verdict away are stripped from code inputs.
+# 3 (2026-12-21): comments are found per language outside string literals (ember/comments.py), the hint
+#   vocabulary names vulnerability classes too (SSRF, timing, pinning, ...), and a whole-line comment
+#   in an escaped row takes its literal line break with it.
+# 4 (2026-12-21): SecureCodePairs inputs lose every comment except file-name headers; the scanner reads
+#   regex literals, raw/verbatim strings, heredocs and Ruby %-literals, and every removed span is checked.
+# 5 (2026-12-21): a SecureCodePairs pair is dropped whole when either side has no code left after that.
+CONVERTER_VERSIONS = {"securecodepairs": 5, "gandalf": 1, "mcp_tools": 1, "zenodo_clean": 4}
 
-def strip_label_comments(code: str) -> str:
-    out = LEAK_RE.sub("", code)
+
+def strip_label_comments(code: str, language: str | None = None) -> str:
+    """Remove comments that give the answer away (ember/comments.py); the code itself is unchanged
+    (checked token by token; ValueError otherwise)."""
+    out = strip_hint_comments(code, language)
     # split on "\n" only: splitlines() would also break on "\r", "\x0c" etc. and change the code
+    return "\n".join(line.rstrip(" \t") for line in out.split("\n")).strip("\n")
+
+
+def strip_snippet_comments(code: str, language: str | None = None) -> str:
+    """Hand-written example snippets: every comment except bare file-name headers is removed
+    (ember/comments.py); the code itself is unchanged (ValueError otherwise)."""
+    out = strip_comments_except_headers(code, language)
     return "\n".join(line.rstrip(" \t") for line in out.split("\n")).strip("\n")
 
 
@@ -38,7 +56,7 @@ def _code_input(row: dict, code: str) -> str:
     lang = row.get("language") or ""
     fw = row.get("framework") or ""
     header = f"Language: {lang}" + (f" ({fw})" if fw else "")
-    return f"{header}\n{strip_label_comments(code)}"
+    return f"{header}\n{strip_snippet_comments(code, lang)}"
 
 
 def securecodepairs_rows(row: dict) -> list[dict]:
@@ -53,12 +71,16 @@ def securecodepairs_rows(row: dict) -> list[dict]:
         "evidence": (row.get("root_cause") or row.get("title") or "")[:300],
         "fix": (row.get("fix") or row.get("guideline") or "")[:300],
     }
-    return [
+    pair = [
         {"job": "code", "input": _code_input(row, row["vulnerable_code"]),
          "label": {"verdict": "unsafe", "findings": [finding]}, "source": src},
         {"job": "code", "input": _code_input(row, row["secure_code"]),
          "label": {"verdict": "safe", "findings": []}, "source": src},
     ]
+    # a side that was only comments has no code left to review: drop the whole pair (keeps the balance)
+    if any(not code_tokens(ex["input"].split("\n", 1)[1], row.get("language") or "") for ex in pair):
+        return []
+    return pair
 
 
 def convert_securecodepairs(raw_dir: Path, out_dir: Path) -> dict[str, int]:
@@ -278,7 +300,6 @@ _ZENODO_TOKEN = re.compile(r"[A-Za-z_$][\w$]*|\d+|\S")
 # Test files and test functions: their "vulnerable" label is about the test, not a weakness.
 _ZENODO_TEST = re.compile(r"^test_|^test[A-Z]|^Test[A-Z]|_test\.\w+$|\.(?:test|spec)\.\w+$"
                           r"|_spec\.rb$|[a-z0-9]Tests?\.\w+$")
-_LINE_LEAK_RE = re.compile(_LINE, re.I | re.M)
 
 
 def zenodo_repo(url: str) -> str | None:
@@ -309,13 +330,18 @@ def _zenodo_overlap(a: str, b: str) -> float:
     return sum((ta & tb).values()) / total if total else 0.0
 
 
-def _zenodo_clean(code: str) -> str | None:
+def _zenodo_clean(code: str, language: str | None = None) -> str | None:
     """strip_label_comments, or None when that cannot be done safely: the dataset flattened every
     function onto one line, so a hint line comment ("# fixed ...") would run to the end of the
-    function and cannot be cut out without guessing where it ended."""
-    if "\n" not in code and _LINE_LEAK_RE.search(code):
+    function and cannot be cut out without guessing where it ended; and None when removing the
+    comments would change the code."""
+    if "\n" not in code and any(seg.kind == "comment" and seg.style == "line" and _is_hint(code[seg.start:seg.end])
+                                for seg in scan(code, language)):
         return None
-    out = strip_label_comments(code)
+    try:
+        out = strip_label_comments(code, language)
+    except ValueError:
+        return None
     return out if ZENODO_MIN_CHARS <= len(out) <= ZENODO_MAX_CHARS else None
 
 
@@ -337,7 +363,7 @@ def zenodo_pairs(rows: list[dict], language: str) -> list[tuple[dict, str, str]]
             continue
         pool: dict[str, list[str]] = defaultdict(list)  # function name -> cleaned patches
         for row in group:
-            patch = _zenodo_clean(row.get("patch") or "")
+            patch = _zenodo_clean(row.get("patch") or "", language)
             if patch and (name := _zenodo_head(patch)) and patch not in pool[name]:
                 pool[name].append(patch)
         used: set[str] = set()
@@ -352,7 +378,7 @@ def zenodo_pairs(rows: list[dict], language: str) -> list[tuple[dict, str, str]]
             base = re.split(r"[\\/]", fname)[-1]
             if not method or method.lower().startswith("test") or _ZENODO_TEST.search(base):
                 continue
-            vul = _zenodo_clean(row.get("vul_code") or "")
+            vul = _zenodo_clean(row.get("vul_code") or "", language)
             if vul is None or _zenodo_head(vul) != method:
                 continue
             best, best_score = None, ZENODO_MIN_OVERLAP

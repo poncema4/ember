@@ -62,12 +62,12 @@ def test_wrong_language_test_code_and_identical_pairs_dropped():
     t_vul, t_fix = VUL_Q.replace("query", "test_query"), FIX_Q.replace("query", "test_query")
     assert zenodo_pairs([row(1, t_vul, t_fix, "test_query")], "Python") == []
     assert zenodo_pairs([row(1, VUL_Q, FIX_Q, "query", fname="db_test.py")], "Python") == []
-    # identical once the answer-hint block comment is stripped
-    assert zenodo_pairs([row(1, VUL_Q, VUL_Q + " /* fixed */", "query")], "Python") == []
+    # identical once the answer-hint comment is stripped
+    assert zenodo_pairs([row(1, VUL_Q, VUL_Q + chr(10) + "# fixed", "query")], "Python") == []
 
 
 def test_hint_comments_stripped_and_unstrippable_line_hints_dropped():
-    vul = VUL_Q + " /* vulnerable: concat */"
+    vul = VUL_Q + chr(10) + "# vulnerable: concat"
     (_, v, p), = zenodo_pairs([row(1, vul, FIX_Q, "query")], "Python")
     assert "vulnerable" not in v and v == VUL_Q
     # flattened one-line code: a "# fixed" line comment would swallow the rest, so drop the pair

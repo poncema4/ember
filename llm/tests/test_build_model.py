@@ -134,6 +134,39 @@ def test_rerun_skips_finished_stages(tmp_path, monkeypatch):
     assert calls == bm.STAGES
 
 
+def test_newer_data_rules_refresh_the_data_and_what_was_trained_on_it(tmp_path, monkeypatch):
+    calls = []
+
+    def fake(stage):
+        def f(self):
+            calls.append(stage)
+            if stage != "check":
+                self.mark(stage)
+        return f
+
+    for stage in bm.STAGES:
+        monkeypatch.setattr(bm.Builder, f"stage_{stage}", fake(stage))
+    make_builder(tmp_path)[0].build()
+    assert make_builder(tmp_path)[0].state["done"]["data"]["versions"] == bm.data_versions()
+    calls.clear()
+    real = bm.data_versions()
+    # the owner updates the code: a data converter is newer than the one that made this build's data
+    monkeypatch.setattr(bm, "data_versions", lambda: {**real, "converters": {**real["converters"], "securecodepairs": 99}})
+    make_builder(tmp_path)[0].build()
+    assert calls == ["check", "data", "sft", "finetune", "package", "evaluate", "output"]  # base, pretrain, tools kept
+    calls.clear()
+    make_builder(tmp_path)[0].build()
+    assert calls == ["check"]  # refreshed once, then done
+    calls.clear()
+    monkeypatch.setattr(bm, "data_versions", lambda: {**real, "corpus": 99})
+    make_builder(tmp_path)[0].build()
+    assert calls[1:] == ["data", "pretrain", "sft", "finetune", "package", "evaluate", "output"]
+    # a build from before versions were recorded counts as older data
+    b = make_builder(tmp_path)[0]
+    del b.state["done"]["data"]["versions"]
+    assert b.refresh_for_new_data() == ["labelled examples", "pre-training corpus"]
+
+
 def test_data_stage_stops_early_without_safe_agent_examples(tmp_path, monkeypatch):
     b, _ = make_builder(tmp_path)
     monkeypatch.setattr(bm, "github_status", lambda: {"gh": False, "token": ""})
@@ -395,3 +428,37 @@ def test_package_records_the_file_this_run_wrote_not_a_leftover(tmp_path, monkey
     (b.package_dir / "ember-pro.Q4_K_M.gguf").write_bytes(b"new")
     b.stage_package()
     assert b.state["done"]["package"]["gguf"].endswith("ember-pro.Q4_K_M.gguf")
+
+
+def test_a_new_corpus_deletes_the_old_pretraining_outputs(tmp_path, monkeypatch):
+    b, _ = make_builder(tmp_path)
+    b.mark("data")
+    b.mark("pretrain")
+    (b.pretrain_dir / "adapter").mkdir(parents=True)
+    (b.pretrain_dir / "adapter" / "DONE").write_text("x")
+    (b.pretrain_dir / "merged").mkdir()
+    (b.pretrain_dir / "merged" / "MERGED").write_text("x")
+    real = bm.data_versions()
+    monkeypatch.setattr(bm, "data_versions", lambda: {**real, "converters": {**real["converters"], "gandalf": 99}})
+    b.refresh_for_new_data()
+    assert b.pretrain_dir.exists()  # only the labelled data changed: the pre-training is kept
+    b.mark("data")
+    monkeypatch.setattr(bm, "data_versions", lambda: {**real, "corpus": 99})
+    b.refresh_for_new_data()
+    assert not b.pretrain_dir.exists() and not b.done("pretrain")
+
+
+def test_a_skipped_source_is_not_recorded_as_current(tmp_path, monkeypatch):
+    b, _ = make_builder(tmp_path)
+    monkeypatch.setattr(bm, "github_status", lambda: {"gh": False, "token": ""})
+    monkeypatch.setattr(bm, "splits_present", lambda d, s: True)
+    monkeypatch.setattr(bm, "build_splits", lambda data, gh, log: {
+        "securecodepairs": "present", "gandalf": "present", "mcp_tools": "present",
+        "zenodo_clean": "skipped: needs GitHub sign-in (gh auth login); the older splits are kept"})
+    monkeypatch.setattr(bm, "corpus_present", lambda p: True)
+    b.stage_data()
+    assert b.state["done"]["data"]["versions"]["converters"]["zenodo_clean"] is None
+    monkeypatch.setattr(bm.Builder, "github_ok", lambda self: False)
+    assert b.refresh_for_new_data() == []  # still no sign-in: nothing would change, nothing is retrained
+    monkeypatch.setattr(bm.Builder, "github_ok", lambda self: True)
+    assert b.refresh_for_new_data() == ["labelled examples"] and not b.done("data")
