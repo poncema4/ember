@@ -3,9 +3,9 @@ import { loadAgentEnv } from "./envPath.js";
 import { presetForBaseURL } from "./presets.js";
 import type { ProviderName } from "./providers.js";
 
-// Settings come only from agent/.env (where first-run setup saves), or the one file named by
-// EMBER_ENV_FILE. A .env in the folder Ember was started from is never read. Values already in
-// the environment win.
+// Settings come only from agent/.env (where first-run setup saves a choice), or the one file named
+// by EMBER_ENV_FILE; saved API keys from the per-user keys file outside the repository (envPath.ts).
+// A .env in the folder Ember was started from is never read. Values already in the environment win.
 loadAgentEnv();
 
 export const PROVIDERS = ["local", "openai", "anthropic", "gemini"] as const;

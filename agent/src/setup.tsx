@@ -29,8 +29,9 @@ import {
   isLocalUrl,
   isModelInstalled,
   keyCheckHost,
-  keySource,
   keyVarOf,
+  userKeysPath,
+  whereKeyLives,
   normalizeModelName,
   knownModelSize,
   listOllamaModels,
@@ -66,7 +67,10 @@ type Hosted = Exclude<ChoiceId, "local">;
 
 export type SetupOptions = {
   env: NodeJS.ProcessEnv;
+  /** The settings file (agent/.env). Holds provider, model and server, never a new API key. */
   envPath: string;
+  /** The per-user keys file outside the repository. Defaults to userKeysPath(env). */
+  keysPath?: string;
   fetchImpl?: FetchLike;
   /** Terminal streams; tests pass fakes. Defaults to the process's own. */
   stdin?: NodeJS.ReadStream;
@@ -300,6 +304,7 @@ function Wizard({ options, onDone }: { options: SetupOptions; onDone: (r: SetupR
   const installedTags = useRef<InstalledTags>(new Map());
   const listNotes = useRef<string[]>([]);
   const ollamaBase = (options.env.OLLAMA_BASE_URL?.trim() || DEFAULT_BASE_URLS.local).replace(/\/+$/, "");
+  const keysPath = options.keysPath ?? userKeysPath(options.env);
   const fetchOpt = options.fetchImpl ? { fetchImpl: options.fetchImpl } : {};
   const releases: EmberReleaseSource = options.emberReleases ?? {
     find: () => findPublishedEmber(fetchOpt),
@@ -570,14 +575,18 @@ function Wizard({ options, onDone }: { options: SetupOptions; onDone: (r: SetupR
           {saved && keyVar ? (
             <Say
               text={
-                keySource(options.envPath, keyVar, saved) === "file"
-                  ? `Press Enter to use the key saved in ${options.envPath} (${maskKey(saved)}).`
-                  : `Press Enter to use the key from the environment variable ${keyVar} (${maskKey(saved)}). Nothing is written to disk.`
+                {
+                  user: `Press Enter to use the key saved in ${keysPath} (${maskKey(saved)}).`,
+                  legacy: `Press Enter to use the key saved in ${options.envPath} (${maskKey(saved)}). That file is inside the Ember folder; \`npm run dev -- --move-keys\` moves the key to ${keysPath}, outside the repository.`,
+                  environment: `Press Enter to use the key from the environment variable ${keyVar} (${maskKey(saved)}). Nothing is written to disk.`,
+                }[whereKeyLives(keyVar, saved, { keysPath, envPath: options.envPath })]
               }
             />
           ) : null}
           {keyOptional ? <Say text="This server is on your computer, so a key is optional. Press Enter to skip." /> : null}
-          <Say text="The key is hidden while you type, checked with the provider, and saved only if you say y." />
+          <Say
+            text={`The key is hidden while you type and checked with the provider. It is saved only if you say y, and only on this device in ${keysPath}, never in the repository.`}
+          />
           {keyVar && !keyOptional && !saved ? (
             <Say text={`Safer: set ${keyVar} as an environment variable before you start Ember; then no key is written to disk.`} />
           ) : null}
@@ -682,7 +691,7 @@ function Wizard({ options, onDone }: { options: SetupOptions; onDone: (r: SetupR
         <>
           <Title text="Save your key for next time?" />
           <Say
-            text={`It would go in ${options.envPath} as ${keyVar} (${maskKey(r.apiKey ?? "")}). Ember limits that file to your user account, and git ignores it. To remove the key later, delete the ${keyVar} line from that file.`}
+            text={`It would go in ${keysPath} as ${keyVar} (${maskKey(r.apiKey ?? "")}). That file is on this device only, outside the repository, and limited to your user account. To remove the key later, delete the ${keyVar} line or the whole file.`}
           />
           <Say text={`Say no to use the key for this run only. To skip this question for good, set ${keyVar} as an environment variable instead.`} />
           {ask("Save the key?", (yes) => go({ name: "saveChoice", result: { ...r, saveKey: yes } }))}

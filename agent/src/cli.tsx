@@ -563,14 +563,20 @@ export function ToolConfirm({ pending }: { pending: PendingTool }) {
 
 export type ReplExit = "exit" | "setup";
 
-/** The label of the last /model menu entry. */
+/** The last /model menu entry. */
 export const CHANGE_PROVIDER = "Change provider (rerun setup)";
+/** The /model menu entry for a model the list does not show. */
+export const TYPE_MODEL = "Type a model name…";
 
 type PendingMenu = { list: ModelList; current: string; provider: string };
 
+/** What the /model menu chose: a model to switch to, or setup (another provider). */
+export type MenuPick = { kind: "model"; model: string } | { kind: "setup" };
+
 /**
- * /model: switch to another model of the same provider (same key, conversation kept), or rerun
- * setup to change provider. The current model is marked and the cursor starts on it.
+ * /model: switch to another model of the same provider (same key, conversation kept), type a
+ * model name the list does not show, or rerun setup to change provider. Every model in the list
+ * is offered (the list scrolls); the current one is marked and the cursor starts on it.
  */
 export function ModelMenu({
   menu,
@@ -578,11 +584,18 @@ export function ModelMenu({
   onCancel,
 }: {
   menu: PendingMenu;
-  onPick: (model: string | null) => void;
+  onPick: (pick: MenuPick) => void;
   onCancel: () => void;
 }) {
+  const [typing, setTyping] = useState(false);
+  const [typed, setTyped] = useState("");
   useInput((_value, key) => {
-    if (key.escape) onCancel();
+    if (!key.escape) return;
+    // Esc while typing goes back to the list; Esc on the list keeps the current model.
+    if (typing) {
+      setTyping(false);
+      setTyped("");
+    } else onCancel();
   });
   const { list, current, provider } = menu;
   const items = [
@@ -590,21 +603,49 @@ export function ModelMenu({
       const marks = [m === current ? "current" : "", m === list.recommended ? "recommended" : ""].filter(Boolean);
       return { label: m, ...(marks.length ? { note: marks.join(", ") } : {}) };
     }),
+    { label: TYPE_MODEL },
     { label: CHANGE_PROVIDER },
   ];
   return (
     <Card borderColor={theme.ember} marginBottom={1}>
       <Rich segs={[{ text: `Switch model (same provider: ${clean(provider)})`, bold: true, color: theme.glow }]} />
-      <Rich segs={[{ text: clean(list.note), color: theme.ash }]} />
-      <SelectList
-        items={items}
-        maxVisible={10}
-        initial={Math.max(0, list.models.indexOf(current))}
-        onSelect={(i) => onPick(list.models[i] ?? null)}
-      />
-      <Box marginTop={1}>
-        <Rich segs={[{ text: "↑/↓ or a number, then Enter · Esc keeps the current model", color: theme.ash }]} />
-      </Box>
+      {typing ? (
+        <>
+          <Rich segs={[{ text: `Type the model id exactly as ${clean(provider)} names it, then Enter.`, color: theme.ash }]} />
+          <Box borderStyle="round" borderColor={theme.ember} paddingX={1} marginTop={1}>
+            <Text color={theme.ember}>{glyph.prompt}</Text>
+            <TextInput
+              value={typed}
+              onChange={setTyped}
+              onSubmit={(v) => {
+                const name = v.trim();
+                if (name) onPick({ kind: "model", model: name });
+              }}
+            />
+          </Box>
+          <Box marginTop={1}>
+            <Rich segs={[{ text: "Enter switches · Esc goes back to the list", color: theme.ash }]} />
+          </Box>
+        </>
+      ) : (
+        <>
+          <Rich segs={[{ text: clean(list.note), color: theme.ash }]} />
+          <SelectList
+            items={items}
+            maxVisible={10}
+            initial={Math.max(0, list.models.indexOf(current))}
+            onSelect={(i) => {
+              const m = list.models[i];
+              if (m !== undefined) onPick({ kind: "model", model: m });
+              else if (i === list.models.length) setTyping(true);
+              else onPick({ kind: "setup" });
+            }}
+          />
+          <Box marginTop={1}>
+            <Rich segs={[{ text: "↑/↓ or a number, then Enter · Esc keeps the current model", color: theme.ash }]} />
+          </Box>
+        </>
+      )}
     </Card>
   );
 }
@@ -1020,7 +1061,9 @@ export function Repl({ agent, options, onExit, interactive = Boolean(process.std
           }
           // /model <name>: switch straight to it, when the provider lists it (or no list could be loaded).
           if (list.source === "live" && !list.models.includes(wanted)) {
-            sayError(`${wanted} is not in the list of models for this provider. /model shows the list.`);
+            sayError(
+              `${wanted} is not in the list of models for this provider. /model shows the list; pick "${TYPE_MODEL}" there to use a model it does not show.`,
+            );
             return;
           }
           switchModel(wanted);
@@ -1164,11 +1207,11 @@ export function Repl({ agent, options, onExit, interactive = Boolean(process.std
             }}
             onPick={(picked) => {
               setMenu(null);
-              if (picked === null) {
+              if (picked.kind === "setup") {
                 onExit("setup");
                 exit();
-              } else if (picked === model) say(`Kept ${model}.`);
-              else switchModel(picked);
+              } else if (picked.model === model) say(`Kept ${model}.`);
+              else switchModel(picked.model);
             }}
           />
         ) : null}

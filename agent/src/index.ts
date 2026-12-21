@@ -4,15 +4,19 @@ import { CodingAgent } from "./agent.js";
 import { parseArgs, toolsPreApproved } from "./args.js";
 import { loadConfig } from "./config.js";
 import { detectDevice } from "./device.js";
-import { resolveMode } from "./mode.js";
+import { resolveMode, type Mode } from "./mode.js";
 import { listModelsFor } from "./modelList.js";
 import { stripControl } from "./sanitize.js";
+import { runReplSession } from "./session.js";
 import {
-  applySetupResult,
   decideStartup,
   defaultEnvPath,
+  legacyKeysNotice,
+  moveLegacyKeys,
   NOT_CONFIGURED_MESSAGE,
+  saveSetupResult,
   SETUP_NEEDS_TERMINAL_MESSAGE,
+  userKeysPath,
 } from "./setupLogic.js";
 import { toolDefinitions } from "./tools.js";
 
@@ -33,12 +37,14 @@ function printHelp(): void {
   process.stdout.write(`  --provider  local (default, Ollama on this machine), openai, anthropic or gemini\n`);
   process.stdout.write(`  --model  Override the model for the chosen provider\n`);
   process.stdout.write(`  --setup  Run the first-run setup again (choose a provider, key and model)\n`);
+  process.stdout.write(`  --move-keys  Move API keys an older version saved in agent/.env to the per-user keys file\n`);
   process.stdout.write(`  --deep   Deep mode: the model thinks before answering (slower, more careful;\n`);
   process.stdout.write(`           same as EMBER_MODE=deep). Quick is the default; switch inside with /mode\n`);
   process.stdout.write(`  --allow-tools  Let a one-shot prompt write files and run commands without asking\n`);
   process.stdout.write(`                 (same as EMBER_ALLOW_TOOLS=1; without it those calls are denied)\n\n`);
   process.stdout.write(`With nothing configured, Ember asks which model to use the first time it starts.\n`);
   process.stdout.write(`In the interactive agent, every file write and shell command asks "Allow? [y/N]" first.\n`);
+  process.stdout.write(`A key you choose to save goes in ${userKeysPath()} on this device, never in the repository.\n`);
 }
 
 function printTools(): void {
@@ -52,15 +58,20 @@ function printTools(): void {
 async function runSetup(): Promise<boolean> {
   const { runSetupWizard } = await import("./setup.js");
   const envPath = defaultEnvPath();
-  const result = await runSetupWizard({ env: process.env, envPath, detectDevice: () => detectDevice() });
+  const keysPath = userKeysPath();
+  const result = await runSetupWizard({ env: process.env, envPath, keysPath, detectDevice: () => detectDevice() });
   if (!result) {
     process.stdout.write(`${pc.yellow("Setup cancelled. Nothing was saved.")}\n`);
     return false;
   }
-  const saved = applySetupResult(result, { envPath });
-  if (saved.length > 0) {
-    process.stdout.write(`${pc.green(`Saved ${saved.join(", ")} to ${envPath}`)}\n`);
-  } else {
+  const saved = saveSetupResult(result, { envPath, keysPath });
+  if (saved.settings.length > 0) {
+    process.stdout.write(`${pc.green(`Saved ${saved.settings.join(", ")} to ${envPath}`)}\n`);
+  }
+  if (saved.keys.length > 0) {
+    process.stdout.write(`${pc.green(`Saved ${saved.keys.join(", ")} to ${keysPath} (on this device only, not in the repository)`)}\n`);
+  }
+  if (saved.settings.length + saved.keys.length === 0) {
     process.stdout.write(`${pc.dim("Using this choice for this run only. Nothing was saved.")}\n`);
   }
   return true;
@@ -77,6 +88,18 @@ async function main(): Promise<void> {
     printTools();
     return;
   }
+  if (args.moveKeys) {
+    const moved = moveLegacyKeys(defaultEnvPath(), userKeysPath());
+    process.stdout.write(
+      moved.length > 0
+        ? `${pc.green(`Moved ${moved.join(", ")} from ${defaultEnvPath()} to ${userKeysPath()} (on this device only, not in the repository).`)}\n`
+        : `No API keys are saved in ${defaultEnvPath()}; nothing to move.\n`,
+    );
+    return;
+  }
+  // A key an older version saved inside the repository still works; say once how to move it out.
+  const notice = legacyKeysNotice(defaultEnvPath(), userKeysPath());
+  if (notice) process.stderr.write(`${pc.dim(notice)}\n`);
 
   const decision = decideStartup({
     env: process.env,
@@ -96,7 +119,7 @@ async function main(): Promise<void> {
   }
 
   // Flags apply unless setup just ran (then the user's fresh choice wins).
-  let overrides: Parameters<typeof loadConfig>[0] =
+  const overrides: Parameters<typeof loadConfig>[0] =
     decision === "setup"
       ? {}
       : {
@@ -105,10 +128,8 @@ async function main(): Promise<void> {
         };
 
   const preApproved = toolsPreApproved(args);
-  let mode = resolveMode({ deepFlag: args.deep });
-  for (;;) {
-    const config = loadConfig(overrides);
-    const agent = new CodingAgent({
+  const makeAgent = (config: ReturnType<typeof loadConfig>, mode: Mode) =>
+    new CodingAgent({
       provider: config.provider,
       apiKey: config.apiKey,
       model: config.model,
@@ -121,32 +142,21 @@ async function main(): Promise<void> {
       confirmTool: async () => preApproved,
       mode,
     });
+  const mode = resolveMode({ deepFlag: args.deep });
 
-    if (prompt) {
-      const result = await agent.runTurn(prompt);
-      process.stdout.write(`${stripControl(result.text)}\n`);
-      return;
-    }
-
-    const { startRepl } = await import("./cli.js");
-    const reason = await startRepl(agent, {
-      provider: config.provider,
-      model: config.model,
-      cwd,
-      ...(config.baseURL ? { baseURL: config.baseURL } : {}),
-      // /model lists this provider's models with the same key (or the installed Ollama models).
-      listModels: () => listModelsFor(config),
-    });
-    mode = agent.mode; // a /mode switch carries over to the next model
-    // /model inside the REPL: rerun setup, then start a fresh REPL on the new choice
-    // (or on the old one if setup was cancelled).
-    if (reason !== "setup") {
-      return;
-    }
-    if (await runSetup()) {
-      overrides = {};
-    }
+  if (prompt) {
+    const result = await makeAgent(loadConfig(overrides), mode).runTurn(prompt);
+    process.stdout.write(`${stripControl(result.text)}\n`);
+    return;
   }
+
+  const { startRepl } = await import("./cli.js");
+  // /model "Change provider (rerun setup)": run setup, then start a fresh REPL on the new choice
+  // (or on the old one if setup was cancelled).
+  await runReplSession(
+    { loadConfig, makeAgent, startRepl, runSetup, listModels: (config) => listModelsFor(config) },
+    { overrides, mode, cwd },
+  );
 }
 
 main().catch((error) => {

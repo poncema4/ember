@@ -99,9 +99,12 @@ test("config written for a preset reads back: right server, right key, nothing l
       saveChoice: true,
       saveKey: true,
     };
-    applySetupResult(r, { env, envPath });
+    // The key goes to the per-user keys file (here inside the temporary folder), never envPath.
+    const keysPath = path.join(dir, "user", "ember", "keys.env");
+    applySetupResult(r, { env, envPath, keysPath, restrict: () => {} });
     const saved = readFileSync(envPath, "utf8");
-    assert.match(saved, /^DASHSCOPE_API_KEY=sk-dash-1234567890$/m);
+    assert.match(readFileSync(keysPath, "utf8"), /^DASHSCOPE_API_KEY=sk-dash-1234567890$/m);
+    assert.doesNotMatch(saved, /API_KEY/);
     assert.match(saved, /^OPENAI_BASE_URL=https:\/\/dashscope-intl\.aliyuncs\.com\/compatible-mode\/v1$/m);
     assert.doesNotMatch(saved, /OPENAI_API_KEY/);
     const c = loadConfig(undefined, env);

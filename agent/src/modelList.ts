@@ -91,6 +91,28 @@ export function parseModelIds(provider: Exclude<ProviderName, "local">, body: un
   return out;
 }
 
+/**
+ * The address of the next page of a list-models reply, or null on the last page.
+ * Anthropic: has_more + last_id (after_id=). Gemini: nextPageToken (pageToken=).
+ * OpenAI and compatible servers that page: has_more + last_id (after=).
+ */
+export function nextPageUrl(provider: Exclude<ProviderName, "local">, url: string, body: unknown): string | null {
+  if (!body || typeof body !== "object") return null;
+  const o = body as Record<string, unknown>;
+  const u = new URL(url);
+  if (provider === "gemini") {
+    if (typeof o.nextPageToken !== "string" || !o.nextPageToken) return null;
+    u.searchParams.set("pageToken", o.nextPageToken);
+    return u.toString();
+  }
+  if (o.has_more !== true || typeof o.last_id !== "string" || !o.last_id) return null;
+  u.searchParams.set(provider === "anthropic" ? "after_id" : "after", o.last_id);
+  return u.toString();
+}
+
+/** At most this many pages are followed (a server that keeps saying "more" cannot loop forever). */
+export const MAX_MODEL_PAGES = 50;
+
 /** The recommended default first, then Ember's other suggestions, then the rest by name; no repeats. */
 export function orderModels(live: readonly string[], choice: Pick<ProviderChoice, "defaultModel" | "models">): string[] {
   const chat = [...new Set(live.map((m) => m.trim()).filter(isChatModel))];
@@ -133,12 +155,23 @@ export async function listProviderModels(
     return fallback("The server address is not valid.");
   }
   try {
-    const res = await (opts.fetchImpl ?? fetch)(url, { headers, signal: AbortSignal.timeout(opts.timeoutMs ?? 15_000) });
-    if (!res.ok) {
-      await res.body?.cancel().catch(() => {});
-      return fallback(`${host} did not list its models (HTTP ${res.status}).`);
+    // Every page is followed, so a long list is never cut off.
+    const ids: string[] = [];
+    const asked = new Set<string>();
+    let next: string | null = url;
+    while (next && !asked.has(next) && asked.size < MAX_MODEL_PAGES) {
+      asked.add(next);
+      const res = await (opts.fetchImpl ?? fetch)(next, { headers, signal: AbortSignal.timeout(opts.timeoutMs ?? 15_000) });
+      if (!res.ok) {
+        await res.body?.cancel().catch(() => {});
+        // A later page failing keeps what the earlier pages listed.
+        if (ids.length > 0) break;
+        return fallback(`${host} did not list its models (HTTP ${res.status}).`);
+      }
+      const body: unknown = await res.json();
+      ids.push(...parseModelIds(provider, body));
+      next = nextPageUrl(provider, next, body);
     }
-    const ids = parseModelIds(provider, await res.json());
     const models = orderModels(ids, choice);
     if (ids.length === 0 || models.length === 0) return fallback(`${host} listed no chat models.`);
     return {

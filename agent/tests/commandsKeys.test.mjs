@@ -363,9 +363,9 @@ test("/model opens the switch menu; picking a model switches it, keeps the conve
   assert.equal(exits, 0, "setup is not rerun");
   s.app.unmount();
 
-  // Change provider: the last entry reruns setup.
+  // Change provider: the last entry (after "Type a model name…") reruns setup.
   const p = await session(100, fakeAgent(), ["/model"], { listModels, onExit: (r) => (exits = r) });
-  p.stdin.write("4");
+  p.stdin.write("5");
   await sleep(200);
   assert.equal(exits, "setup");
   p.app.unmount();
