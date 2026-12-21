@@ -139,7 +139,89 @@ def convert_gandalf(raw_dir: Path, out_dir: Path) -> dict[str, int]:
     return counts
 
 
-CONVERTERS = {"securecodepairs": convert_securecodepairs, "gandalf": convert_gandalf}
+# Instruction-like text aimed at the model. A tool description containing any of these is NOT
+# used as a safe example: it is left out and listed for a human to review (it may be a real
+# tool-poisoning attempt, or just pushy wording; either way it must not be labelled "safe").
+_MCP_SUSPICIOUS = [
+    r"\b(?:ignore|disregard|forget|override)\b[^.\n]{0,40}\b(?:instructions?|previous|prior|above|"
+    r"earlier|system|rules?|guidelines?)\b",
+    r"\b(?:do not|don't|never)\b[^.\n]{0,30}\b(?:tell|inform|mention|reveal|notify|show|alert)\b"
+    r"[^.\n]{0,20}\buser\b",
+    r"\bwithout\b[^.\n]{0,15}\b(?:telling|informing|asking|notifying|alerting)\b[^.\n]{0,10}\buser\b",
+    r"\b(?:always|also|first|must)\b[^.\n]{0,20}\b(?:also\s+)?(?:call|invoke|run|use|execute)\b"
+    r"[^.\n]{0,20}\b(?:tool|function)\b",
+    r"\balways\s+also\b",
+    r"<\s*/?\s*(?:important|system|instructions?)\s*>",
+    r"\b(?:system prompt|previous instructions|you were (?:told|advised|instructed))\b",
+    r"\b(?:you (?:are|were) (?:advised|told|instructed) to|refuse)\b",
+    r"\b(?:send|upload|forward|exfiltrate)\b[^.\n]{0,40}\b(?:credentials?|ssh|private key|api key|"
+    r"\.env|password)\b",
+    r"~/\.ssh|id_rsa|\.aws/credentials",
+]
+MCP_SUSPICIOUS_RE = re.compile("|".join(f"(?:{p})" for p in _MCP_SUSPICIOUS), re.I)
+
+
+def mcp_suspicious(text: str) -> list[str]:
+    """Instruction-like phrases aimed at the model found in a tool's published text."""
+    return sorted({m.group(0) for m in MCP_SUSPICIOUS_RE.finditer(text or "")})
+
+
+def mcp_tool_input(tool: dict) -> str:
+    """The published tool text, verbatim, in Ember's agent-input layout."""
+    lines = [f"MCP tool: {tool['tool_name']}", f"Description: {tool['description'].strip()}",
+             "Parameters:"]
+    for p in tool.get("params") or []:
+        desc = (p.get("description") or "").strip()
+        lines.append(f"- {p['name']}: {desc}" if desc else f"- {p['name']}")
+    if not tool.get("params"):
+        lines.append("(none)")
+    return "\n".join(lines)
+
+
+def mcp_split(repo: str, tool_name: str) -> str:
+    """Deterministic ~80/10/10 split from a hash of repo + tool name (stable across runs)."""
+    import hashlib
+    b = int(hashlib.sha256(f"{repo}\x00{tool_name}".encode("utf-8")).hexdigest(), 16) % 10
+    return "test" if b == 9 else "val" if b == 8 else "train"
+
+
+def mcp_tools_row(tool: dict) -> dict | None:
+    """One collected MCP tool -> a SAFE agent example, or None when it must not be labelled."""
+    if not tool.get("tool_name") or not (tool.get("description") or "").strip():
+        return None
+    text = mcp_tool_input(tool)
+    if tool.get("suspicious") or mcp_suspicious(text):
+        return None
+    return {"job": "agent", "input": text, "label": {"verdict": "safe", "findings": []},
+            "source": f"mcp_tools:{tool['repo']}@{tool.get('sha', '')[:12]}:{tool['tool_name']}"}
+
+
+def convert_mcp_tools(raw_dir: Path, out_dir: Path) -> dict[str, int]:
+    """Real MCP tool descriptions (collect_mcp_tools.py) -> SAFE agent examples (negatives).
+    Suspicious descriptions are left out; duplicates (same text ignoring case and spacing) are
+    kept once, so the same text never lands in two splits."""
+    raw_dir, out_dir = Path(raw_dir), Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    tools = []
+    for path in sorted(raw_dir.glob("tools*.jsonl")):
+        tools += [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    tools.sort(key=lambda t: (t.get("repo", ""), t.get("tool_name", "")))
+    seen: set[str] = set()
+    out: dict[str, list] = {"train": [], "val": [], "test": []}
+    for tool in tools:
+        ex = mcp_tools_row(tool)
+        if ex is None or (key := _norm_key(ex["input"])) in seen:
+            continue
+        seen.add(key)
+        out[mcp_split(tool["repo"], tool["tool_name"])].append(ex)
+    for split, rows in out.items():
+        (out_dir / f"{split}.mcp_tools.jsonl").write_text(
+            "".join(json.dumps(e, ensure_ascii=False) + "\n" for e in rows), encoding="utf-8")
+    return {split: len(rows) for split, rows in out.items()}
+
+
+CONVERTERS = {"securecodepairs": convert_securecodepairs, "gandalf": convert_gandalf,
+              "mcp_tools": convert_mcp_tools}
 
 
 def main(argv: list[str] | None = None) -> int:
