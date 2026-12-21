@@ -42,7 +42,7 @@ The simple order when building several sizes: build and upload each size one aft
 `pc\Clean-Up.cmd` is one question:
 
 - It shows how much space the models, training data, Python packages and download caches use, and checks each built model against the repository's GitHub Releases. A model that is not uploaded yet is named, and the script asks before removing it (run that size's `.cmd` again and answer **y** at the end to upload it; the build is not repeated).
-- **Free about N GB now? [y/N]** removes everything Ember put on the PC: the models, training files, data and Python packages, the pip cache, the Qwen3.5 and hub-kernel entries in the Hugging Face cache, Ember's lock folder in `%LOCALAPPDATA%`, and the `ember*` models in Ollama. Other Hugging Face downloads, other Ollama models, and Python, git, the GitHub CLI and Ollama themselves stay.
+- **Free about N GB now? [y/N]** removes everything Ember put on the PC: the models, training files, data and Python packages, the pip cache, the Qwen3.5 and hub-kernel entries in the Hugging Face cache, Ember's lock folder in `%LOCALAPPDATA%`, the Ember models in Ollama (`ember-mini`, `ember`, `ember-pro`, `ember-max`) and the plain Qwen3.5 models a build pulled only to score Ember against (`qwen3.5:0.8b`, `2b`, `4b`, `9b`). Other Hugging Face downloads, other Ollama models, and Python, git, the GitHub CLI and Ollama themselves stay.
 - It then offers to delete the Ember folder itself (the scripts, a few MB); the folder disappears a few seconds after the window closes.
 - It refuses to run while a build is in progress.
 

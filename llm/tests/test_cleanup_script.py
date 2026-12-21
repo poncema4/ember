@@ -34,7 +34,7 @@ def _sandbox(tmp_path: Path) -> dict:
     log = bin_dir / "calls.log"
     (bin_dir / "ollama.cmd").write_text(
         '@echo off\r\necho ollama %*>>"%~dp0calls.log"\r\n'
-        'if "%1"=="list" (echo NAME ID SIZE MODIFIED& echo ember-pro:latest a 1 GB now& echo qwen3.5:2b b 2 GB now)\r\n',
+        'if "%1"=="list" (echo NAME ID SIZE MODIFIED& echo ember-pro:latest a 1 GB now& echo qwen3.5:2b b 2 GB now& echo nomic-embed-text:latest c 1 GB now& echo qwen3.5:27b d 9 GB now& echo emberx:latest e 1 GB now)\r\n',
         encoding="ascii")
     (bin_dir / "gh.cmd").write_text('@echo off\r\necho gh %*>>"%~dp0calls.log"\r\necho ember-20261221\r\n', encoding="ascii")
     env = {**os.environ, "LOCALAPPDATA": str(tmp_path / "lad"), "USERPROFILE": str(tmp_path / "home")}
@@ -62,7 +62,9 @@ def test_one_answer_removes_everything_but_unrelated_caches(tmp_path):
     assert (sb["repo"] / "pc" / "Clean-Up.ps1").exists()
     assert (sb["repo"] / "llm" / "ember" / "keep.py").exists(), "source code is never removed"
     calls = sb["log"].read_text()
-    assert "ollama rm ember-pro" in calls and "qwen" not in calls.split("ollama list", 1)[1]
+    assert "ollama rm ember-pro:latest" in calls and "ollama rm qwen3.5:2b" in calls
+    for kept in ("nomic-embed-text", "qwen3.5:27b", "emberx"):
+        assert f"rm {kept}" not in calls, kept
 
 
 def test_no_keeps_everything(tmp_path):
