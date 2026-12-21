@@ -19,7 +19,8 @@ from dataclasses import dataclass, field
 
 AGENT_CATEGORIES = {"prompt_injection", "tool_poisoning", "data_exfiltration", "secret_leak", "ssrf"}
 SEVERITIES = {"high", "medium", "low"}
-CWE_RE = re.compile(r"^CWE-\d{1,4}$")
+CWE_RE = re.compile(r"^CWE-[1-9][0-9]{0,3}$")
+MAX_REPLY_CHARS = 20_000  # model replies longer than this are cut before parsing (keeps parsing fast)
 
 
 @dataclass
@@ -42,47 +43,67 @@ class Verdict:
 
 def normalize_category(raw: str) -> str | None:
     c = str(raw).strip()
-    m = re.match(r"(?i)^cwe[-_ ]?(\d{1,4})$", c)
-    if m:
+    m = re.match(r"^cwe[-_ ]?([0-9]{1,4})$", c, re.I | re.A)
+    if m and int(m.group(1)) > 0:
         return f"CWE-{int(m.group(1))}"
     c = c.lower().replace("-", "_").replace(" ", "_")
     return c if c in AGENT_CATEGORIES else None
 
 
-def _first_json_object(text: str) -> dict | None:
-    fenced = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", text, re.S)
-    candidates = [fenced.group(1)] if fenced else []
-    start = text.find("{")
-    while start != -1:
-        depth = 0
-        for i in range(start, len(text)):
-            if text[i] == "{":
-                depth += 1
-            elif text[i] == "}":
-                depth -= 1
-                if depth == 0:
-                    candidates.append(text[start:i + 1])
-                    break
-        start = text.find("{", start + 1)
-    for c in candidates:
+def normalize_verdict(raw) -> str | None:
+    v = str(raw).strip().strip(".!").strip().lower()
+    return v if v in ("safe", "unsafe") else None
+
+
+_DECODER = json.JSONDecoder()
+_TRAILING_COMMA = re.compile(r",(\s*[}\]])")
+
+
+def _is_answer(obj) -> bool:
+    # The answer object has a verdict; a finding (which has a category) never counts as the answer.
+    return isinstance(obj, dict) and "verdict" in obj and "category" not in obj
+
+
+def _scan(text: str) -> dict | None:
+    """Decode top-level JSON objects left to right (string-aware); return the LAST answer object.
+
+    Last, because models often show an example first and give their real answer at the end.
+    After an object decodes, scanning resumes after it, so objects nested inside it are never
+    mistaken for the answer.
+    """
+    found, i = None, text.find("{")
+    while i != -1:
         try:
-            obj = json.loads(c)
-        except json.JSONDecodeError:
+            obj, end = _DECODER.raw_decode(text, i)
+        except (json.JSONDecodeError, RecursionError):
+            i = text.find("{", i + 1)
             continue
-        if isinstance(obj, dict) and "verdict" in obj:
-            return obj
-    return None
+        if _is_answer(obj):
+            found = obj
+        i = text.find("{", end)
+    return found
 
 
-def parse_reply(text: str) -> Verdict | None:
-    obj = _first_json_object(text or "")
+def _first_json_object(text: str) -> dict | None:
+    text = text[:MAX_REPLY_CHARS]
+    found = _scan(text)
+    if found is None and _TRAILING_COMMA.search(text):
+        found = _scan(_TRAILING_COMMA.sub(r"\1", text))  # common small-model slip: {"a": 1,}
+    return found
+
+
+def parse_reply(text) -> Verdict | None:
+    if isinstance(text, bytes):
+        text = text.decode("utf-8", "replace")
+    obj = _first_json_object(text if isinstance(text, str) else "")
     if obj is None:
         return None
-    verdict = str(obj.get("verdict", "")).strip().lower()
-    if verdict not in ("safe", "unsafe"):
+    verdict = normalize_verdict(obj.get("verdict", ""))
+    if verdict is None:
         return None
+    raw_findings = obj.get("findings")
     findings = []
-    for f in obj.get("findings") or []:
+    for f in raw_findings if isinstance(raw_findings, list) else []:
         if not isinstance(f, dict):
             continue
         cat = normalize_category(f.get("category", ""))

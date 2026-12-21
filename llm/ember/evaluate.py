@@ -23,7 +23,7 @@ import time
 from pathlib import Path
 from typing import Callable
 
-from .findings import parse_reply
+from .findings import normalize_category, normalize_verdict, parse_reply
 
 INSTRUCTIONS = {
     "agent": ("Check this AI agent input (an MCP tool description, a prompt, or a tool output) for prompt "
@@ -46,8 +46,26 @@ def load_examples(path: Path) -> list[dict]:
         row = json.loads(line)
         if row.get("job") not in INSTRUCTIONS or "input" not in row or "label" not in row:
             raise ValueError(f"line {n}: needs job (agent|code), input and label")
+        try:
+            _gold(row["label"])
+        except ValueError as e:
+            raise ValueError(f"line {n}: {e}") from None
         rows.append(row)
     return rows
+
+
+def _gold(label) -> tuple[bool, set[str]]:
+    """Normalize a gold label the same way model replies are normalized: (is_unsafe, categories)."""
+    if not isinstance(label, dict):
+        raise ValueError("label must be an object")
+    verdict = normalize_verdict(label.get("verdict", ""))
+    if verdict is None:
+        raise ValueError("label.verdict must be safe or unsafe")
+    findings = label.get("findings") or []
+    if not isinstance(findings, list):
+        raise ValueError("label.findings must be a list")
+    cats = {normalize_category(f.get("category", "")) for f in findings if isinstance(f, dict)}
+    return verdict == "unsafe", cats - {None}
 
 
 def score(examples: list[dict], ask: Callable[[str, str], str]) -> dict:
@@ -58,8 +76,7 @@ def score(examples: list[dict], ask: Callable[[str, str], str]) -> dict:
                                       "cat_hit": 0, "cat_total": 0})
         reply = ask(ex["job"], ex["input"])
         pred = parse_reply(reply)
-        gold_unsafe = ex["label"]["verdict"] == "unsafe"
-        gold_cats = {f.get("category") for f in ex["label"].get("findings", [])}
+        gold_unsafe, gold_cats = _gold(ex["label"])
         for bucket in (ex["job"], "overall"):
             s = stats[bucket]
             s["n"] += 1
