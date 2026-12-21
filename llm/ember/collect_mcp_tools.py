@@ -76,11 +76,13 @@ def _gh(path: str) -> str:
                           text=True, encoding="utf-8").stdout
 
 
-def repo_meta(repo: str) -> tuple[str, str, list[str]]:
-    """(license spdx from the GitHub API, HEAD commit sha, file paths at that sha)."""
+def repo_meta(repo: str, sha: str | None = None) -> tuple[str, str, list[str]]:
+    """(license spdx from the GitHub API, commit sha, file paths at that sha). Without a pinned sha
+    the default branch's HEAD is used."""
     spdx = json.loads(_gh(f"repos/{repo}/license"))["license"]["spdx_id"]
-    branch = json.loads(_gh(f"repos/{repo}"))["default_branch"]
-    sha = json.loads(_gh(f"repos/{repo}/commits/{branch}"))["sha"]
+    if not sha:
+        branch = json.loads(_gh(f"repos/{repo}"))["default_branch"]
+        sha = json.loads(_gh(f"repos/{repo}/commits/{branch}"))["sha"]
     tree = json.loads(_gh(f"repos/{repo}/git/trees/{sha}?recursive=1"))
     return spdx, sha, [t["path"] for t in tree["tree"] if t["type"] == "blob"]
 
@@ -749,14 +751,17 @@ def parse_readme_tools(md: str, start: str, end: str) -> list[dict]:
 
 # ---------------------------------------------------------------- driver
 
-def collect(out_dir: Path, sources=SOURCES, log=print) -> dict:
+def collect(out_dir: Path, sources=SOURCES, log=print, pins: dict[str, str] | None = None) -> dict:
+    """pins: {repo: commit sha} to read exactly the commits an earlier collection used (so a rebuild
+    on another computer gives the same tools and the same test split)."""
+    pins = pins or {}
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     rows, dropped, seen, meta = [], [], set(), {}
     for src in sources:
         repo = src["repo"]
         if repo not in meta:
-            meta[repo] = repo_meta(repo)
+            meta[repo] = repo_meta(repo, pins[repo]) if pins.get(repo) else repo_meta(repo)
         spdx, sha, files = meta[repo]
         expect = src.get("license_api", spdx)
         license_ = src.get("license", spdx)
@@ -798,8 +803,13 @@ def collect(out_dir: Path, sources=SOURCES, log=print) -> dict:
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="ember-collect-mcp-tools")
     p.add_argument("out_dir")
+    p.add_argument("--pins", default="", help="JSON file: {repo: commit sha}, or a data_pins.json with an mcp_tools key")
     a = p.parse_args(argv)
-    print(json.dumps(collect(Path(a.out_dir))))
+    pins = {}
+    if a.pins:
+        obj = json.loads(Path(a.pins).read_text(encoding="utf-8"))
+        pins = obj.get("mcp_tools", obj)
+    print(json.dumps(collect(Path(a.out_dir), pins=pins)))
     return 0
 
 

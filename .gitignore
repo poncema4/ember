@@ -7,12 +7,15 @@ dist/
 
 # Python (llm)
 .venv/
+.venv-pc/
 __pycache__/
 *.pyc
 
-# Ember's private data and trained models stay on this laptop, never on GitHub
+# Data and model files are never committed. Finished models may be published as GitHub Releases
+# (pc/setup-and-run.ps1 asks first); the training data is not.
 data/
 models/
+output/
 checkpoints/
 *.pt
 *.bin

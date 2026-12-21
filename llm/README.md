@@ -173,6 +173,7 @@ Before fine-tuning, Ember can keep training the base model (Qwen3.5) on plain se
 ```
 .venv/Scripts/python.exe -m ember.corpus collect capec            # MITRE CAPEC XML + terms
 .venv/Scripts/python.exe -m ember.corpus collect attack           # ATT&CK Enterprise STIX JSON + license
+.venv/Scripts/python.exe -m ember.corpus collect cwe              # MITRE CWE XML zip + terms
 .venv/Scripts/python.exe -m ember.corpus collect nvd              # NVD API, 5 requests / 30 s, about an hour
 GITHUB_TOKEN=... .venv/Scripts/python.exe -m ember.corpus collect ghsa   # GitHub REST API, about 15 minutes
 .venv/Scripts/python.exe -m ember.corpus build                    # data/raw -> data/pretrain shards + manifest.json
@@ -180,10 +181,28 @@ GITHUB_TOKEN=... .venv/Scripts/python.exe -m ember.corpus collect ghsa   # GitHu
 .venv/Scripts/python.exe -m ember.corpus leakscan                 # 13-word overlap with the held-out test splits
 ```
 
-- **Resume-safe:** NVD and GHSA save one file per finished page and a `cursor.json`; rerun the same command to continue. CWE uses the XML already in `data/raw/cwe/`.
+- **Resume-safe:** NVD and GHSA save one file per finished page and a `cursor.json`; rerun the same command to continue. CWE, CAPEC and ATT&CK files that are already downloaded are kept.
 - **Output:** `data/pretrain/<source>/<source>-NNNNN.txt`, UTF-8, one document per blank-line-separated block (documents never contain a blank line), about 20 M characters per shard. The first block of every shard is the source's license notice, and every MITRE document also ends with MITRE's copyright line, as their terms require. `NOTICE.md` per folder; `manifest.json` lists source, license, where it was read, documents, characters, rough tokens and drops.
 - **Cleaning:** HTML formatting tags and comments removed (but not inside code, so advisory payloads such as `<img onerror=...>` stay as written), whitespace collapsed outside code blocks, documents under 100 characters dropped, exact duplicates dropped (the whole document, or its main text: GitHub advisory details that repeat the NVD description keep only their summary).
 - **Untrusted data:** only allow-listed HTTPS hosts, size-capped downloads, `json` / `xml.etree` parsing only, XML with DOCTYPE/ENTITY refused, nothing from the downloads is executed.
 - **Size (built 2026-12-20):** 449,010 documents, 286.4 M characters, about 71.6 M tokens (chars / 4) in 18 shards: NVD 410,872 docs (~53.2 M tokens; 19,554 rejected CVEs and 20,247 repeated descriptions dropped), GitHub advisories 35,874 (~16.8 M; 1,413 duplicates dropped, mostly details that repeat NVD), CWE 957 (~0.93 M), CAPEC 557 (~0.40 M), ATT&CK 750 (~0.28 M).
 - **Leak scan (2026-12-20):** none of the 496 held-out test examples in `data/splits/test.*.jsonl` shares a 13-word run with the corpus.
 - **Not included:** OWASP Cheat Sheet Series (CC-BY-SA-4.0, share-alike: needs the owner's approval first) and GitHub's unreviewed advisories (mostly copies of NVD text).
+
+## Continued pre-training (`ember/pretrain.py`)
+
+Continued pre-training teaches the base model security text with plain next-token prediction, before the fine-tune teaches it Ember's answer format. It trains a LoRA adapter on the corpus above:
+
+- Documents are taken in a random order fixed by `--seed` until `--token-budget` tokens are reached (0 = the whole corpus), joined with Qwen's `<|endoftext|>` token between documents and cut into blocks of `--block-size` tokens (1024). `--sources cwe capec` limits it to some corpus folders. The packed blocks are cached in `<out>/data/` and reused when the settings are the same.
+- Loss on every token. The output layer and the loss run in chunks of 256 positions with recomputation, so the 248k-token vocabulary never needs full logits in memory.
+- `--device auto`, `--dtype auto` (bfloat16 on GPUs that support it, float32 on the CPU), gradient checkpointing, and `--load-4bit` for a 4-bit base (QLoRA, NVIDIA GPU only; `ember.finetune` has the same switch).
+- Logs train and validation loss, tokens per second and the time left to `<out>/train_log.jsonl`. Saves a resumable checkpoint every `--save-every` steps and every `--save-minutes` minutes; rerunning the same command continues from it.
+- `--merge` writes `<out>/merged`: the original checkpoint with the adapter added in (same file layout as the download), which `ember.finetune --base` and `ember.package --base` accept.
+
+```
+.venv/Scripts/python.exe -m ember.pretrain --base ../models/hf/Qwen3.5-2B --data ../data/pretrain     --out ../models/pretrain-2b --token-budget 10000000 --merge
+```
+
+## One command for the whole build (`ember/build_model.py`)
+
+`python -m ember.build_model --size {mini,ember,pro,max} [--quick | --full]` runs every step on an NVIDIA GPU computer: machine check, data (`ember/fetch_data.py`: labelled splits from the versions pinned in `ember/data_pins.json`, and the corpus), base model download, continued pre-training, the fine-tuning set, the fine-tune, GGUF packaging (Q8_0 for mini and ember; Q4_K_M via llama.cpp's `llama-quantize` for pro and max), scoring against the plain base model on every held-out test file, and the output folder. Finished stages are skipped on a rerun. `--plan` prints the settings and the time estimates. The Windows one-click scripts in `pc/` call it; see [docs/PC_TRAINING.md](../docs/PC_TRAINING.md). `ember/release.py` cuts the model into parts for GitHub Releases, and `ember/fetch_release.py` downloads, checks and installs it on another computer.

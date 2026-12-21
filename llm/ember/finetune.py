@@ -106,19 +106,71 @@ def encode_all(tokenizer, chats: list[list[dict]], max_len: int) -> tuple[list[d
 
 # ----------------------------------------------------------------------------- model
 
-def load_base(base: str, dtype: str = "float32", device: str = "cpu"):
+def resolve_device_dtype(device: str = "auto", dtype: str = "float32") -> tuple[str, str]:
+    """'auto' device -> cuda when PyTorch sees an NVIDIA GPU, else cpu. 'auto' dtype -> bfloat16 on a
+    CUDA GPU that supports it (RTX 30xx and newer), float32 everywhere else (CPUs without bf16
+    hardware, and older GPUs such as the T4)."""
+    import torch
+
+    if device == "auto":
+        device = "cuda" if torch.cuda.is_available() else "cpu"
+    if dtype == "auto":
+        dtype = "bfloat16" if device.startswith("cuda") and torch.cuda.is_bf16_supported() else "float32"
+    return device, dtype
+
+
+def load_base(base: str, dtype: str = "float32", device: str = "cpu", load_4bit: bool = False):
     """Load the base model text-only.
 
     Qwen3.5 checkpoints are multimodal (Qwen3_5ForConditionalGeneration: a vision tower plus the
     language model). AutoModelForCausalLM maps the qwen3_5 config to the text-only causal LM and
     loads just the language-model weights; the vision tower is never built, which saves RAM.
+
+    load_4bit: QLoRA. The frozen base weights are stored in 4-bit NF4 (bitsandbytes, CUDA only) and
+    computed in `dtype`; the LoRA weights stay in full precision. A 9B model then needs about 6 GB
+    of GPU memory for its weights instead of 18 GB.
     """
     import torch
     from transformers import AutoModelForCausalLM, AutoTokenizer
 
     tok = AutoTokenizer.from_pretrained(base)
+    if load_4bit:
+        if not device.startswith("cuda"):
+            raise SystemExit("--load-4bit needs an NVIDIA GPU (bitsandbytes 4-bit runs on CUDA only)")
+        from transformers import BitsAndBytesConfig
+
+        q = BitsAndBytesConfig(load_in_4bit=True, bnb_4bit_quant_type="nf4", bnb_4bit_use_double_quant=True,
+                               bnb_4bit_compute_dtype=getattr(torch, dtype))
+        model = AutoModelForCausalLM.from_pretrained(base, dtype=getattr(torch, dtype), quantization_config=q,
+                                                     device_map={"": torch.device(device).index or 0})
+        return tok, model
     model = AutoModelForCausalLM.from_pretrained(base, dtype=getattr(torch, dtype)).to(device)
     return tok, model
+
+
+def prepare_for_training(model, grad_checkpoint: bool, load_4bit: bool):
+    """Gradient checkpointing (recompute activations in the backward pass: much less memory for a
+    little more time). For a 4-bit base the frozen weights are only frozen, not upcast: peft's
+    prepare_model_for_kbit_training would turn the bf16 embeddings and output layer into float32,
+    which for the 9B model (248k-token vocabulary, untied) adds about 8 GB of GPU memory."""
+    if load_4bit:
+        for param in model.parameters():
+            param.requires_grad_(False)
+    if grad_checkpoint:
+        model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
+        model.enable_input_require_grads()
+    return model
+
+
+def fmt_duration(seconds: float) -> str:
+    """Plain-language duration: '45 s', '12 min', '3 h 05 min'."""
+    seconds = max(0, int(round(seconds)))
+    if seconds < 90:
+        return f"{seconds} s"
+    minutes = seconds // 60
+    if minutes < 90:
+        return f"{minutes} min"
+    return f"{minutes // 60} h {minutes % 60:02d} min"
 
 
 def add_lora(model, rank: int, alpha: int | None = None, dropout: float = 0.05):
@@ -180,11 +232,9 @@ def train(a) -> dict:
         log_f.flush()
 
     t0 = time.time()
-    device = a.device if a.device != "auto" else ("cuda" if torch.cuda.is_available() else "cpu")
-    tok, model = load_base(a.base, a.dtype, device)
-    if a.grad_checkpoint:
-        model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
-        model.enable_input_require_grads()
+    device, dtype = resolve_device_dtype(a.device, a.dtype)
+    tok, model = load_base(a.base, dtype, device, a.load_4bit)
+    model = prepare_for_training(model, a.grad_checkpoint, a.load_4bit)
     model = add_lora(model, a.rank, a.alpha, a.dropout)
     trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
     total = sum(p.numel() for p in model.parameters())
@@ -193,7 +243,7 @@ def train(a) -> dict:
     train_ex, skipped = encode_all(tok, load_chats(data / "train.jsonl", a.limit), a.max_len)
     val_ex, val_skipped = encode_all(tok, load_chats(data / "val.jsonl", a.val_limit), a.max_len)
     random.Random(a.seed).shuffle(train_ex)
-    log({"event": "start", "base": a.base, "device": device, "train": len(train_ex),
+    log({"event": "start", "base": a.base, "device": device, "dtype": dtype, "train": len(train_ex),
          "train_skipped_too_long": skipped,
          "val": len(val_ex), "val_skipped_too_long": val_skipped, "trainable_params": trainable,
          "total_params": total, "args": vars(a)})
@@ -211,6 +261,7 @@ def train(a) -> dict:
         log({"event": "eval", "step": 0, "val_loss": evaluate_loss(model, val_ex)})
     model.train()
     step, done = 0, False
+    step_times: list[float] = []
     for epoch in range(a.epochs):
         order = list(range(len(train_ex)))
         random.Random(a.seed + epoch).shuffle(order)
@@ -227,8 +278,11 @@ def train(a) -> dict:
             sched.step()
             opt.zero_grad(set_to_none=True)
             step += 1
+            step_times.append(time.time() - ts)
+            avg = sum(step_times[-20:]) / len(step_times[-20:])
             log({"event": "step", "step": step, "of": total_steps, "epoch": epoch, "train_loss": round(loss_sum, 4),
-                 "lr": sched.get_last_lr()[0], "sec": round(time.time() - ts, 2)})
+                 "lr": sched.get_last_lr()[0], "sec": round(step_times[-1], 2),
+                 "eta": fmt_duration(avg * (total_steps - step))})
             if a.eval_every and step % a.eval_every == 0 and step < total_steps:
                 log({"event": "eval", "step": step, "val_loss": evaluate_loss(model, val_ex)})
             if step >= total_steps:
@@ -268,8 +322,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--eval-every", type=int, default=0)
     p.add_argument("--eval-at-start", action="store_true")
     p.add_argument("--threads", type=int, default=0)
-    p.add_argument("--dtype", default="float32", choices=["float32", "bfloat16"],
-                   help="float32 on CPUs without bf16 hardware (bf16 was >100x slower on the i5-1335U); bfloat16 on GPU")
+    p.add_argument("--dtype", default="float32", choices=["float32", "bfloat16", "auto"],
+                   help="float32 on CPUs without bf16 hardware (bf16 was >100x slower on the i5-1335U); bfloat16 on GPU; "
+                        "auto = bfloat16 on a GPU that supports it, else float32")
+    p.add_argument("--load-4bit", action="store_true",
+                   help="QLoRA: keep the frozen base in 4-bit NF4 (bitsandbytes, NVIDIA GPU only)")
     p.add_argument("--device", default="auto", help="auto (cuda if available), cpu or cuda")
     p.add_argument("--no-grad-checkpoint", dest="grad_checkpoint", action="store_false")
     p.add_argument("--merge", action="store_true", help="also save base + adapter merged")
