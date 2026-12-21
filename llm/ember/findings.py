@@ -89,7 +89,32 @@ def _first_json_object(text: str) -> dict | None:
     found = _scan(text)
     if found is None and _TRAILING_COMMA.search(text):
         found = _scan(_TRAILING_COMMA.sub(r"\1", text))  # common small-model slip: {"a": 1,}
+    if found is None and (start := text.find("{")) != -1:
+        closers = missing_closers(text[start:])  # reply cut off before its last brackets
+        if closers:
+            found = _scan(text[start:].rstrip() + closers)
     return found
+
+
+def missing_closers(text: str) -> str:
+    """Brackets still open at the end of `text` (string-aware), in closing order; '' if mismatched."""
+    stack, in_string, i = [], False, 0
+    while i < len(text):
+        c = text[i]
+        if in_string:
+            if c == "\\":
+                i += 1
+            elif c == '"':
+                in_string = False
+        elif c == '"':
+            in_string = True
+        elif c in "{[":
+            stack.append("}" if c == "{" else "]")
+        elif c in "}]":
+            if not stack or stack.pop() != c:
+                return ""
+        i += 1
+    return ('"' if in_string else "") + "".join(reversed(stack))
 
 
 def parse_reply(text) -> Verdict | None:

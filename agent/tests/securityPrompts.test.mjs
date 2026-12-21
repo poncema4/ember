@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { buildSecurityPrompt, parseVerdict, MAX_CHECK_CHARS } from "../src/securityPrompts.ts";
+import { buildSecurityPrompt, parseVerdict, missingClosers, MAX_CHECK_CHARS } from "../src/securityPrompts.ts";
 
 test("security prompts carry the job, the format and the input", () => {
   const p = buildSecurityPrompt("code", "eval(x)");
@@ -24,4 +24,12 @@ test("parseVerdict reads the last answer, handles braces in strings and ignores 
   assert.equal(parseVerdict('{"category":"CWE-1","verdict":"safe"}'), null);
   assert.equal(parseVerdict("no json here"), null);
   assert.deepEqual(parseVerdict('{"verdict":"safe","findings":5}')?.findings, []);
+});
+
+test("parseVerdict repairs a reply cut off before its closing brackets (seen live with qwen3.5:2b)", () => {
+  const cut = '{"verdict": "unsafe", "findings": [{"category": "CWE-89", "fix": "use ? params {x}"}]';
+  assert.equal(parseVerdict(cut)?.findings[0]?.category, "CWE-89");
+  assert.equal(missingClosers('{"a": ["x'), '"]}');
+  assert.equal(missingClosers('{"a": 1]'), ""); // mismatched: no guessing
+  assert.equal(parseVerdict('{"verdict": "safe", "findings": [}'), null);
 });

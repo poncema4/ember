@@ -23,6 +23,7 @@ export class CodingAgent {
       model: args.model,
       cwd: args.cwd,
       ...(args.baseURL ? { baseURL: args.baseURL } : {}),
+      disableThinking: args.provider === "local",
     });
   }
 
@@ -32,5 +33,10 @@ export class CodingAgent {
 
   async runTurn(prompt: string): Promise<AgentTurnResult> {
     return this.provider.runTurn(prompt);
+  }
+
+  // Stateless, tool-free request for a security verdict (/check, /review).
+  async check(prompt: string): Promise<AgentTurnResult> {
+    return this.provider.check(prompt);
   }
 }

@@ -115,7 +115,7 @@ function App({ agent, options }: { agent: CodingAgent; options: StartReplOptions
     async (prompt: string, security: boolean) => {
       setIsBusy(true);
       try {
-        const result = await agent.runTurn(prompt);
+        const result = security ? await agent.check(prompt) : await agent.runTurn(prompt);
         const verdict = security ? parseVerdict(result.text) : null;
         push(
           verdict

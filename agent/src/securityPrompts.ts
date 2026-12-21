@@ -33,6 +33,34 @@ export type Verdict = { verdict: "safe" | "unsafe"; findings: Finding[] };
 // Find the last top-level JSON object with a "verdict" in a model reply (string-aware),
 // mirroring llm/ember/findings.py so the REPL can show a clean verdict card.
 export function parseVerdict(reply: string): Verdict | null {
+  const found = scanVerdict(reply);
+  if (found) return found;
+  // Small models sometimes stop before the last closing brackets: close them and retry once.
+  const start = reply.indexOf("{");
+  const closers = start === -1 ? "" : missingClosers(reply.slice(start));
+  return closers ? scanVerdict(reply.slice(start).trimEnd() + closers) : null;
+}
+
+// The brackets still open at the end of `text` (string-aware), in the order they must be closed.
+export function missingClosers(text: string): string {
+  const stack: string[] = [];
+  let inString = false;
+  for (let j = 0; j < text.length; j++) {
+    const c = text[j];
+    if (inString) {
+      if (c === "\\") j++;
+      else if (c === '"') inString = false;
+    } else if (c === '"') inString = true;
+    else if (c === "{") stack.push("}");
+    else if (c === "[") stack.push("]");
+    else if (c === "}" || c === "]") {
+      if (stack.pop() !== c) return ""; // mismatched: not a simple truncation, don't guess
+    }
+  }
+  return (inString ? '"' : "") + stack.reverse().join("");
+}
+
+function scanVerdict(reply: string): Verdict | null {
   let found: Verdict | null = null;
   let i = reply.indexOf("{");
   while (i !== -1) {
