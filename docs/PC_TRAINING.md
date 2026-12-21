@@ -33,6 +33,15 @@ Ember Mini (Qwen3.5 0.8B) has no shortcut file; open the `pc` folder, click the 
 
 One build at a time: the GPU's memory is shared, so run the sizes one after another (for example `Ember.cmd`, then `Ember-Pro.cmd` when it has finished). The tools, the Python packages and the data from the first build are reused by every later build.
 
+## Freeing the disk space afterwards
+
+Everything a build downloads or writes stays inside the Ember folder (`data`, `models`, `output`, `.venv-pc`), apart from two download caches in your user folder (pip and Hugging Face). Once a model is uploaded to GitHub Releases, double-click `pc\Clean-Up.cmd`. It shows how much space each part uses and offers:
+
+1. **Between sizes:** remove the models and training files (the large part), keep the data and Python packages so the next size starts without re-downloading them.
+2. **All done:** remove everything Ember put on the PC, including the data, packages and download caches, and optionally the Ember models in Ollama. Python, git, the GitHub CLI and Ollama themselves stay installed.
+
+After option 2 you can delete the Ember folder itself as well. The models remain downloadable from the repository's Releases page.
+
 ## Quick and full builds
 
 A double-click runs the **quick** build. For the **full** build: open the `pc` folder, click the address bar, type `powershell` and press Enter, then run the file with `-Full` after it, for example `.\Ember-Pro.cmd -Full` (PowerShell needs the `.\` in front).
