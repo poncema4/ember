@@ -1,5 +1,5 @@
 #!/bin/sh
-# Starts the Ember terminal agent on macOS or Linux:  ./ember-terminal.sh  [agent flags, e.g. --setup]
+# Starts the Ember terminal agent on macOS or Linux:  scripts/ember-terminal.sh  [agent flags, e.g. --setup]
 # Checks Node.js and Ollama, installs the agent's packages when they are missing or package-lock.json
 # changed, then starts the agent in this terminal. It installs no system software: for a missing tool it
 # prints the command to install it.
@@ -7,7 +7,7 @@
 
 set -u
 
-REPO=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+REPO=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 AGENT="$REPO/agent"
 NODE=${NODE:-node}
 NPM=${NPM:-npm}
@@ -47,7 +47,7 @@ if [ "$NODE_MAJOR" -lt "$NODE_MIN" ]; then
   else
     say '  Install it with your package manager or nvm, for example:  nvm install --lts'
   fi
-  stop_with "  or download the LTS version from https://nodejs.org, then run ./ember-terminal.sh again."
+  stop_with "  or download the LTS version from https://nodejs.org, then run scripts/ember-terminal.sh again."
 fi
 have "$NPM" || stop_with 'npm (it comes with Node.js) was not found. Reinstall Node.js LTS from https://nodejs.org.'
 say "Node.js: version $NODE_MAJOR"
@@ -67,7 +67,7 @@ if [ -z "$PROVIDER" ] && [ -f "$AGENT/.env" ]; then
 fi
 step 'Checking Ollama (runs local models)'
 if [ -n "$PROVIDER" ] && [ "$PROVIDER" != local ] && [ "$WANTS_SETUP" = no ]; then
-  say "Ember is set to use $PROVIDER, so Ollama is not needed. (Run ./ember-terminal.sh --setup to choose again.)"
+  say "Ember is set to use $PROVIDER, so Ollama is not needed. (Run scripts/ember-terminal.sh --setup to choose again.)"
 elif have "$OLLAMA"; then
   if ! "$OLLAMA" list >/dev/null 2>&1; then
     say 'Ollama is installed but not running; starting it in the background...'

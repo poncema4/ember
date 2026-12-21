@@ -1,10 +1,10 @@
-# Starts the Ember terminal agent on Windows. Called by Ember-Terminal.cmd at the repo root.
+# Starts the Ember terminal agent on Windows. Called by scripts\Ember-Terminal.cmd next to it.
 # Checks Node.js and Ollama (offers to install a missing one with winget, only after a y), installs the
 # agent's packages when they are missing or package-lock.json changed, then starts the agent in this window.
 #
-#   Ember-Terminal.cmd                 start Ember (first run: setup asks which model to use)
-#   Ember-Terminal.cmd --setup         choose the provider or model again
-#   Ember-Terminal.cmd --provider openai --model gpt-5-mini
+#   scripts\Ember-Terminal.cmd         start Ember (first run: setup asks which model to use)
+#   scripts\Ember-Terminal.cmd --setup         choose the provider or model again
+#   scripts\Ember-Terminal.cmd --provider openai --model gpt-5-mini
 #
 # Every argument is passed to the agent unchanged, except four that exist for the sandbox test
 # (agent/tests/launcher.test.mjs), which passes fakes by full path so a test never reaches the real tools:
@@ -108,7 +108,7 @@ if ($NodeMajor -lt $NodeMin) {
 }
 if ($NodeMajor -lt $NodeMin) {
     Stop-With ("Node.js $NodeMin or newer is needed. Install the LTS version from https://nodejs.org,`n" +
-        'then close this window and double-click Ember-Terminal.cmd again.')
+        'then close this window and double-click scripts\Ember-Terminal.cmd again.')
 }
 Say "Node.js: version $NodeMajor ($Node)"
 
@@ -141,7 +141,7 @@ if (-not $Provider -and (Test-Path -LiteralPath $EnvFile)) {
 }
 Step 'Checking Ollama (runs local models)'
 if ($Provider -and $Provider -ne 'local' -and -not $WantsSetup) {
-    Say "Ember is set to use $Provider, so Ollama is not needed. (Run Ember-Terminal.cmd --setup to choose again.)"
+    Say "Ember is set to use $Provider, so Ollama is not needed. (Run scripts\Ember-Terminal.cmd --setup to choose again.)"
 }
 else {
     $OllamaKnown = @((Join-Path "$env:LOCALAPPDATA" 'Programs\Ollama\ollama.exe'))
