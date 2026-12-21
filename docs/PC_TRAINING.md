@@ -35,10 +35,16 @@ One build at a time: the GPU's memory is shared, so run the sizes one after anot
 
 ## Freeing the disk space afterwards
 
-Everything a build downloads or writes stays inside the Ember folder (`data`, `models`, `output`, `.venv-pc`), apart from two download caches in your user folder (pip and Hugging Face). Once a model is uploaded to GitHub Releases, double-click `pc\Clean-Up.cmd`. It shows how much space each part uses and offers:
+Everything a build downloads or writes stays inside the Ember folder (`data`, `models`, `output`, `.venv-pc`), apart from two download caches in your user folder (pip and Hugging Face).
 
-1. **Between sizes:** remove the models and training files (the large part), keep the data and Python packages so the next size starts without re-downloading them.
+The simple order when building several sizes: build and upload each size one after another without cleaning up in between, then run `pc\Clean-Up.cmd` once after the last upload and choose **2**. Nothing is downloaded twice that way, because every build reuses the data and Python packages of the first.
+
+`pc\Clean-Up.cmd` shows how much space each part uses and offers:
+
+1. **Between sizes (only if the disk is getting full):** remove the models and training files of finished builds (the large part), keep the data and Python packages so the next size still starts without re-downloading them.
 2. **All done:** remove everything Ember put on the PC, including the data, packages and download caches, and optionally the Ember models in Ollama. Python, git, the GitHub CLI and Ollama themselves stay installed.
+
+Clean up only after the models are uploaded to GitHub Releases.
 
 After option 2 you can delete the Ember folder itself as well. The models remain downloadable from the repository's Releases page.
 
