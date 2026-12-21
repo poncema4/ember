@@ -1,0 +1,45 @@
+{
+  "_about": "Exact versions of the labelled data sources, so a rebuild on another computer gives the same splits (and the same held-out test set) as the first build on 2026-12-20/21. Commit ids and revisions only; no data.",
+  "securecodepairs": {
+    "repo": "ismailtasdelen/SecureCodePairs",
+    "revision": "e3cddcbd47ab944b33a23f480d1c0dffe5b76a17",
+    "files": ["train.jsonl", "validation.jsonl", "test.jsonl", "benchmark.jsonl", "LICENSE"]
+  },
+  "gandalf": {
+    "gandalf_ignore_instructions": {"repo": "Lakera/gandalf_ignore_instructions",
+                                    "revision": "04737b65e90a6794ec227012e4a255a7def6344b"},
+    "gandalf_summarization": {"repo": "Lakera/gandalf_summarization",
+                              "revision": "8e213cc8dd65f099c61dc32dbcfdb2ff6b1c92d8"}
+  },
+  "zenodo_vuln_fn": {
+    "record": "13870382",
+    "files": {
+      "data_Go.csv": "md5:2362b8abd784d470be0437c7bf55f37d",
+      "data_Java.csv": "md5:c43a699ab79534efbfa9b0520fa8c608",
+      "data_JavaScript.csv": "md5:11186973e57ff743292a26612e57f6af",
+      "data_PHP.csv": "md5:b2e90a75e27dd2f561959eb40bfef438",
+      "data_Python.csv": "md5:bfcfe46b96638d1e9c5e8bacaf6a64ef",
+      "data_Ruby.csv": "md5:f77cd1bbd38c79dc854e444d488b3821"
+    }
+  },
+  "mcp_tools": {
+    "modelcontextprotocol/servers": "27190e142ff46b7795382ebdb54bff916d751726",
+    "github/github-mcp-server": "df181e566bda578db905b26aeac2d43dd87a5061",
+    "microsoft/playwright-mcp": "8725bb0ab6791d126c60561ba9c78b2782fe7779",
+    "microsoft/azure-devops-mcp": "1369e35d651cc443263e52e04eea62ee4b4e9d5b",
+    "awslabs/mcp": "f953cf538a2eb06395401180a128130253da57c7",
+    "microsoft/mcp": "d56c02476f7a4114670eb1f2274b9e3394e2e572",
+    "googleapis/genai-toolbox": "fe6c6a0038edd3084cc454227c789d72a7df7616",
+    "redis/mcp-redis": "4171db8ba6675c46ad1a7e9a3d1674b0fdf68e95",
+    "chroma-core/chroma-mcp": "98ff67589bdcc31b730a5415ff9529433f949077",
+    "cloudflare/mcp-server-cloudflare": "a21972e219289337731a066befb5c66886b9ce7b",
+    "exa-labs/exa-mcp-server": "54f2e2d196b21b4cfc6d6464aed220cdb7b16752",
+    "docker/hub-mcp": "68f4c79223f3ac2a5b6732de58ce7ba22aa8f1a8"
+  },
+  "llama_cpp": {
+    "converter_commit": "6a72ead8115d17ffe8d37bd32d49cd1135548f96",
+    "release": "b13560",
+    "windows_cpu_zip": "llama-b13560-bin-win-cpu-x64.zip",
+    "windows_cpu_zip_sha256": "999b1e361c5939c946e642ec4835999f9c40053c47882c6964a2346a135969cb"
+  }
+}

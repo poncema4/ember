@@ -144,6 +144,8 @@ Outputs from hosted models are never used as Ember training data.
 
 See [llm/README.md](llm/README.md) for training, datasets and evaluation commands.
 
+**Build Ember on a gaming PC:** with an NVIDIA GPU, one double-click (`pc/Ember.cmd`, `pc/Ember-Pro.cmd` or `pc/Ember-Max.cmd`) builds, scores and packages a model, and can upload it to GitHub Releases for the laptop to download. Step by step: [docs/PC_TRAINING.md](docs/PC_TRAINING.md).
+
 ## Scores
 
 Every version of Ember is scored on the same held-out test examples, which it never sees in training. A new version replaces the old one only if it scores better. The first row is the starting point: the plain base model, before any Ember training.
@@ -184,7 +186,8 @@ Ember is meant to be usable commercially, so its data follows strict rules (full
 ```
 agent/   TypeScript terminal agent and Claude-format proxies
 llm/     Python: baby model, retrieval, CLI, findings format, evaluation, dataset converters
-docs/    plan and data register
+docs/    plan, data register, PC training guide
+pc/      one-click Windows build scripts (NVIDIA GPU)
 data/    datasets (local only, never committed)
 models/  checkpoints (local only, never committed)
 ```

@@ -1,0 +1,155 @@
+# Building Ember on a Windows PC with an NVIDIA GPU
+
+One double-click builds a complete Ember model on a gaming PC: it downloads the data and the base model, trains, packages the model for Ollama, scores it against the plain base model and puts the result in a folder on the Desktop. It can then upload the model to GitHub so a laptop can download and use it.
+
+## What you need
+
+- Windows 10 or 11 with an NVIDIA graphics card (8 GB or more; 12 GB or more for Ember Pro and Ember Max) and a current NVIDIA driver from https://www.nvidia.com/Download/index.aspx
+- Python 3.12 from https://www.python.org/downloads/windows/ (in the installer, tick "Add python.exe to PATH")
+- git from https://git-scm.com/download/win (the default options are fine)
+- Recommended: Ollama from https://ollama.com/download (without it the model is built but not added to Ollama or scored)
+- Recommended: the GitHub CLI from https://cli.github.com/ and a free GitHub account (needed for three of the data sources and for the upload)
+- Free disk space: about 20 GB for Ember Mini, 35 GB for Ember, 65 GB for Ember Pro, 115 GB for Ember Max
+
+## Step by step
+
+1. On https://github.com/poncema4/ember click **Code > Download ZIP**.
+2. Right-click the ZIP, choose **Properties**, tick **Unblock** and click OK. (This stops Windows from asking about every script inside.)
+3. Extract the ZIP to a folder with plenty of space, for example `D:\ember`.
+4. Open the `pc` folder and double-click the size you want:
+
+| File | Builds | Based on |
+|---|---|---|
+| `Ember.cmd` | `ember` | Qwen3.5 2B |
+| `Ember-Pro.cmd` | `ember-pro` | Qwen3.5 4B |
+| `Ember-Max.cmd` | `ember-max` | Qwen3.5 9B |
+
+If Windows shows "Windows protected your PC", click **More info > Run anyway**.
+
+Ember Mini (Qwen3.5 0.8B) has no shortcut file; open a terminal in the `pc` folder and run `powershell -ExecutionPolicy Bypass -File setup-and-run.ps1 -Size mini`.
+
+5. Answer the one question at the start: whether to sign in to GitHub (y opens the browser). Then leave it running.
+6. When it finishes, the output folder opens by itself, and the script asks whether to upload the model to GitHub Releases (y or N).
+
+## Quick and full builds
+
+A double-click runs the **quick** build. For the **full** build, open a terminal in the `pc` folder and add `-Full`, for example `Ember-Pro.cmd -Full`.
+
+| Size | Mode | Pre-training text | Fine-tuning examples (at most per job) | Epochs | Model file | Trains with |
+|---|---|---|---|---|---|---|
+| Mini | quick | 2 M tokens | 400 | 3 | Q8_0 | bf16 LoRA |
+| Ember | quick | 10 M tokens | 600 | 2 | Q8_0 | bf16 LoRA |
+| Pro | quick | 10 M tokens | 800 | 2 | Q4_K_M | bf16 LoRA |
+| Max | quick | 10 M tokens | 1,000 | 1 | Q4_K_M | 4-bit base (QLoRA) |
+| Mini | full | whole corpus (about 72 M tokens) | 1,000 | 4 | Q8_0 | bf16 LoRA |
+| Ember | full | whole corpus | 1,400 | 3 | Q8_0 | bf16 LoRA |
+| Pro | full | whole corpus | 1,800 | 3 | Q4_K_M | bf16 LoRA |
+| Max | full | whole corpus | 1,800 | 2 | Q4_K_M | 4-bit base (QLoRA) |
+
+The pre-training text is a random slice of the security corpus (picked the same way every time), so a quick build sees a mix of CVE records, GitHub advisories and MITRE CWE, CAPEC and ATT&CK entries. Fine-tuning examples are balanced between safe and unsafe answers in each job, and larger sizes get more of them.
+
+Ember Max uses a 4-bit base (QLoRA) so that a 9B model fits in 16 GB of GPU memory: the frozen base weights are stored in 4 bits and only the small LoRA weights are trained in full precision. Ember Pro switches to the same method by itself on a card with less than 12 GB.
+
+## How long it takes
+
+Estimates for an RTX 5070 Ti 16 GB, Ryzen 9 9950X3D and 32 GB of RAM:
+
+| Size | Mode | Pre-training | Fine-tune | Whole build, data already downloaded | First build on the PC (adds setup and data) |
+|---|---|---|---|---|---|
+| Mini | quick | 13 min | 25 min | 53 min | 2 h 48 min |
+| Ember | quick | 1 h 51 min | 40 min | 2 h 54 min | 4 h 49 min |
+| Pro | quick | 3 h 58 min | 1 h 37 min | 6 h 13 min | 8 h 08 min |
+| Max | quick | 13 h 53 min | 2 h 52 min | 17 h 54 min | 19 h 49 min |
+| Mini | full | 7 h 57 min | 69 min | 9 h 21 min | 11 h 16 min |
+| Ember | full | 13 h 15 min | 1 h 42 min | 15 h 22 min | 17 h 17 min |
+| Pro | full | 28 h 24 min | 4 h 05 min | 33 h 08 min | 35 h 03 min |
+| Max | full | 99 h 26 min | 8 h 32 min | 109 h 07 min | 111 h 02 min |
+
+The data and the Python packages are downloaded once and shared by every size, so only the first build pays for them. The whole-build column also includes downloading the base model, packaging and scoring.
+
+These numbers come from these assumptions, not from a run on that PC:
+
+- **Pre-training speed:** about 6 floating-point operations per model parameter per token (a forward pass, the forward pass again for gradient checkpointing, and a backward pass through the frozen weights). The card is assumed to sustain about 20 TFLOPS in bfloat16 for Ember and Ember Pro, which is a modest share of what it can do at peak, because Qwen3.5's linear-attention layers run on PyTorch's plain implementation here (the fused kernels are not installed). Smaller matrices use the card less well (about 13 TFLOPS for Mini), and the 4-bit base costs extra work to unpack (about 12 TFLOPS for Max). With the full checkpoint sizes (0.87, 2.27, 4.66 and 9.65 billion parameters) that gives about 2,500, 1,500, 700 and 200 tokens per second.
+- **Fine-tuning speed:** one example (about 500 tokens) per pass, which uses the card about a third as well: 800, 500, 250 and 80 tokens per second.
+- **Data, first build only:** about 1 h 45 min (NVD's public rate limit makes its 450,000 CVE records take about an hour; GitHub advisories, the other sources, license look-ups and building the corpus take the rest).
+- **Downloads** at about 40 MB/s; **scoring** 335 test examples with both models through Ollama.
+
+The build prints the real speed in tokens per second and the time left while it trains, so after the first few minutes you know the actual figure.
+
+## What it prints
+
+Plain progress lines, for example:
+
+```
+Building ember-pro (pro, quick) from Qwen/Qwen3.5-4B
+  pre-training 10 M tokens, fine-tune 1458 examples x 2 epoch(s), GGUF Q4_K_M
+  estimated time on an RTX 5070 Ti: about 6 h 13 min (real progress and ETA are printed below)
+[1/10] check  - 0 s elapsed
+  GPU: NVIDIA GeForce RTX 5070 Ti, 15.9 GB, PyTorch 2.16.0 CUDA 13.4
+[4/10] pretrain (about 3 h 58 min)  - 9 min elapsed
+step 120/610  loss 1.8421  712 tokens/s  ETA 3 h 07 min
+checkpoint saved at step 200 (safe to stop now; rerun to continue)
+```
+
+The ten stages are: check the computer, data, base model, continued pre-training, fine-tuning set, fine-tune, llama.cpp tools, packaging, scoring, output.
+
+## Stopping and starting again
+
+Close the window or press Ctrl+C at any time. Double-click the same file again and it continues: finished stages are skipped, downloads resume, and pre-training continues from its last checkpoint (saved every 100 steps and at least every 15 minutes). The Python environment (`.venv-pc` in the repo folder) is created once and reused. The fine-tune stage, which is much shorter, starts over if it was interrupted.
+
+## Where the output lands
+
+`Desktop\Ember-Output\<size>\`, for example `Desktop\Ember-Output\pro\`:
+
+| File | What it is |
+|---|---|
+| `ember-pro.Q4_K_M.gguf` | The model |
+| `Modelfile` | Ollama's recipe for it: chat format, temperature 0 and Ember's system prompt |
+| `report.md` | The scores next to the plain base model, and a training summary |
+| `scores.json` | The same scores as data |
+| `pretrain_log.jsonl`, `finetune_log.jsonl` | Training and validation loss, step by step |
+| `build.log` | Everything the build printed |
+
+If Ollama is installed, the model is also added to it: `ollama run ember-pro`.
+
+Working files stay in the repo folder: the data in `data\`, the downloaded base model, checkpoints and intermediate files in `models\`. They are never uploaded.
+
+## How the scores are made
+
+Ember and the plain base model from Ollama's library (for example `qwen3.5:4b` for Ember Pro) answer the same held-out test examples, which are never used in training: every `data\splits\test.<source>.jsonl` file, both jobs. The report shows, for each job, valid JSON, the right safe/unsafe call, recall, precision and the right category, for both models side by side, and says plainly whether the new model scores better on the overall safe/unsafe call. A new model replaces the old one only when it does.
+
+The labelled data sources are pinned to exact versions (`llm/ember/data_pins.json`), so the PC rebuilds the same splits as the laptop. To be certain the test set is identical, copy the laptop's `data\splits` folder into the PC's `data\` folder before the first build; the build then uses it as it is.
+
+## Uploading to GitHub Releases
+
+When the build is done the script asks `Upload the model to the GitHub Releases of poncema4/ember so your laptop can download it? [y/N]`. Only `y` uploads.
+
+- If you are not signed in to GitHub yet, the GitHub CLI opens the browser to sign in. Nothing is stored in the scripts.
+- GitHub release files must be under 2 GB, so a larger model is cut into parts (`.part001`, `.part002`, ...). A `manifest.json` lists the SHA-256 checksum of every part and of the whole file.
+- The release is named after the model and the date, for example `ember-pro-20261222`, and carries the parts, the manifest, the Modelfile, the report and the scores.
+- Running it again on the same day replaces the files of that release; the build itself is not repeated.
+
+## Getting the model onto the laptop
+
+From the `llm` folder on the laptop:
+
+```
+.venv\Scripts\python.exe -m ember.fetch_release --size pro
+```
+
+It finds the newest `ember-pro-YYYYMMDD` release, downloads the parts into `models\release\<tag>\`, checks every part and the joined file against the manifest's SHA-256 checksums, and runs `ollama create ember-pro` with the included Modelfile. A download that stops can be run again: parts that are already complete and correct are kept. Use `--tag ember-pro-20261222` for a specific release, or `--no-create` to download and check only. No GitHub account is needed for this.
+
+The Ember agent then lists `ember-pro` as installed (`npm run dev -- --setup`, or `/model` inside the agent).
+
+## When something goes wrong
+
+Every stop prints a plain message saying what to do, and the full log is in `build.log`. The common ones:
+
+| Message | What to do |
+|---|---|
+| No NVIDIA graphics card driver found | Install the NVIDIA driver, restart, run again |
+| PyTorch cannot see the GPU | Update the NVIDIA driver and restart; if it still fails, delete `.venv-pc` and run again |
+| Python 3.12 is not installed / git is not installed | Install it from the link shown, run again |
+| The agent-security job has no safe examples without the MCP tool descriptions | Sign in to GitHub (`gh auth login`), run again |
+| needs about N GB of free disk space | Free up space or extract the ZIP to a bigger drive |
+| Ollama is not installed or not running | Install or start Ollama, run again: only packaging and scoring are redone |

@@ -5,13 +5,15 @@ Usage (from llm/):
     .venv/Scripts/python.exe -m ember.corpus collect ghsa  --raw ../data/raw      # GitHub Advisory Database (reviewed)
     .venv/Scripts/python.exe -m ember.corpus collect capec --raw ../data/raw      # MITRE CAPEC XML
     .venv/Scripts/python.exe -m ember.corpus collect attack --raw ../data/raw     # MITRE ATT&CK Enterprise (STIX JSON)
+    .venv/Scripts/python.exe -m ember.corpus collect cwe   --raw ../data/raw      # MITRE CWE XML zip
     .venv/Scripts/python.exe -m ember.corpus build --raw ../data/raw --out ../data/pretrain
     .venv/Scripts/python.exe -m ember.corpus stats --out ../data/pretrain
     .venv/Scripts/python.exe -m ember.corpus leakscan --out ../data/pretrain --splits ../data/splits
 
 `collect` downloads raw data into data/raw/<source>/ (with the license text saved next to it). It is
 rate-limited and resume-safe: paged sources keep a cursor file and one file per finished page, so a
-rerun continues where it stopped. CWE is not collected here; it uses the XML already in data/raw/cwe/.
+rerun continues where it stopped. `collect cwe` fetches MITRE's CWE XML zip into data/raw/cwe/ (the same
+file the reference notes use); an existing file is kept.
 
 `build` turns the raw data into shards, data/pretrain/<source>/<source>-NNNNN.txt: UTF-8, one document
 per blank-line-separated block (documents never contain a blank line), whitespace normalized, HTML
@@ -56,7 +58,11 @@ ATTACK_JSON = "https://raw.githubusercontent.com/mitre-attack/attack-stix-data/m
 ATTACK_LICENSE = "https://raw.githubusercontent.com/mitre-attack/attack-stix-data/master/LICENSE.txt"
 GHSA_LICENSE = "https://raw.githubusercontent.com/github/advisory-database/main/LICENSE.md"
 
-ALLOWED_HOSTS = {"services.nvd.nist.gov", "api.github.com", "capec.mitre.org", "raw.githubusercontent.com"}
+CWE_ZIP = "https://cwe.mitre.org/data/xml/cwec_latest.xml.zip"
+CWE_TERMS = "https://cwe.mitre.org/about/termsofuse.html"
+
+ALLOWED_HOSTS = {"services.nvd.nist.gov", "api.github.com", "capec.mitre.org", "cwe.mitre.org",
+                 "raw.githubusercontent.com"}
 USER_AGENT = "ember-corpus/1.0 (stdlib urllib)"
 
 CVE_LICENSE = (
@@ -848,7 +854,7 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m ember.corpus", description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
     c = sub.add_parser("collect", help="download raw data for one source (resume-safe)")
-    c.add_argument("source", choices=["nvd", "ghsa", "capec", "attack"])
+    c.add_argument("source", choices=["nvd", "ghsa", "capec", "attack", "cwe"])
     c.add_argument("--raw", type=Path, default=Path("../data/raw"))
     c.add_argument("--max-pages", type=int, default=None)
     b = sub.add_parser("build", help="raw data -> cleaned shards + manifest.json")
@@ -870,6 +876,9 @@ def main(argv: list[str] | None = None) -> int:
         elif args.source == "capec":
             n = collect_file(args.raw, "capec", [(CAPEC_XML, "capec_latest.xml", 50 * 1024 * 1024),
                                                  (CAPEC_TERMS, "termsofuse.html", 1024 * 1024)])
+        elif args.source == "cwe":
+            n = collect_file(args.raw, "cwe", [(CWE_ZIP, "cwec_latest.xml.zip", 50 * 1024 * 1024),
+                                               (CWE_TERMS, "termsofuse.html", 1024 * 1024)])
         else:
             n = collect_file(args.raw, "attack", [(ATTACK_JSON, "enterprise-attack.json", 200 * 1024 * 1024),
                                                   (ATTACK_LICENSE, "LICENSE.txt", 1024 * 1024)])

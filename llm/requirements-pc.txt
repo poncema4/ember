@@ -1,0 +1,7 @@
+# Extra packages for the one-click PC build (pc/*.cmd), on top of requirements.txt and
+# requirements-finetune.txt. PyTorch with CUDA is installed first by pc/setup-and-run.ps1 from
+# https://download.pytorch.org/whl/<cuda build>.
+bitsandbytes==0.51.0   # 4-bit base for QLoRA (Ember Max); has Windows wheels
+pyarrow==26.0.1        # reads the Lakera Gandalf parquet files
+pyyaml>=6.0            # llama.cpp's gguf-py (GGUF conversion)
+tqdm>=4.66             # llama.cpp's gguf-py
