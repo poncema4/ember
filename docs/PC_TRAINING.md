@@ -121,7 +121,7 @@ Close the window or press Ctrl+C at any time. Double-click the same file again a
 | `pretrain_log.jsonl`, `finetune_log.jsonl` | Training and validation loss, step by step |
 | `build.log` | Everything the build printed |
 
-If Ollama is installed, the model is also added to it: `ollama run ember-pro`.
+If Ollama is installed, the model is also added to it: `ollama run ember-pro --think=false`. (`--think=false` matters: Ember is trained to answer directly, and with thinking on, which is the `ollama run` default for Qwen3.5 models, it can reason in circles without answering. The agent turns thinking off by itself in Quick mode.)
 
 Working files stay in the repo folder: the data in `data\`, the downloaded base model, checkpoints and intermediate files in `models\`. They are never uploaded.
 

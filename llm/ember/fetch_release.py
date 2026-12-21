@@ -123,7 +123,7 @@ def fetch(tag: str | None, size: str | None, repo: str = REPO, dest_root: Path |
             cmd = ["ollama", "create", manifest["name"], "-f", manifest["modelfile"]]
             log(" ".join(cmd))
             runner(cmd, cwd=str(dest), check=True)
-            log(f"done: try it with `ollama run {manifest['name']}`")
+            log(f"done: try it with `ollama run {manifest['name']} --think=false`")
     return gguf
 
 
