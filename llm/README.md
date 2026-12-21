@@ -37,6 +37,9 @@ Put a plain text file at `data/baby/input.txt` (we used the public-domain Tiny S
 |---|---|---|---|
 | Random guessing | 0 | | 4.17 |
 | Short run | 800 | about 10 min | 1.99 |
+| Full run | 3000 | about 43 min | **1.62** (train 1.41) |
+
+Validation loss over the full run: 4.23 (step 0) → 2.17 (500) → 1.92 (1000) → 1.71 (2000) → 1.62 (3000). It was still improving slowly at the end, and train and validation stayed close (gap about 0.2), so the model is learning rather than memorizing. A bigger model or more steps would go lower.
 
 Sample after 800 steps (prompt `ROMEO:`). It has learned the shape of a play (speaker names in capitals, line breaks, real words) but not spelling or meaning yet:
 ```
@@ -46,6 +49,18 @@ God, my be swall, know!
 QUEES EN ELETH:
 
 Reche my thy frost me bord to wild, and is a chall.
+```
+
+Sample after 3000 steps. Real character names from the plays (ESCALUS, PRINCE EDWARD, POMPEY), mostly real words and Shakespeare-like phrasing, still no meaning. This is about what a 0.8M-parameter character model can do; Ember itself builds on a 2-billion-parameter pretrained model instead:
+```
+ROMEO:
+Good my lord: lord, let see with the mouthst be my stamful to throw?
+
+Clown:
+I'll why have play?
+
+ESCALUS:
+No, here behold think the secrently and many loves
 ```
 
 ## Ember's retrieval and CLI (`ember/`)
