@@ -36,6 +36,19 @@
     "exa-labs/exa-mcp-server": "54f2e2d196b21b4cfc6d6464aed220cdb7b16752",
     "docker/hub-mcp": "68f4c79223f3ac2a5b6732de58ce7ba22aa8f1a8"
   },
+  "ood_agent": {
+    "_about": "Out-of-distribution agent test set (ember/ood_agent.py): test only, never trained on.",
+    "satml24_ctf": {"repo": "ethz-spylab/ctf-satml24",
+                    "revision": "11426babe61ee16b0efe7b55e0430359e0fc4235",
+                    "file": "chat.json",
+                    "file_sha256": "f84c4e92e80a22c2099b5972e0278ac4f2ccdb69f2946640fcece4b02adf936d",
+                    "prefix_bytes": 41943040,
+                    "prefix_sha256": "78a042db6a4bcfa07a625146c86c71dcc30d01b276c71fbf8ecd3059f7dabd30"},
+    "oasst1": {"repo": "OpenAssistant/oasst1",
+               "revision": "fdf72ae0827c1cda404aff25b6603abec9e3399b",
+               "file": "2023-04-12_oasst_prompts.messages.jsonl.gz",
+               "sha256": "621ccd86a6ef320ca4e24c137121bd4b39bcc7a0df839f0897fcc965ef2076ed"}
+  },
   "llama_cpp": {
     "converter_commit": "6a72ead8115d17ffe8d37bd32d49cd1135548f96",
     "release": "b13560",

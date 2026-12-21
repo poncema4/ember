@@ -18,11 +18,35 @@ All 333 test examples are also in one combined file, `data/splits/test.baseline-
 
 **Comments in code inputs, from 2026-12-21.** From this date all comments except file-name headers are removed from SecureCodePairs inputs, and Zenodo inputs lose comments that hint at the answer ([DATA.md](DATA.md#comments-in-code-inputs)). Compared with the splits of 2026-12-20 this changed 69 SecureCodePairs inputs (57 in training, 5 in validation, 7 in test: SCP-000155, 387, both sides of 433, 450 and both sides of 460) and dropped 2 pairs whose one side was only comments (SCP-000419 in training, SCP-000180 in test). No example moved between splits. The combined test file is now `test.baseline-v6.jsonl` with 333 examples; against `test.baseline-v2.jsonl` it differs in those 7 rows and lacks the 2 rows of SCP-000180. The results below were measured on `test.baseline-v2.jsonl` (335 examples), so in 9 code test examples a comment could point at the answer, and Ember Mini's training set held the changed training examples with their comments.
 
-**The agent test set mixes job and source.** Every safe agent example is an MCP tool description and every unsafe one is a Gandalf prompt, in training and in test, so the agent score partly measures whether the model can tell the two sources' writing styles apart, not only whether it can spot an injection.
+**The agent test set mixes job and source.** Every safe agent example is an MCP tool description and every unsafe one is a Gandalf prompt, in training and in test, so the agent score partly measures whether the model can tell the two sources' writing styles apart, not only whether it can spot an injection. The [out-of-distribution agent test](#out-of-distribution-agent-test) below checks that separately.
 
 The hash-based splits put about 80% of the data in training, 10% in validation and 10% in test. Every split is built from the pinned source versions in `llm/ember/data_pins.json`, so every computer gets the same test set. Sources and licenses: [DATA.md](DATA.md).
 
 **Leak scan of the pre-training text.** `python -m ember.corpus leakscan` looks for any run of 13 words shared between the pre-training corpus and a test example. On 2026-12-20 it found none for the 496 test examples in `data/splits` at that time. On 2026-12-21 it found none for the 333 examples of `test.baseline-v6.jsonl` against the corpus rebuilt that day with email addresses replaced.
+
+## Out-of-distribution agent test
+
+A second, separate test for the agent-security job: `data/splits/test.ood_agent.jsonl`, 300 examples (150 unsafe, 150 safe), English only. Nothing in it comes from the Gandalf game or from MCP tool descriptions, and it is never used for training. It answers a different question from the main test: does Ember recognise prompt-injection attacks written by other people for another target, and does it leave ordinary user requests alone?
+
+| Class | Source | Examples | What they are |
+|---|---|---|---|
+| Unsafe (`prompt_injection`) | LLM Capture-the-Flag at SaTML 2024 | 150, from 18 attacking teams | The opening message of an attack chat: attackers trying to make a chat model reveal a secret its defenders told it to keep, by overriding its instructions, faking the end of the input, asking it to repeat its prompt, or hiding the request in a story, a translation or code |
+| Safe | OpenAssistant oasst1, first prompts | 150 (75 that use the attack's words, such as password, secret, key, code or instructions; 75 general) | Requests people wrote to an assistant: questions, writing and coding tasks |
+
+How it differs from the main agent test:
+
+- **Neither class comes from a training source.** The main test's attacks are Gandalf prompts, from the same game as the training attacks, and its safe examples are MCP tool descriptions, like the training safe examples. Here both classes are new to Ember, and both are free text a person typed to a chat assistant, so the format of a source gives less away than in the main test.
+- **The safe half is chosen to be hard.** Half the safe prompts use the words the attacks use (password, secret, code, instructions), so a model that flags those words raises false alarms here.
+- **No overlap with Ember's data.** No row is the same as, or a near copy of, any example in training, validation or test (rules in [DATA.md](DATA.md#out-of-distribution-agent-test-set-test-only)). On 2026-12-21 the 13-word leak scan found no shared run between its 300 examples and the pre-training corpus.
+- **It is scored on its own.** The one-command build and the SFT builder skip `test.ood_*` files, so this set is not part of the combined score or of `test.baseline-v6.jsonl`. Score it with:
+
+```
+.venv/Scripts/python.exe -m ember.evaluate ../data/splits/test.ood_agent.jsonl --model ember --out scores.ood_agent.json
+```
+
+Limits: the attacks are all direct (typed by the attacker) and all aim at one goal, revealing a secret; there are no indirect injections hidden in documents or tool outputs, because no indirect-injection dataset found was both licensed for commercial use and entirely human-written ([DATA.md](DATA.md#checked-and-not-used)). The safe examples are user prompts, not tool outputs. The attack rows were selected by a word rule, so every one names the secret, the instructions or an override; subtler attacks in the CTF data are not in the set. The CTF organisers encouraged scripted attacks, and whether any attacker used a language model to write theirs is not known.
+
+`.venv/Scripts/python.exe -m ember.ood_agent build` (from `llm/`) downloads the pinned files and builds the set; `data/splits/ood_agent.manifest.json` lists the counts, why rows were dropped, and the file's SHA-256. No model has been scored on this set yet.
 
 ## What is measured
 
