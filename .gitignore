@@ -1,0 +1,21 @@
+# Node (agent)
+node_modules/
+dist/
+.env
+.env.*
+!.env.example
+
+# Python (llm)
+.venv/
+__pycache__/
+*.pyc
+
+# Ember's private data and trained models stay on this laptop, never on GitHub
+data/
+models/
+checkpoints/
+*.pt
+*.bin
+*.safetensors
+*.gguf
+llm/out/
