@@ -1,0 +1,57 @@
+# llm/: the model side of Ember
+
+## Phase 1: a baby GPT from scratch (`baby/`)
+
+A complete, tiny language model written from scratch, to learn how models like Qwen and Claude work inside. It trains on a laptop CPU in about half an hour. It is a learning model: it learns the style of its training text, not facts or reasoning.
+
+| File | What it teaches |
+|---|---|
+| `baby/tokenizer.py` | Text becomes numbers (one token per character here; real models use sub-word tokens) |
+| `baby/model.py` | The transformer: embeddings, causal self-attention, MLP, residuals, LayerNorm, the output head, and text generation |
+| `baby/train.py` | The training loop: next-token prediction, cross-entropy loss, AdamW, train/validation split, checkpoints |
+| `baby/sample.py` | Generating text, with temperature and top-k |
+
+### Setup (Windows)
+```
+cd llm
+py -3.12 -m venv .venv
+.venv/Scripts/python.exe -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+.venv/Scripts/python.exe -m pip install numpy pytest
+```
+
+### Train and sample
+Put a plain text file at `data/baby/input.txt` (we used the public-domain Tiny Shakespeare, about 1 MB).
+```
+.venv/Scripts/python.exe -m baby.train                 # about 35 minutes on the CPU, 3000 steps
+.venv/Scripts/python.exe -m baby.sample --prompt "ROMEO:" --tokens 400
+.venv/Scripts/python.exe -m pytest -q tests            # unit tests (about 10 s)
+```
+`--quick --steps 50` runs a tiny smoke test. Checkpoints go to `models/baby/` (kept off GitHub).
+
+### How to read the training log
+- Loss starts near `ln(vocab size)`, about 4.17 for 65 characters: random guessing.
+- Lower is better. Watch train and validation loss together: if validation stops falling while train keeps falling, the model is memorizing instead of learning.
+
+### Results so far
+| Run | Steps | Time (laptop CPU) | Best validation loss |
+|---|---|---|---|
+| Random guessing | 0 | | 4.17 |
+| Short run | 800 | about 10 min | 1.99 |
+
+Sample after 800 steps (prompt `ROMEO:`). It has learned the shape of a play (speaker names in capitals, line breaks, real words) but not spelling or meaning yet:
+```
+ROMEO:
+God, my be swall, know!
+
+QUEES EN ELETH:
+
+Reche my thy frost me bord to wild, and is a chall.
+```
+
+## Ember's retrieval and CLI (`ember/`)
+
+| File | What it does |
+|---|---|
+| `ember/ollama_client.py` | Talks to the local Ollama server: `/api/embed` for search vectors, `/api/chat` for answers |
+| `ember/memory_store.py` | Splits the reference notes in `data/reference/` into chunks, embeds them with `nomic-embed-text`, and finds the closest ones to a question (cosine similarity) |
+| `ember/cli.py` | `python -m ember.cli index`, `ask "..."`, `chat`; `--no-memory` to compare, `--show` to see what was retrieved |
