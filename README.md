@@ -73,14 +73,30 @@ Inside the agent:
 | Command | What it does |
 |---|---|
 | `/check <text>` | Agent security check of a prompt, tool description or tool output |
-| `/review <file>` | Secure code review of a file in the current folder |
+| `/review <path>` | Secure code review of one file. A folder path runs `/scan` on it |
+| `/scan <folder>` | Reviews every code file in a folder, one at a time, then shows one table: file, verdict, top finding (CWE and severity) |
+| `/check-config <file>` | Checks every tool in an MCP config or tools JSON file, one at a time, then shows one table: tool, verdict, category |
+| `/explain <CWE-id>` | MITRE's name, other names and top mitigation for a CWE id, from the local notes (no model call) |
+| `/save [file]` | Saves the last verdict or table as a Markdown report in the workspace (default `ember-report-YYYYMMDD-HHMM.md`) |
 | `/mode quick` or `/mode deep` | Quick answers (the default), or Deep: the model thinks first, slower and more careful |
 | `/model` | Pick another provider or model |
 | `/tools` | List the tools the model can use |
 | `/clear`, `/help`, `/exit` | New conversation, help, quit (Esc also quits) |
 | anything else | A normal conversation; the model can read, list and search files in the folder |
 
-**Tools ask first.** Writing a file or running a PowerShell command always shows you the exact action and asks `Allow? [y/N]`. Only `y` allows it. Commands stop after 60 seconds and their output is cut at 100 KB. With nobody to ask (a one-shot prompt or a script), writes and commands are refused unless you pass `--allow-tools`.
+**Paths.** `/review`, `/scan` and `/check-config` take a path relative to the workspace or an absolute path anywhere (for example `C:\Users\you\Desktop\app.py`). Put quotes around a path with spaces. A file or folder outside the workspace is only read after you answer `y` to "Read a file outside the workspace?" (or "Scan a folder outside the workspace?"), which shows the full path. Files over the size limit (60,000 characters) and binary files are refused.
+
+**Scans.** `/scan` walks the folder and its subfolders, skips `node_modules`, `.git`, virtual environments, `dist`, `build` and similar folders, binary files and files over the size limit, and reviews at most 25 files; the table says how many were skipped. A line such as `reviewing 3/12 src/db.py` shows progress. Esc stops a scan and keeps the results so far.
+
+**Config checks.** `/check-config` reads a JSON array of tools (`name` and `description`), `{"tools": [...]}`, an MCP `tools/list` reply, a single tool, or a client config with `mcpServers` (or `servers`, as in VS Code). For a server entry Ember checks its command, arguments or URL and the names of its environment variables; the values of those variables are never sent to the model. Any other shape is refused with a message that lists the shapes it reads.
+
+**Security questions in plain chat.** A message that names an existing code file or folder and asks whether it is safe, secure or vulnerable (for example `is C:\work\app.py safe?`) runs `/review` (or `/scan`) on that path, and a dim line says so. Every other message is normal chat.
+
+**Ember judges security, not code quality.** For questions about style, design or general code quality, switch to a general model with `/model`.
+
+**Up and Down** bring back earlier inputs from this session. Nothing is written to disk.
+
+**Tools ask first.** Writing a file or running a PowerShell command always shows you the exact action and asks `Allow? [y/N]`. Only `y` allows it. Your answer stays in the transcript as a dim line, such as `answered y · allowed write_file` or `answered (Enter) · denied run_shell`; the same goes for the outside-workspace and overwrite questions. `/save` never replaces an existing file without a `y`. Commands stop after 60 seconds and their output is cut at 100 KB. With nobody to ask (a one-shot prompt or a script), writes and commands are refused unless you pass `--allow-tools`.
 
 More on sizes, modes and other providers: [docs/MODELS.md](docs/MODELS.md).
 
@@ -138,7 +154,7 @@ What this shows:
 ## Layout
 
 ```
-agent/   TypeScript terminal agent (setup, /check, /review, providers, tools) and Claude-format proxies
+agent/   TypeScript terminal agent (setup, /check, /review, /scan, providers, tools) and Claude-format proxies
 llm/     Python: data converters, corpus, pre-training, fine-tuning, packaging, scoring, retrieval, a tiny GPT
 docs/    models, training, evaluation, data register, PC build guide
 pc/      one-click Windows build scripts (NVIDIA GPU)

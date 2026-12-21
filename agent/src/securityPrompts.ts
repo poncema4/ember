@@ -33,7 +33,9 @@ export async function readReviewFile(fullPath: string): Promise<string> {
       `File is too large to review (${info.size} bytes; the limit is ${MAX_CHECK_CHARS} characters, about ${MAX_REVIEW_FILE_BYTES} bytes at most).`,
     );
   }
-  return readFile(fullPath, "utf8");
+  const bytes = await readFile(fullPath);
+  if (bytes.includes(0)) throw new Error("That looks like a binary file, not text: only text files can be reviewed.");
+  return bytes.toString("utf8");
 }
 
 export function buildSecurityPrompt(job: SecurityJob, text: string): string {

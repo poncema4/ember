@@ -73,7 +73,7 @@ The recommendation is only the first entry in the list. When the size from these
 | Room for the answer | 2,048 tokens | 8,192 tokens |
 | Best for | Checking many inputs fast | Tricky code or long prompts |
 
-- Start in Deep mode with `npm run dev -- --deep` or `EMBER_MODE=deep` in `agent/.env`. Switch at any time with `/mode deep` and `/mode quick`. The current mode is shown in the header, and `/check`, `/review` and chat all use it.
+- Start in Deep mode with `npm run dev -- --deep` or `EMBER_MODE=deep` in `agent/.env`. Switch at any time with `/mode deep` and `/mode quick`. The current mode is shown in the header, and `/check`, `/review`, `/scan`, `/check-config` and chat all use it.
 - On Ollama models (Ember and Qwen) Quick mode switches thinking off. On DeepSeek and Qwen (Model Studio) Quick sends each provider's own switch (`thinking: {type: "disabled"}`, `enable_thinking: false`) and Deep leaves thinking on. Kimi K3 models always think, so both modes are the same there. On an OpenAI-compatible server on your own computer, Quick sends `reasoning_effort: none` and Deep leaves it out, so a thinking model can reason. Any other `OPENAI_REASONING_EFFORT` you set is kept in both modes. Gemini requests are the same in both modes.
 
 ## Using Ember with other models

@@ -1,0 +1,232 @@
+// The whole REPL in a fake terminal with a fake agent: visible y/N answers, the outside-workspace
+// confirm for /review, /scan with its summary table and Esc to stop, /explain, /save and Up/Down history.
+
+import test from "node:test";
+import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import React from "react";
+import { render } from "ink";
+
+import { Repl, answerLine, keyLabel, missingCweMessage } from "../src/cli.tsx";
+
+class FakeStdin extends EventEmitter {
+  isTTY = true;
+  queue = [];
+  write(data) {
+    this.queue.push(data);
+    this.emit("readable");
+  }
+  read() {
+    return this.queue.shift() ?? null;
+  }
+  setEncoding() {}
+  setRawMode() {}
+  resume() {}
+  pause() {}
+  ref() {}
+  unref() {}
+}
+
+class FakeStdout extends EventEmitter {
+  columns = 140;
+  rows = 60;
+  isTTY = true;
+  frames = [];
+  write(frame) {
+    this.frames.push(frame);
+    return true;
+  }
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const stripAnsi = (s) => s.replace(/\u001b\[[0-9;?]*[A-Za-z]/g, "").replace(/\u001b\][^\u0007]*\u0007/g, "");
+
+const UNSAFE = '{"verdict":"unsafe","findings":[{"category":"CWE-89","severity":"high","evidence":"query built with +","fix":"use parameters"}]}';
+
+function fakeAgent({ checkDelayMs = 0 } = {}) {
+  const agent = {
+    mode: "quick",
+    confirm: undefined,
+    checks: [],
+    setMode(m) {
+      this.mode = m;
+    },
+    setConfirmTool(fn) {
+      this.confirm = fn;
+    },
+    clear() {},
+    async runTurn() {
+      const ok = await this.confirm("run_shell", { command: "dir" });
+      return { text: ok ? "ran it" : "skipped" };
+    },
+    async check(prompt) {
+      this.checks.push(prompt);
+      if (checkDelayMs) await sleep(checkDelayMs);
+      return { text: UNSAFE };
+    },
+  };
+  return agent;
+}
+
+function start(agent, cwd) {
+  const stdin = new FakeStdin();
+  const stdout = new FakeStdout();
+  const app = render(
+    React.createElement(Repl, { agent, options: { provider: "local", model: "ember-mini", cwd }, onExit: () => {}, interactive: true }),
+    { stdin, stdout, exitOnCtrlC: false, patchConsole: false, debug: true },
+  );
+  const type = async (text) => {
+    stdin.write(text); // one chunk, like a paste: the input takes it whole
+    await sleep(60);
+  };
+  const enter = async () => {
+    stdin.write("\r");
+    await sleep(150);
+  };
+  // In debug mode every write is a whole frame; the last non-empty one is the screen now.
+  const last = () => stripAnsi(stdout.frames.filter((f) => f.trim()).at(-1) ?? "");
+  const all = () => stripAnsi(stdout.frames.join(""));
+  return { stdin, stdout, app, type, enter, last, all };
+}
+
+test("answer line and key labels", () => {
+  assert.equal(answerLine("y", true, "write_file"), "answered y · allowed write_file");
+  assert.equal(answerLine("n", false, "run_shell"), "answered n · denied run_shell");
+  assert.equal(keyLabel("", { return: true }), "(Enter)");
+  assert.equal(keyLabel("", { escape: true }), "(Esc)");
+  assert.equal(keyLabel("x", {}), "x");
+});
+
+test("a tool confirm leaves a visible 'answered y · allowed run_shell' line", async () => {
+  const ws = mkdtempSync(path.join(os.tmpdir(), "ember-repl-"));
+  const agent = fakeAgent();
+  const r = start(agent, ws);
+  try {
+    await sleep(100);
+    await r.type("list the folder");
+    await r.enter();
+    assert.match(r.last(), /Run this PowerShell command\?/);
+    r.stdin.write("y");
+    await sleep(150);
+    assert.match(r.last(), /answered y · allowed run_shell/);
+    assert.match(r.last(), /ran it/);
+    assert.doesNotMatch(r.last(), /Allow\? \[y\/N\]/, "the box is gone after the answer");
+
+    await r.type("again");
+    await r.enter();
+    r.stdin.write("\r");
+    await sleep(150);
+    assert.match(r.last(), /answered \(Enter\) · denied run_shell/);
+  } finally {
+    r.app.unmount();
+    rmSync(ws, { recursive: true, force: true });
+  }
+});
+
+test("/review of a file outside the workspace asks first; n reads nothing, y reviews it", async () => {
+  const ws = mkdtempSync(path.join(os.tmpdir(), "ember-ws-"));
+  const away = mkdtempSync(path.join(os.tmpdir(), "ember-away-"));
+  mkdirSync(path.join(away, "my files"));
+  const file = path.join(away, "my files", "app.py");
+  writeFileSync(file, 'q = "SELECT * FROM users WHERE id=" + uid\n');
+  const agent = fakeAgent();
+  const r = start(agent, ws);
+  try {
+    await sleep(100);
+    await r.type(`/review "${file}"`);
+    await r.enter();
+    assert.match(r.last(), /Read a file outside the workspace\?/);
+    r.stdin.write("n");
+    await sleep(150);
+    assert.match(r.last(), /answered n · denied reading/);
+    assert.equal(agent.checks.length, 0, "nothing sent after a no");
+
+    await r.type(`/review "${file}"`);
+    await r.enter();
+    r.stdin.write("y");
+    await sleep(250);
+    assert.equal(agent.checks.length, 1);
+    assert.match(agent.checks[0], /SELECT \* FROM users/);
+    assert.match(r.last(), /answered y · allowed reading/);
+    assert.match(r.last(), /UNSAFE/);
+
+    // The last verdict saves as a Markdown report inside the workspace.
+    await r.type("/save report.md");
+    await r.enter();
+    assert.ok(existsSync(path.join(ws, "report.md")));
+    assert.match(readFileSync(path.join(ws, "report.md"), "utf8"), /CWE-89 \(high\)/);
+    // Saving again asks before overwriting; n keeps the file.
+    writeFileSync(path.join(ws, "report.md"), "keep me");
+    await r.type("/save report.md");
+    await r.enter();
+    assert.match(r.last(), /Overwrite report\.md\?/);
+    r.stdin.write("n");
+    await sleep(150);
+    assert.match(r.last(), /answered n · denied overwriting report\.md/);
+    assert.equal(readFileSync(path.join(ws, "report.md"), "utf8"), "keep me");
+  } finally {
+    r.app.unmount();
+    rmSync(ws, { recursive: true, force: true });
+    rmSync(away, { recursive: true, force: true });
+  }
+});
+
+test("/scan shows progress and one summary table; Esc stops it cleanly", async () => {
+  const ws = mkdtempSync(path.join(os.tmpdir(), "ember-scanrepl-"));
+  mkdirSync(path.join(ws, "src"));
+  writeFileSync(path.join(ws, "src", "a.py"), "x = 1\n");
+  writeFileSync(path.join(ws, "src", "b.py"), "y = 2\n");
+  writeFileSync(path.join(ws, "src", "c.py"), "z = 3\n");
+  const agent = fakeAgent({ checkDelayMs: 300 });
+  const r = start(agent, ws);
+  try {
+    await sleep(100);
+    await r.type("/scan src");
+    await r.enter();
+    assert.match(r.last(), /reviewing 1\/3 a\.py/);
+    await sleep(400);
+    assert.match(r.all(), /reviewing 2\/3 b\.py/);
+    r.stdin.write("\u001b");
+    await sleep(200);
+    assert.match(r.last(), /Cancelled after 1 of 3\./);
+    assert.match(r.last(), /a\.py\s+UNSAFE\s+CWE-89 · high/);
+    assert.doesNotMatch(r.last(), /reviewing/);
+
+    // Smart routing: a security question about a folder path runs the same scan.
+    agent.checks.length = 0;
+    await r.type("is src/ vulnerable?");
+    await r.enter();
+    await sleep(1100);
+    assert.match(r.all(), /scanning .*src for security/);
+    assert.equal(agent.checks.length, 3);
+    assert.match(r.last(), /c\.py\s+UNSAFE/);
+  } finally {
+    r.app.unmount();
+    rmSync(ws, { recursive: true, force: true });
+  }
+});
+
+test("Up recalls the previous input; /explain without notes says how to build them", async () => {
+  const ws = mkdtempSync(path.join(os.tmpdir(), "ember-hist-"));
+  const prev = process.env.EMBER_REFERENCE_DIR;
+  process.env.EMBER_REFERENCE_DIR = path.join(ws, "no-notes-here");
+  const r = start(fakeAgent(), ws);
+  try {
+    await sleep(100);
+    await r.type("/explain cwe-89");
+    await r.enter();
+    assert.match(r.last(), /No MITRE CWE notes on this computer/);
+    assert.match(missingCweMessage("CWE-89", path.join(ws, "none")), /python -m ember\.reference cwe/);
+    r.stdin.write("\u001b[A");
+    await sleep(150);
+    assert.match(r.last(), /› \/explain cwe-89/);
+  } finally {
+    r.app.unmount();
+    if (prev === undefined) delete process.env.EMBER_REFERENCE_DIR;
+    else process.env.EMBER_REFERENCE_DIR = prev;
+    rmSync(ws, { recursive: true, force: true });
+  }
+});
