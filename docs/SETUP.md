@@ -168,13 +168,14 @@ This computer: 16 GB RAM, no NVIDIA GPU -> ember (2B). 16 GB of RAM runs ember (
 Coming soon: ember-pro (4B), ember-max (9B).
 Installed models start right away. Others need a download first (you will be asked).
 
- 1. ember · recommended for this computer, 2B, not installed: download about 1.9 GB from GitHub?
- 2. ember-mini · Ember 0.8B, not installed: download about 795.0 MB from GitHub?
+ 1. ember-mini · Ember 0.8B, not installed: download about 795.0 MB from GitHub?
+ 2. ember · recommended for this computer, 2B, not installed: download about 1.9 GB from GitHub?
  3. qwen3.5:2b · base model, not installed: download about 2.7 GB?
  4. Type another model name (for example qwen3:4b)
 ```
 
-- Pick the first entry unless you have a reason not to.
+- The list is always in the same order: the Ember sizes from smallest to largest (`ember-mini`, `ember`, `ember-pro`, `ember-max`), then the plain Qwen3.5 base models, then any other model you have in Ollama.
+- The cursor starts on the entry marked `recommended for this computer`; press Enter to take it unless you have a reason not to.
 - Models you already have show `installed` and start straight away. An Ember size that setup installed and that has a newer release on GitHub shows `installed, update available (download about 1.9 GB from GitHub)?` instead ([Update a model](#update-a-model)).
 - "Coming soon" sizes have no release yet and cannot be picked.
 - If GitHub could not be reached, the list says so and shows only the Ember sizes already on this computer.
@@ -520,7 +521,7 @@ The next start installs the app's packages again only when they changed.
 When GitHub has a newer release of an Ember size that setup installed, the list in `/model` (or `--setup`) shows it as:
 
 ```
- 1. ember · recommended for this computer, 2B, installed, update available (download about 1.9 GB from GitHub)?
+ 2. ember · recommended for this computer, 2B, installed, update available (download about 1.9 GB from GitHub)?
 ```
 
 Pick it and Ember asks:

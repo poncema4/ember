@@ -268,7 +268,7 @@ test("ollama: reachable, model installed vs not installed", async () => {
     await fake.close();
   }
   const empty = localModelOptions([]);
-  assert.deepEqual(empty, [{ name: "qwen3.5:2b", installed: false, note: "recommended" }]);
+  assert.deepEqual(empty, [{ name: "qwen3.5:2b", installed: false, note: "recommended, base model", recommended: true }]);
   assert.equal(knownModelSize("qwen3.5:2b"), "about 2.7 GB");
   assert.equal(knownModelSize("some-unknown:7b"), "size unknown");
 });

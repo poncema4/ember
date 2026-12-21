@@ -81,11 +81,11 @@ test("localModelOptions, ember published but not installed: offered as a GitHub 
   const opts = localModelOptions([{ name: "qwen3.5:2b", size: 1 }], "ember", new Map([["ember", rel], ["ember-mini", fakeRel("ember-mini")]]));
   assert.deepEqual(
     opts.map((o) => o.name),
-    ["ember", "ember-mini", "qwen3.5:2b"],
+    ["ember-mini", "ember", "qwen3.5:2b"], // size order; the recommended size is marked, not moved
   );
-  assert.equal(opts[0].release, rel);
-  assert.equal(localOptionNote(opts[0]), "recommended for this computer, 2B, not installed: download about 1.9 GB from GitHub?");
-  assert.equal(localOptionNote(opts[1]), "Ember 0.8B, not installed: download about 795.0 MB from GitHub?");
+  assert.equal(opts[1].release, rel);
+  assert.equal(localOptionNote(opts[1]), "recommended for this computer, 2B, not installed: download about 1.9 GB from GitHub?");
+  assert.equal(localOptionNote(opts[0]), "Ember 0.8B, not installed: download about 795.0 MB from GitHub?");
   assert.equal(localOptionNote(opts[2]), "installed, base model");
   assert.deepEqual(planEmberSizes("ember", [], new Map([["ember", rel]])), { pick: "ember", comingSoon: ["ember-mini", "ember-pro", "ember-max"] });
 });
@@ -114,24 +114,24 @@ test("localModelOptions: an installed size with an older recorded release offers
   const pub = new Map([["ember", newer], ["ember-mini", fakeRel("ember-mini")]]);
   const tags = new Map([["ember", "ember-20261221"], ["ember-mini", "ember-mini-20261221"]]);
   const opts = localModelOptions(installed, "ember", pub, tags);
-  assert.equal(opts[0].name, "ember");
-  assert.equal(opts[0].installed, true);
-  assert.equal(opts[0].update, newer);
-  assert.equal(opts[0].release, undefined);
-  assert.equal(localOptionNote(opts[0]), "recommended for this computer, 2B, installed, update available (download about 1.9 GB from GitHub)?");
-  assert.equal(opts[1].update, undefined, "the same tag is current");
-  assert.equal(localOptionNote(opts[1]), "installed, Ember 0.8B");
+  assert.equal(opts.find((o) => o.name === "ember").name, "ember");
+  assert.equal(opts.find((o) => o.name === "ember").installed, true);
+  assert.equal(opts.find((o) => o.name === "ember").update, newer);
+  assert.equal(opts.find((o) => o.name === "ember").release, undefined);
+  assert.equal(localOptionNote(opts.find((o) => o.name === "ember")), "recommended for this computer, 2B, installed, update available (download about 1.9 GB from GitHub)?");
+  assert.equal(opts[0].update, undefined, "the same tag is current");
+  assert.equal(localOptionNote(opts[0]), "installed, Ember 0.8B");
 
   const noRecord = localModelOptions(installed, "ember", pub);
-  assert.equal(noRecord[0].update, undefined, "no record: nothing is compared");
-  assert.equal(localOptionNote(noRecord[0]), "installed, recommended for this computer, 2B");
+  assert.equal(noRecord[1].update, undefined, "no record: nothing is compared");
+  assert.equal(localOptionNote(noRecord[1]), "installed, recommended for this computer, 2B");
 
   const offline = localModelOptions(installed, "ember", new Map(), tags);
-  assert.equal(offline[0].update, undefined, "nothing published: no update");
+  assert.equal(offline[1].update, undefined, "nothing published: no update");
 
   const notInstalled = localModelOptions([], "ember", pub, tags);
-  assert.equal(notInstalled[0].update, undefined, "a record without the model in Ollama offers a download, not an update");
-  assert.equal(notInstalled[0].release, newer);
+  assert.equal(notInstalled[1].update, undefined, "a record without the model in Ollama offers a download, not an update");
+  assert.equal(notInstalled[1].release, newer);
 });
 
 test("emberModelOf: only the plain or :latest name maps to a release", () => {
@@ -296,7 +296,7 @@ test("wizard: a published Ember size downloads from GitHub after a yes, never fr
     await press(stdin, stdout, "\r"); // Enter confirms the letter
     await waitFor(stdout, "Not downloaded. Pick another model.");
     assert.deepEqual(gh.installs, [], "no means no download");
-    await press(stdin, stdout, "1");
+    await press(stdin, stdout, "2"); // ember is entry 2 (after ember-mini)
     await waitFor(stdout, "from GitHub?");
     await press(stdin, stdout, "y");
 
@@ -447,4 +447,15 @@ test("wizard: a failed device check falls back to the plain list", async () => {
   } finally {
     await ollama.close();
   }
+});
+
+test("localModelOptions: Ember sizes in size order, then the Qwen bases, then other models; the recommended one is marked", () => {
+  const installed = [
+    { name: "llama3.2:3b", size: 2 * GIB }, { name: "qwen3.5:2b", size: GIB }, { name: "ember:latest", size: 2 * GIB },
+    { name: "qwen3.5:0.8b", size: GIB }, { name: "ember-mini", size: GIB }, { name: "nomic-embed-text", size: 1 },
+  ];
+  const pub = new Map([["ember-mini", fakeRel("ember-mini")], ["ember", fakeRel("ember")], ["ember-pro", fakeRel("ember-pro")]]);
+  const opts = localModelOptions(installed, "ember", pub);
+  assert.deepEqual(opts.map((o) => o.name), ["ember-mini", "ember", "ember-pro", "qwen3.5:0.8b", "qwen3.5:2b", "llama3.2:3b"]);
+  assert.deepEqual(opts.filter((o) => o.recommended).map((o) => o.name), ["ember"]);
 });

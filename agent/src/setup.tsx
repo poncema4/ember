@@ -671,6 +671,7 @@ function Wizard({ options, onDone }: { options: SetupOptions; onDone: (r: SetupR
           {s.notice ? <Text color={theme.glow}>{clean(s.notice)}</Text> : null}
           <ErrorLine text={s.error} />
           <SelectList
+            initial={Math.max(0, s.options.findIndex((o) => o.recommended))}
             items={[
               ...s.options.map((o) => ({
                 label: o.name,
