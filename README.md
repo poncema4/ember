@@ -92,12 +92,17 @@ Every model is scored on held-out test examples that are never used in training.
 | Plain Qwen3.5 2B (`qwen3.5:2b`) | 2026-12-20 | Agent security | 125 | 100% | 57% | 100% | 57% | 99% |
 | Plain Qwen3.5 0.8B (`qwen3.5:0.8b`) | 2026-12-21 | Code review | 60 | 91.7% | 48.3% | 52.7% | 96.7% | 0% |
 | Ember 0.8B, first fine-tune | 2026-12-21 | Code review | 60 | 100% | 53.3% | 75.0% | 10.0% | 0% |
+| Plain Qwen3.5 0.8B (`qwen3.5:0.8b`) | 2026-12-21 | Code review | 110 | 93.6% | 49.1% | 52.4% | 98.2% | 0% |
+| Plain Qwen3.5 0.8B (`qwen3.5:0.8b`) | 2026-12-21 | Agent security | 225 | 100% | 69.3% | 98.3% | 45.6% | 59.6% |
+| **Ember Mini** (`ember-mini`) | 2026-12-21 | Code review | 110 | 100% | 68.2% | 85.7% | 43.6% | 20.8% |
+| **Ember Mini** (`ember-mini`) | 2026-12-21 | Agent security | 225 | 100% | 99.6% | 100% | 99.2% | 100% |
 
 What this shows:
 
 - **Plain Qwen3.5 2B** calls almost all code vulnerable, including code that was already fixed, and rarely names the right CWE. On agent inputs it raised no false alarm, but it let 43% of real prompt-injection attacks through. (That agent test set held attacks only, so false alarms could not occur there.)
 - **Plain Qwen3.5 0.8B** called every code example it answered unsafe.
 - **Ember 0.8B, first fine-tune** (300 training examples, one pass, on a laptop CPU) learned the answer format: every reply was valid JSON, and it answered the 60 checks in 152 seconds against 697 seconds for the plain model (4.6 times faster). It did **not** become a better reviewer: that run called most code safe and caught only 3 of the 30 vulnerable examples. Neither 0.8B model named the right CWE.
+- **Ember Mini** (1,358 balanced training examples) beats its plain base model on the full 335-test set: code review 68% right against 49%, with 86% precision and the right CWE 21% of the time, and agent security 99.6% right against 69%. It still misses 56% of vulnerable code, and the agent score is optimistic because the test attacks come from the same game (Lakera Gandalf) as the training attacks. Details: [docs/EVALUATION.md](docs/EVALUATION.md#ember-mini-2026-12-21). Download it with `python -m ember.fetch_release --size mini` from the `llm` folder.
 
 ## Documentation
 
