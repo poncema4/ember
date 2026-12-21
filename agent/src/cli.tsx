@@ -9,13 +9,13 @@ import type { CodingAgent } from "./agent.js";
 import { describeToolCall, toolDefinitions, resolveWithinCwd } from "./tools.js";
 import type { ProviderName } from "./providers.js";
 import { presetForBaseURL } from "./presets.js";
-import { redactApiKeys, stripControl as clean } from "./sanitize.js";
+import { cleanReply, emptyAnswerNote, redactApiKeys, stripControl as clean } from "./sanitize.js";
 import { buildSecurityPrompt, normalizeCategory, parseVerdict, readReviewFile, type Verdict } from "./securityPrompts.js";
 import { glyph, productName, tagline, theme } from "./theme.js";
 import { displayWidth, fitPathStart, joinFit, padTo, wrapText, type Seg } from "./textLayout.js";
 import { Card, FlameBox, Line, Rich, Within, useColumns, useWidth } from "./ui.js";
 import { COMMAND_DOCS, GUIDE_FOOTER, HELP_FOOTER, HELP_GROUPS, commandDoc, unknownHelpMessage, type CommandDoc } from "./helpGuide.js";
-import { SPINNER_INTERVAL_MS, STAR_GAP, formatElapsed, nextVerb, spinnerFrames } from "./thinking.js";
+import { SPINNER_INTERVAL_MS, STAR_GAP, doneGlyph, formatElapsed, nextVerb, spinnerFrames } from "./thinking.js";
 import { defaultCweDir, lookupCwe, type CweNote } from "./cweNotes.js";
 import { parseMode, type Mode } from "./mode.js";
 import { isEmberSizeName } from "./device.js";
@@ -350,12 +350,6 @@ export function GuideDetail({ doc }: { doc: CommandDoc }) {
 
 /** The task's word and when it started; the status line counts from here. */
 export type Task = { word: string; started: number };
-
-/** The glyph on the finished line: the fullest spark of the animation. */
-const doneGlyph = () => {
-  const frames = spinnerFrames();
-  return frames.includes("✻") ? "✻" : "*";
-};
 
 /** The dim line a finished task leaves in the transcript: "✻ Pondering · done in 12s". */
 export function finishedLine(task: Task, end: number, stopped = false): string {
@@ -798,12 +792,17 @@ export function Repl({ agent, options, onExit, interactive = Boolean(process.std
         if (unverified.current?.model === agent.model) unverified.current = null; // the provider took it
         const verdict = security ? parseVerdict(result.text) : null;
         if (verdict) lastResult.current = { kind: "verdict", title, verdict };
+        // What is shown: never <think> tags or a line repeated over and over (providers already drop
+        // them; this also covers any other agent). Nothing left gives a short dim note instead.
+        const answer = cleanReply(result.text);
         // A follow-up question ("why?", "how do I fix it?") should know what was just checked.
-        if (security && result.text) agent.remember?.(prompt, result.text);
+        if (security && answer) agent.remember?.(prompt, answer);
         push(
           verdict
             ? { role: "verdict", text: result.text, verdict }
-            : { role: "assistant", text: result.text || "(empty response)" },
+            : answer
+              ? { role: "assistant", text: answer }
+              : { role: "note", text: emptyAnswerNote(isEmberSizeName(agent.model ?? options.model)) },
         );
       } catch (error) {
         end();
@@ -833,7 +832,7 @@ export function Repl({ agent, options, onExit, interactive = Boolean(process.std
         }
       }
     },
-    [agent, askConfirm, beginTask, endTask, push, say, sayError],
+    [agent, askConfirm, beginTask, endTask, options.model, push, say, sayError],
   );
 
   // Resolve a typed path; anything outside the workspace needs a yes first, and the question comes

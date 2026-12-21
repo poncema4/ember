@@ -19,7 +19,7 @@ import { curatedModels, isChatModel, listModelsFor, listProviderModels, orderMod
 import { choiceById } from "../src/presets.ts";
 import { apiKeyValues, redactApiKeys } from "../src/sanitize.ts";
 import { keySource, providerReason, restrictToCurrentUser, validateApiKey, writeEnvUpdates } from "../src/setupLogic.ts";
-import { ASCII_FRAMES, STAR_FRAMES, THINKING_VERBS, formatElapsed, nextVerb, spinnerFrames } from "../src/thinking.ts";
+import { ASCII_FRAMES, STAR_FRAMES, THINKING_VERBS, doneGlyph, formatElapsed, nextVerb, spinnerFrames } from "../src/thinking.ts";
 import { executeTool } from "../src/tools.ts";
 import { redactError } from "../src/agent.ts";
 import { displayWidth } from "../src/textLayout.ts";
@@ -230,9 +230,32 @@ test("spinner frames are single-width, not emoji; the old Windows console gets A
   }
   assert.ok(!STAR_FRAMES.includes("✳"), "U+2733 can draw as an emoji");
   assert.ok(ASCII_FRAMES.every((f) => /^[\x20-\x7e·]$/.test(f)));
-  assert.equal(spinnerFrames({}, "win32"), ASCII_FRAMES);
-  assert.equal(spinnerFrames({ WT_SESSION: "x" }, "win32"), STAR_FRAMES);
-  assert.equal(spinnerFrames({}, "linux"), STAR_FRAMES);
+  // Windows 10 / Windows 11 21H2 classic console with no terminal variables: ASCII.
+  assert.equal(spinnerFrames({}, "win32", "10.0.19045"), ASCII_FRAMES);
+  assert.equal(spinnerFrames({}, "win32", "10.0.22000"), ASCII_FRAMES);
+  assert.equal(spinnerFrames({ WT_SESSION: "x" }, "win32", "10.0.19045"), STAR_FRAMES);
+  assert.equal(spinnerFrames({ TERM_PROGRAM: "vscode" }, "win32", "10.0.19045"), STAR_FRAMES);
+  assert.equal(spinnerFrames({ TERM: "xterm-256color" }, "win32", "10.0.19045"), STAR_FRAMES);
+});
+
+test("spinner: double-click on Windows 11 22H2+ (no WT_SESSION/TERM) gets stars; macOS/Linux; overrides", () => {
+  // Marco's case: Windows Terminal as the default terminal sets none of the variables.
+  assert.equal(spinnerFrames({}, "win32", "10.0.22621"), STAR_FRAMES);
+  assert.equal(spinnerFrames({}, "win32", "10.0.26300"), STAR_FRAMES);
+  assert.equal(spinnerFrames({}, "win32", "garbage"), ASCII_FRAMES);
+  // macOS and Linux graphical terminals: stars; the bare Linux console and dumb terminals: ASCII.
+  assert.equal(spinnerFrames({ TERM: "xterm-256color" }, "darwin", "24.1.0"), STAR_FRAMES);
+  assert.equal(spinnerFrames({}, "linux", "6.8.0"), STAR_FRAMES);
+  assert.equal(spinnerFrames({ TERM: "linux" }, "linux", "6.8.0"), ASCII_FRAMES);
+  assert.equal(spinnerFrames({ TERM: "dumb" }, "darwin", "24.1.0"), ASCII_FRAMES);
+  // EMBER_SPINNER wins everywhere.
+  assert.equal(spinnerFrames({ EMBER_SPINNER: "stars", TERM: "linux" }, "linux", "6.8.0"), STAR_FRAMES);
+  assert.equal(spinnerFrames({ EMBER_SPINNER: "stars" }, "win32", "10.0.19045"), STAR_FRAMES);
+  assert.equal(spinnerFrames({ EMBER_SPINNER: "ASCII", WT_SESSION: "x" }, "win32", "10.0.26300"), ASCII_FRAMES);
+  // The finished line follows the same rule.
+  assert.equal(doneGlyph({}, "win32", "10.0.26300"), "✻");
+  assert.equal(doneGlyph({}, "win32", "10.0.19045"), "*");
+  assert.equal(doneGlyph({ TERM: "linux" }, "linux", "6.8.0"), "*");
 });
 
 test("ThinkingStatus: the spark animates, one word for the whole task, and it stops when unmounted", async () => {
@@ -355,7 +378,7 @@ test("/model opens the switch menu; picking a model switches it, keeps the conve
   assert.match(menu, /Switch model \(same provider: anthropic\)/);
   assert.match(menu, /claude-sonnet-5-5 · current, recommended/);
   assert.match(menu, new RegExp(CHANGE_PROVIDER.replace(/[()]/g, "\\$&")));
-  s.stdin.write("3");
+  s.stdin.write("3"); await sleep(60); s.stdin.write("\r");
   await sleep(250);
   const after = flat(s.screen());
   assert.equal(agent.model, "claude-opus-5-5");
@@ -367,7 +390,7 @@ test("/model opens the switch menu; picking a model switches it, keeps the conve
 
   // Change provider: the last entry (after "Type a model name…") reruns setup.
   const p = await session(100, fakeAgent(), ["/model"], { listModels, onExit: (r) => (exits = r) });
-  p.stdin.write("5");
+  p.stdin.write("5"); await sleep(60); p.stdin.write("\r");
   await sleep(200);
   assert.equal(exits, "setup");
   p.app.unmount();

@@ -232,3 +232,44 @@ test("openai provider: a response bigger than the cap is refused, not read into 
     ws.cleanup();
   }
 });
+
+test("openai provider: <think> text is never returned or kept in the chat; local chat gets repeat limits, checks do not", async () => {
+  const fake = await startFakeServer([
+    answer("<think>\n</think>\n<think></think>\n<think>\n\n</think>"),
+    answer("<think>the user asks 6*100</think>600"),
+    answer('{"verdict":"safe","findings":[]}'),
+  ]);
+  const ws = makeWorkspace();
+  try {
+    const p = new OpenAIProvider({ apiKey: "k", model: "ember-mini", cwd: ws.dir, baseURL: fake.baseURL });
+    assert.equal((await p.runTurn("what is 6 times 100")).text, "", "only empty think tags: nothing to show");
+    assert.equal((await p.runTurn("and again?")).text, "600");
+    const second = fake.requests[1].body;
+    assert.ok(!JSON.stringify(second.messages).includes("think>"), "no think tags in the history sent back");
+    assert.deepEqual(second.messages.at(-2), { role: "assistant", content: "(no answer)" });
+    // 127.0.0.1 is a server on this computer: chat turns carry the repeat guard and the mode's cap.
+    assert.equal(second.frequency_penalty, 0.3);
+    assert.equal(second.max_tokens, 2048);
+    await p.check("is this safe?");
+    assert.equal(fake.requests[2].body.frequency_penalty, undefined, "/check requests are unchanged");
+    assert.equal(fake.requests[2].body.max_tokens, 2048);
+  } finally {
+    await fake.close();
+    ws.cleanup();
+  }
+});
+
+test("openai provider: a hosted server gets no local repeat limits", () => {
+  const p = new OpenAIProvider({ apiKey: "k", model: "m", cwd: ".", baseURL: "https://api.openai.com/v1" });
+  assert.deepEqual(p.localChatLimits(), {});
+});
+
+test("local (Messages API) replies: <think> text blocks are cleaned before they are stored; nothing left keeps a placeholder", async () => {
+  const { cleanAnthropicContent, NO_ANSWER } = await import("../src/providers.ts");
+  const tool = { type: "tool_use", id: "t1", name: "list_files", input: {} };
+  assert.deepEqual(cleanAnthropicContent([{ type: "text", text: "<think></think>\n<think>\n</think>", citations: null }, tool]), [tool]);
+  assert.deepEqual(cleanAnthropicContent([{ type: "text", text: "<think>\n</think>", citations: null }]), [
+    { type: "text", text: NO_ANSWER, citations: null },
+  ]);
+  assert.equal(cleanAnthropicContent([{ type: "text", text: "<think>x</think>21", citations: null }])[0].text, "21");
+});

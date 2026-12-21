@@ -34,3 +34,20 @@ test("invisible bidi and zero-width characters are made visible, not hidden (sec
   assert.equal(stripControl("a​b﻿"), "a⟨U+200B⟩b⟨U+FEFF⟩");
   assert.equal(stripControl("plain café 日本"), "plain café 日本");
 });
+
+test("stripThinking drops <think> blocks (empty or not), an unclosed leading <think> and a stray </think>", async () => {
+  const { stripThinking, cleanReply, collapseRepeats, emptyAnswerNote } = await import("../src/sanitize.ts");
+  assert.equal(stripThinking("<think>\n</think>\n<think></think>\n<think>\n\n</think>"), "");
+  assert.equal(stripThinking("<think>6*100 is 600</think>\n\n600"), "600");
+  assert.equal(stripThinking("<THINK>a</THINK>b"), "b");
+  assert.equal(stripThinking("<think>still reasoning when the tokens ran out"), "");
+  assert.equal(stripThinking("answer first <think>then a stray block"), "answer first");
+  assert.equal(stripThinking("reasoning whose opening tag was in the template</think>\nthe answer"), "the answer");
+  assert.equal(stripThinking("no tags at all"), "no tags at all");
+  // Runaway repetition: a line repeated many times in a row is kept twice, with a count.
+  const loop = Array(40).fill("<think>").join("\n");
+  assert.equal(cleanReply(loop), "");
+  assert.equal(collapseRepeats("a\nb\nb\nb\nb\nc"), "a\nb\nb\n[... the same line 2 more times]\nc");
+  assert.equal(collapseRepeats("a\n\n\n\nb"), "a\n\nb");
+  assert.match(emptyAnswerNote(true), /^Ember gave no answer to that\. .*\/model \(for example qwen3\.5:2b\)/);
+});

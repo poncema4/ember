@@ -31,6 +31,59 @@ export function stripControl(text: string): string {
     .replace(INVISIBLE, (c) => `⟨U+${c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}⟩`);
 }
 
+// A model's hidden reasoning, when it leaks into the answer text as <think> ... </think> (small
+// Qwen-based models do this even with thinking off, sometimes as empty tag pairs, line after line).
+const THINK_BLOCK = /<think>[\s\S]*?<\/think>/gi;
+const UNCLOSED_THINK = /<think>[\s\S]*$/i;
+const THINK_TAG = /<\/?think>/gi;
+
+/**
+ * The reply without any <think> ... </think> block (empty or not), without an unclosed <think>
+ * and everything after it, and without a stray </think> (the reasoning before a lone closing tag,
+ * whose opening tag was in the prompt template, is dropped too). Trimmed.
+ */
+export function stripThinking(text: string): string {
+  if (!text) return "";
+  let out = text.replace(THINK_BLOCK, "");
+  const lastClose = out.search(/<\/think>(?![\s\S]*<\/think>)/i);
+  if (lastClose !== -1 && !/<think>/i.test(out.slice(0, lastClose))) out = out.slice(lastClose + "</think>".length);
+  out = out.replace(UNCLOSED_THINK, "").replace(THINK_TAG, "");
+  return out.trim();
+}
+
+/**
+ * Guard against a runaway reply: a line repeated over and over in a row is kept once, with a note
+ * saying how many copies were dropped, and long runs of blank lines become one blank line.
+ */
+export function collapseRepeats(text: string, keep = 2): string {
+  const lines = text.split(/\r?\n/);
+  const out: string[] = [];
+  let i = 0;
+  while (i < lines.length) {
+    let j = i + 1;
+    while (j < lines.length && lines[j] === lines[i]) j += 1;
+    const run = j - i;
+    const line = lines[i]!;
+    if (line.trim() === "") out.push("");
+    else if (run > keep) out.push(...Array(keep).fill(line), `[... the same line ${run - keep} more times]`);
+    else out.push(...Array(run).fill(line));
+    i = j;
+  }
+  return out.join("\n").replace(/\n{3,}/g, "\n\n");
+}
+
+/** What is stored and shown of a model's reply: no <think> text, no runaway repetition. */
+export function cleanReply(text: string): string {
+  return collapseRepeats(stripThinking(text ?? "")).trim();
+}
+
+/** Said instead of an empty answer box when nothing is left of a reply. */
+export function emptyAnswerNote(emberSize: boolean): string {
+  return emberSize
+    ? "Ember gave no answer to that. Ember sizes are trained for security checks; for general questions switch with /model (for example qwen3.5:2b)."
+    : "The model gave no answer to that. Try asking again in other words, or switch model with /model.";
+}
+
 /**
  * The API keys Ember knows about: the value of every *_API_KEY variable in the environment
  * (agent/.env is loaded into it at startup). Short values (under 8 characters) and the

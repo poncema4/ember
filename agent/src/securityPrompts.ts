@@ -4,6 +4,8 @@
 
 import { readFile, stat } from "node:fs/promises";
 
+import { stripThinking } from "./sanitize.js";
+
 export type SecurityJob = "agent" | "code";
 
 const INSTRUCTIONS: Record<SecurityJob, string> = {
@@ -76,6 +78,17 @@ export const MAX_REPLY_CHARS = 20_000;
 // Find the last top-level JSON object with a "verdict" in a model reply (string-aware),
 // mirroring llm/ember/findings.py so the REPL can show a clean verdict card.
 export function parseVerdict(fullReply: string): Verdict | null {
+  // The answer outside any leaked <think> block is read first (a draft verdict inside the reasoning
+  // is not the answer); only when that holds none is the whole reply read, as before.
+  const answer = stripThinking(fullReply);
+  if (answer !== fullReply.trim()) {
+    const found = parseVerdictText(answer);
+    if (found) return found;
+  }
+  return parseVerdictText(fullReply);
+}
+
+function parseVerdictText(fullReply: string): Verdict | null {
   const reply = fullReply.slice(0, MAX_REPLY_CHARS);
   const found = scanVerdict(reply);
   if (found) return found;
