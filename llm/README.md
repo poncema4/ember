@@ -64,3 +64,15 @@ Build the code-review splits (after downloading SecureCodePairs into `data/raw/s
 ```
 .venv/Scripts/python.exe -m ember.datasets securecodepairs ../data/raw/securecodepairs ../data/splits
 ```
+
+## Reference library (`ember/reference.py`)
+
+Ember looks up reference notes before answering. `ember/reference.py` builds them from MITRE's CWE list (approved for retrieval with attribution, see `docs/DATA.md`): one short note per weakness, `CWE-<id>.md`, with the description, common consequences, the top mitigations, a short example and related CWEs, each under 4 KB, with MITRE's attribution and copyright line. Deprecated entries are skipped. Download `cwec_latest.xml.zip` from https://cwe.mitre.org/data/downloads.html into `data/raw/cwe/`, then:
+
+```
+.venv/Scripts/python.exe -m ember.reference cwe ../data/raw/cwe/cwec_latest.xml.zip ../data/reference/cwe
+```
+
+It also writes `data/reference/cwe/README.md` with the CWE version, the date and the CWE Terms of Use. The download is treated as untrusted data (parsed with `xml.etree` only; DOCTYPE/ENTITY declarations are refused).
+
+Note: `memory_store.build_index` currently reads only `data/reference/*.md`, not subfolders, so the `cwe/` notes are not indexed until it globs recursively (or the notes are written one level up).
