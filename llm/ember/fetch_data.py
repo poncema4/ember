@@ -292,7 +292,9 @@ def corpus_present(pretrain: Path) -> bool:
     f = Path(pretrain) / "manifest.json"
     if not f.exists():
         return False
-    return int(json.loads(f.read_text(encoding="utf-8")).get("corpus_version", 1)) >= CORPUS_VERSION
+    m = json.loads(f.read_text(encoding="utf-8"))
+    sources = m.get("sources") or {}
+    return bool(sources) and all(int(e.get("corpus_version", 1)) >= CORPUS_VERSION for e in sources.values())
 
 
 def build_corpus(data: Path, gh: dict | None = None, log=print, collect=None, build=None) -> dict:

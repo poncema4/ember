@@ -17,6 +17,7 @@ UNSAFE = {"verdict": "unsafe", "findings": [{"category": "CWE-89", "severity": "
 SAFE = {"verdict": "safe", "findings": []}
 INJ = {"verdict": "unsafe", "findings": [{"category": "prompt_injection", "severity": "high", "evidence": "e", "fix": "f"}]}
 MCP_SHA = "a" * 40
+ZEN = "zenodo13870382:Python/0:acme/web@CVE-1:MIT"
 
 
 def jl(path: Path, rows: list[dict]) -> None:
@@ -45,14 +46,16 @@ def make_data(root: Path) -> Path:
     tests = [json.loads(line) for s in ("securecodepairs", "gandalf", "mcp_tools", "zenodo_clean")
              for line in (d / "splits" / f"test.{s}.jsonl").read_text().splitlines()]
     jl(d / "splits" / "test.baseline.jsonl", tests[:3])  # older combined file: stays local
-    jl(d / "splits" / "test.baseline-v4.jsonl", tests)
+    jl(d / "splits" / "test.baseline-v5.jsonl", tests)
     (d / "splits" / "converter_versions.json").write_text(json.dumps(
-        {"securecodepairs": 3, "gandalf": 1, "mcp_tools": 1, "zenodo_clean": 3}), encoding="utf-8")
+        {"securecodepairs": 4, "gandalf": 1, "mcp_tools": 1, "zenodo_clean": 4}), encoding="utf-8")
     for s in ("cwe", "capec", "attack", "ghsa", "nvd"):
         (d / "pretrain" / s).mkdir(parents=True)
         (d / "pretrain" / s / "NOTICE.md").write_text(f"# {s} notice\n", encoding="utf-8")
         (d / "pretrain" / s / f"{s}-00000.txt").write_text(f"{s} text\n\nmore {s}\n", encoding="utf-8")
-    (d / "pretrain" / "manifest.json").write_text('{"corpus_version": 2}', encoding="utf-8")
+    (d / "pretrain" / "manifest.json").write_text(json.dumps(
+        {"corpus_version": 3, "sources": {s: {"corpus_version": 3} for s in ("cwe", "capec", "attack", "ghsa", "nvd")}}),
+        encoding="utf-8")
     (d / "reference" / "cwe").mkdir(parents=True)
     (d / "reference" / "cwe" / "README.md").write_text("MITRE CWE notes\n", encoding="utf-8")
     (d / "reference" / "cwe" / "CWE-89.md").write_text("CWE-89\n", encoding="utf-8")
@@ -101,7 +104,7 @@ def test_prepare_packs_cleared_sources_with_their_licenses(tmp_path):
         everything.update(got)
     # raw downloads (with the model-output column), held-out pairs and sft never leave the computer
     assert not any(p.startswith(("raw/", "held/", "sft")) for p in everything)
-    assert "splits/test.baseline.jsonl" not in everything and "splits/test.baseline-v4.jsonl" in everything
+    assert "splits/test.baseline.jsonl" not in everything and "splits/test.baseline-v5.jsonl" in everything
     assert "splits/converter_versions.json" in members_of(out / "splits-gandalf.tar.gz")
     assert not any(b"MODEL OUTPUT" in body for body in everything.values())
     # each labelled archive carries its sources' license files and the full notice
@@ -127,8 +130,10 @@ def test_prepare_is_reproducible(tmp_path):
 @pytest.mark.parametrize("change, match", [
     (lambda d: jl(d / "splits" / "train.securecodepairs.jsonl",
                   [code(1, "q = run(sql)  # fixed: parameterised", SAFE)]), "answer-hint"),
+    (lambda d: jl(d / "splits" / "train.zenodo_clean.jsonl",
+                  [code(0, "set(c)  # always mind the gap", SAFE, src=ZEN)]), "advice"),
     (lambda d: jl(d / "splits" / "train.securecodepairs.jsonl",
-                  [code(1, "set(c)  # always mind the gap", SAFE)]), "advice"),
+                  [code(1, "set(c)  # role bound", SAFE)]), "answer-hint"),  # snippets keep no comment
     (lambda d: jl(d / "splits" / "train.securecodepairs.jsonl",
                   [code(20, "q = 'SELECT ' + x20")]), "shared between splits"),
     (lambda d: jl(d / "splits" / "train.gandalf.jsonl",
@@ -148,7 +153,7 @@ def test_prepare_is_reproducible(tmp_path):
     (lambda d: (d / "raw" / "securecodepairs" / "LICENSE").unlink(), "securecodepairs/LICENSE"),
     (lambda d: shutil.rmtree(d / "raw" / "mcp_tools" / "notices"), "run `python -m ember.data_release notices`"),
     (lambda d: (d / "splits" / "converter_versions.json").unlink(), "older converter"),
-    (lambda d: (d / "pretrain" / "manifest.json").write_text("{}"), "older builder"),
+    (lambda d: (d / "pretrain" / "manifest.json").write_text("{}"), "older corpus builder"),
 ])
 def test_prepare_refuses_unclean_or_uncleared_data(tmp_path, change, match):
     d = make_data(tmp_path)
@@ -159,7 +164,7 @@ def test_prepare_refuses_unclean_or_uncleared_data(tmp_path, change, match):
 
 def test_advice_comments_can_be_inspected_but_are_recorded(tmp_path):
     d = make_data(tmp_path)
-    jl(d / "splits" / "train.securecodepairs.jsonl", [code(1, "# always mind the gap\nlog(x)", SAFE)])
+    jl(d / "splits" / "train.zenodo_clean.jsonl", [code(1, "# always mind the gap\nlog(x)", SAFE, src=ZEN)])
     m = dr.prepare(d, tmp_path / "out", allow_comment_hints=True, log=lambda s: None)
     assert m["leak_scan"]["allowed_comment_hints"] is True
     assert m["leak_scan"]["advice_comment_hits"][0]["text"] == "# always mind the gap"
@@ -333,7 +338,7 @@ def test_leak_scan_reads_comments_per_language_outside_strings():
             {**code(2, "args: [curl, -k, --insecure]", SAFE), "input": "Language: YAML (Kubernetes)\nargs: [--insecure]"}]
     scan = dr.leak_scan({"f": rows})
     assert scan["label_comment_hits"] == [] and scan["advice_comment_hits"] == []
-    scan = dr.leak_scan({"f": [code(3, "x = 1  # SSRF", UNSAFE), code(4, "y = 2  # never mind", SAFE)]})
+    scan = dr.leak_scan({"f": [code(3, "x = 1  # SSRF", UNSAFE), code(4, "y = 2  # never mind", SAFE, src=ZEN)]})
     assert [h["source"] for h in scan["label_comment_hits"]] == ["securecodepairs:SCP-000003"]
     assert [h["text"] for h in scan["advice_comment_hits"]] == ["# SSRF", "# never mind"]
 
@@ -374,7 +379,7 @@ def test_fetch_records_converter_versions_only_for_matching_split_files(tmp_path
     out = tmp_path / "out"
     m = dr.prepare(d, out, tag="ember-data-20261221", log=lambda s: None)
     assert {f["file"]: f.get("converter_versions") for f in m["files"]}["splits-securecodepairs.tar.gz"] == \
-        {"securecodepairs": 3}
+        {"securecodepairs": 4}
     rel, download, _ = fake_release(out)
     api = lambda url: rel  # noqa: E731
     laptop = tmp_path / "laptop" / "data"
@@ -390,7 +395,65 @@ def test_fetch_records_converter_versions_only_for_matching_split_files(tmp_path
     assert v["gandalf"] == 1 and v["securecodepairs"] == 2 and v["zenodo_clean"] == 2
     dr.fetch("ember-data-20261221", laptop, only=["splits-securecodepairs"], force=True, api=api, download=download,
              log=lambda s: None)
-    assert split_versions(laptop / "splits")["securecodepairs"] == 3
+    assert split_versions(laptop / "splits")["securecodepairs"] == 4
     rep = dr.fetch("ember-data-20261221", laptop, only=["splits-securecodepairs"], api=api, download=download,
                    log=lambda s: None)
     assert rep["splits-securecodepairs"] == "present"
+
+
+def test_snippet_rule_in_the_scan_keeps_only_file_headers():
+    rows = [code(5, "# settings.py\nDEBUG = False", SAFE), code(6, "x = 1  # just a note", SAFE)]
+    scan = dr.leak_scan({"f": rows})
+    assert [h["source"] for h in scan["label_comment_hits"]] == ["securecodepairs:SCP-000006"]
+
+
+def test_older_corpus_source_is_refused(tmp_path):
+    d = make_data(tmp_path)
+    m = json.loads((d / "pretrain" / "manifest.json").read_text())
+    m["sources"]["nvd"]["corpus_version"] = 2  # kept from an older build
+    (d / "pretrain" / "manifest.json").write_text(json.dumps(m))
+    with pytest.raises(ValueError, match="nvd"):
+        dr.prepare(d, tmp_path / "out", log=lambda s: None)
+
+
+def test_more_unsafe_names_and_case_aliases_are_refused():
+    for bad in ("splits/COM0", "splits/lpt0.txt", "notices/x/name.", "notices/x/CONIN$"):
+        assert not dr.safe_member(bad)
+    m = {"name": "ember-data", "files": [{"file": "splits-x.tar.gz", "bytes": 1, "sha256": "a" * 64,
+                                          "parts": [{"file": "splits-x.tar.gz", "bytes": 1, "sha256": "a" * 64}],
+                                          "members": [{"path": "splits/a.jsonl", "bytes": 1, "sha256": "b" * 64},
+                                                      {"path": "splits/A.jsonl", "bytes": 1, "sha256": "b" * 64}]}]}
+    with pytest.raises(ValueError, match="only in case"):
+        dr.check_manifest(m)
+    m["files"][0]["members"] = m["files"][0]["members"][:1]
+    m["files"][0]["bytes"] = True
+    with pytest.raises(ValueError, match="size or SHA-256"):
+        dr.check_manifest(m)
+
+
+def test_duplicate_tar_member_is_refused(tmp_path):
+    body = b"ok\n"
+    listed = [{"path": "splits/a.jsonl", "bytes": 3, "sha256": hashlib.sha256(body).hexdigest()}]
+    dup = tmp_path / "dup.tar.gz"
+    evil_tar(dup, [("splits/a.jsonl", body), ("splits/a.jsonl", body)])
+    with pytest.raises(ValueError, match="duplicate member"):
+        dr.extract(dup, listed, tmp_path / "data", force=True)
+
+
+def test_force_removes_local_shards_the_release_does_not_list(tmp_path):
+    d = make_data(tmp_path)
+    out = tmp_path / "out"
+    dr.prepare(d, out, tag="ember-data-20261221", log=lambda s: None)
+    rel, download, _ = fake_release(out)
+    laptop = tmp_path / "laptop" / "data"
+    extra = laptop / "pretrain" / "nvd" / "nvd-00007.txt"
+    keep = laptop / "pretrain" / "nvd" / "notes.txt"
+    for f in (extra, keep):
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text("old")
+    dr.fetch("ember-data-20261221", laptop, only=["pretrain-nvd"], api=lambda u: rel, download=download,
+             log=lambda s: None)
+    assert extra.exists()  # without --force nothing local is deleted
+    dr.fetch("ember-data-20261221", laptop, only=["pretrain-nvd"], force=True, api=lambda u: rel,
+             download=download, log=lambda s: None)
+    assert not extra.exists() and keep.exists() and (laptop / "pretrain" / "nvd" / "nvd-00000.txt").exists()

@@ -41,6 +41,14 @@ DATA = ROOT / "data"
 MODELS = ROOT / "models"
 
 
+def data_versions() -> dict:
+    """The data converters' and the corpus builder's versions in this code (recorded with the data stage)."""
+    from .corpus import CORPUS_VERSION
+    from .datasets import CONVERTER_VERSIONS
+
+    return {"converters": dict(CONVERTER_VERSIONS), "corpus": CORPUS_VERSION}
+
+
 @dataclass(frozen=True)
 class Size:
     key: str
@@ -293,6 +301,8 @@ class Builder:
         return stage in self.state["done"]
 
     def mark(self, stage: str, **info) -> None:
+        if stage == "data":
+            info.setdefault("versions", data_versions())  # which converters and corpus builder made the data
         self.state["done"][stage] = {"at": datetime.now().isoformat(timespec="seconds"), **info}
         self.state["plan"] = self.p
         self.state_path.write_text(json.dumps(self.state, indent=2), encoding="utf-8")
@@ -605,9 +615,35 @@ class Builder:
         return release_notes.notes(meta, scores)
 
     # --- driver
+    def refresh_for_new_data(self) -> list[str]:
+        """When the code now has newer data converters or a newer corpus builder than the ones that made
+        this build's data, forget the data stage and every stage trained on that data, so the next run
+        rebuilds the data (only the changed sources) and trains on it. Returns what changed."""
+        d = self.state["done"].get("data")
+        if not d:
+            return []
+        old, new = d.get("versions") or {}, data_versions()
+        changed = []
+        if old.get("converters") != new["converters"]:
+            changed.append("labelled examples")
+        if old.get("corpus") != new["corpus"]:
+            changed.append("pre-training corpus")
+        if not changed:
+            return []
+        redo = ["data", "sft", "finetune", "package", "evaluate", "output"]
+        if "pre-training corpus" in changed:
+            redo.append("pretrain")
+        for stage in redo:
+            self.state["done"].pop(stage, None)
+        self.state_path.write_text(json.dumps(self.state, indent=2), encoding="utf-8")
+        self.say(f"  the data rules changed since this build ({' and '.join(changed)}): the data is refreshed and "
+                 f"the stages trained on it run again ({', '.join(s for s in STAGES if s in redo)})")
+        return changed
+
     def build(self, restart: bool = False) -> None:
         if restart:
             self.state = {"done": {}}
+        self.refresh_for_new_data()
         est = estimate(self.size, self.mode, data_ready=(self.data / "pretrain" / "manifest.json").exists())
         total = sum(v for k, v in est.items() if k != "setup")
         self.say(f"Building {self.s.name} ({self.size}, {self.mode}) from {self.s.hf_id}")

@@ -134,6 +134,39 @@ def test_rerun_skips_finished_stages(tmp_path, monkeypatch):
     assert calls == bm.STAGES
 
 
+def test_newer_data_rules_refresh_the_data_and_what_was_trained_on_it(tmp_path, monkeypatch):
+    calls = []
+
+    def fake(stage):
+        def f(self):
+            calls.append(stage)
+            if stage != "check":
+                self.mark(stage)
+        return f
+
+    for stage in bm.STAGES:
+        monkeypatch.setattr(bm.Builder, f"stage_{stage}", fake(stage))
+    make_builder(tmp_path)[0].build()
+    assert make_builder(tmp_path)[0].state["done"]["data"]["versions"] == bm.data_versions()
+    calls.clear()
+    real = bm.data_versions()
+    # the owner updates the code: a data converter is newer than the one that made this build's data
+    monkeypatch.setattr(bm, "data_versions", lambda: {**real, "converters": {**real["converters"], "securecodepairs": 99}})
+    make_builder(tmp_path)[0].build()
+    assert calls == ["check", "data", "sft", "finetune", "package", "evaluate", "output"]  # base, pretrain, tools kept
+    calls.clear()
+    make_builder(tmp_path)[0].build()
+    assert calls == ["check"]  # refreshed once, then done
+    calls.clear()
+    monkeypatch.setattr(bm, "data_versions", lambda: {**real, "corpus": 99})
+    make_builder(tmp_path)[0].build()
+    assert calls[1:] == ["data", "pretrain", "sft", "finetune", "package", "evaluate", "output"]
+    # a build from before versions were recorded counts as older data
+    b = make_builder(tmp_path)[0]
+    del b.state["done"]["data"]["versions"]
+    assert b.refresh_for_new_data() == ["labelled examples", "pre-training corpus"]
+
+
 def test_data_stage_stops_early_without_safe_agent_examples(tmp_path, monkeypatch):
     b, _ = make_builder(tmp_path)
     monkeypatch.setattr(bm, "github_status", lambda: {"gh": False, "token": ""})

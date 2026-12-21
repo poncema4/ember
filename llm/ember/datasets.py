@@ -14,12 +14,14 @@ import re
 import sys
 from pathlib import Path
 
-from .comments import scan, strip_hint_comments
+from .comments import scan, strip_comments_except_headers, strip_hint_comments
 from .comments import is_hint as _is_hint
 from .findings import normalize_category
 
-# Comments that give the answer away ("// Vulnerable", "# Secure: uses params", "// Never log secrets",
-# "// SSRF") are removed from every code input by strip_label_comments (rules in ember/comments.py).
+# Comments are removed from code inputs because they give the answer away ("// Vulnerable",
+# "// Never log secrets", "// SSRF"). SecureCodePairs snippets are hand-written examples: every comment
+# except a bare file-name header ("# settings.py") goes. Zenodo functions are real code: only comments
+# matching the hint vocabulary go. Rules and checks in ember/comments.py.
 SEVERITY = {"critical": "high", "high": "high", "medium": "medium", "moderate": "medium", "low": "low"}
 
 # Bump a source's number whenever its converter changes what it writes. data/splits/converter_versions.json
@@ -29,7 +31,9 @@ SEVERITY = {"critical": "high", "high": "high", "medium": "medium", "moderate": 
 # 3 (2026-12-21): comments are found per language outside string literals (ember/comments.py), the hint
 #   vocabulary names vulnerability classes too (SSRF, timing, pinning, ...), and a whole-line comment
 #   in an escaped row takes its literal line break with it.
-CONVERTER_VERSIONS = {"securecodepairs": 3, "gandalf": 1, "mcp_tools": 1, "zenodo_clean": 3}
+# 4 (2026-12-21): SecureCodePairs inputs lose every comment except file-name headers; the scanner reads
+#   regex literals, raw/verbatim strings, heredocs and Ruby %-literals, and every removed span is checked.
+CONVERTER_VERSIONS = {"securecodepairs": 4, "gandalf": 1, "mcp_tools": 1, "zenodo_clean": 4}
 
 
 def strip_label_comments(code: str, language: str | None = None) -> str:
@@ -40,11 +44,18 @@ def strip_label_comments(code: str, language: str | None = None) -> str:
     return "\n".join(line.rstrip(" \t") for line in out.split("\n")).strip("\n")
 
 
+def strip_snippet_comments(code: str, language: str | None = None) -> str:
+    """Hand-written example snippets: every comment except bare file-name headers is removed
+    (ember/comments.py); the code itself is unchanged (ValueError otherwise)."""
+    out = strip_comments_except_headers(code, language)
+    return "\n".join(line.rstrip(" \t") for line in out.split("\n")).strip("\n")
+
+
 def _code_input(row: dict, code: str) -> str:
     lang = row.get("language") or ""
     fw = row.get("framework") or ""
     header = f"Language: {lang}" + (f" ({fw})" if fw else "")
-    return f"{header}\n{strip_label_comments(code, lang)}"
+    return f"{header}\n{strip_snippet_comments(code, lang)}"
 
 
 def securecodepairs_rows(row: dict) -> list[dict]:

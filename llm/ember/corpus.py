@@ -403,16 +403,51 @@ def clean_doc(text: str, markup: bool = False) -> str:
     return "\n".join(lines)
 
 
-# Advisories sometimes name their reporters by email address. Every address is replaced with
-# <email> when the corpus is built, so the published text holds no personal email addresses.
-EMAIL = re.compile(r"(?<![\w.%+-])\w[\w.%+-]*@[\w-]+(?:\.[\w-]+)*\.[A-Za-z]{2,}\b")
-# Bump when what build() writes changes; fetch_data.corpus_present() treats an older corpus as missing.
+# Advisories sometimes name their reporters by email address, also URL-encoded (lore.kernel.org
+# links: name%40host) or spelled out ("name at host dot com", "name [at] host [dot] com"). Every such
+# address is replaced with <email> when the corpus is built. Kept as they are: SSH remotes
+# (git@github.com:org/repo) and the reserved example domains of RFC 2606 / RFC 6761 (example.com,
+# example.org, example.net, *.example, *.test, *.invalid, *.localhost), which name no one.
+_DOMAIN = r"([\w-]+(?:\.[\w-]+)*\.[A-Za-z]{2,})\b"
+EMAIL = re.compile(r"(?<![\w.%+-])\w[\w.%+-]*@" + _DOMAIN + r"(?!:[\w~/])")
+EMAIL_URLENCODED = re.compile(r"(?<![\w.+-])[\w.+-]*\w%40" + _DOMAIN, re.I)
+_AT = r"(?:\s*[\[({<]\s*at\s*[\])}>]\s*|\s+at\s+)"
+_DOT = r"(?:\s*[\[({<]\s*dot\s*[\])}>]\s*|\s+dot\s+)"
+EMAIL_SPELLED = re.compile(r"(?<![\w.+-])[\w.+-]+" + _AT + r"((?:[\w-]+" + _DOT + r")+[A-Za-z]{2,})\b", re.I)
+# "name(at)host.com", "name [at] host.com": a bracketed "at" before an ordinary dotted domain
+EMAIL_BRACKET_AT = re.compile(r"(?<![\w.+-])[\w.+-]+\s*[\[({<]\s*at\s*[\])}>]\s*" + _DOMAIN, re.I)
+SPELLED_TLDS = {"com", "org", "net", "io", "dev", "me", "edu", "gov", "co", "uk", "de", "fr", "jp", "cn", "ru",
+                "info", "biz", "ai", "app", "us", "ca", "au", "nl", "ch", "se", "no", "in", "br", "es", "it", "pl"}
+EXAMPLE_DOMAIN = re.compile(r"(?:^|\.)(?:example\.(?:com|org|net)|[\w-]+\.(?:example|test|invalid|localhost)|"
+                            r"example|test|invalid|localhost)$", re.I)
+# Bump when what build() writes changes; each source records the version it was built with, and
+# fetch_data.corpus_present() treats a source from an older builder as missing.
 # 2 (2026-12-21): email addresses replaced with <email>.
-CORPUS_VERSION = 2
+# 3 (2026-12-21): URL-encoded and spelled-out addresses too; SSH remotes and example domains kept.
+CORPUS_VERSION = 3
+# Sources whose text is written by reporters and maintainers (and so may name a person by address).
+# MITRE's CWE, CAPEC and ATT&CK text is hand-curated; its addresses are illustrations in examples
+# ("address@example.com could be translated to adres@przyklad.com") and stay as written.
+SCRUBBED = {"nvd", "ghsa"}
+
+
+def _keep_or_mask(m: re.Match) -> str:
+    domain = re.sub(r"\s*(?:[\[({<]\s*dot\s*[\])}>]|\s+dot\s+)\s*", ".", m.group(1), flags=re.I)
+    return m.group(0) if EXAMPLE_DOMAIN.search(domain) else "<email>"
+
+
+def _spelled(m: re.Match) -> str:
+    tld = re.split(r"\W+", m.group(1))[-1].lower()
+    if not re.search(r"[\[({<]", m.group(0)) and tld not in SPELLED_TLDS:
+        return m.group(0)  # "only at a dot position": words, not an address
+    return _keep_or_mask(m)
 
 
 def scrub_emails(text: str) -> str:
-    return EMAIL.sub("<email>", text)
+    text = EMAIL_URLENCODED.sub(_keep_or_mask, text)
+    text = EMAIL.sub(_keep_or_mask, text)
+    text = EMAIL_BRACKET_AT.sub(_keep_or_mask, text)
+    return EMAIL_SPELLED.sub(_spelled, text)
 
 
 def norm_key(text: str) -> bytes:
@@ -749,8 +784,9 @@ def build(raw: Path, out: Path, only: list[str] | None = None, max_shard_chars: 
         w = ShardWriter(out / key, key, src.notice, max_shard_chars)
         docs = chars = empty = dup = 0
         for doc, main in it:
-            text = scrub_emails(clean_doc(doc, markup=(key == "ghsa")))
-            main_clean = scrub_emails(clean_doc(main, markup=(key == "ghsa")))
+            text, main_clean = clean_doc(doc, markup=(key == "ghsa")), clean_doc(main, markup=(key == "ghsa"))
+            if key in SCRUBBED:  # advisories name reporters; MITRE's curated examples name no one
+                text, main_clean = scrub_emails(text), scrub_emails(main_clean)
             if len(text) < MIN_DOC_CHARS or len(main_clean) < MIN_MAIN_CHARS:
                 empty += 1
                 continue
@@ -771,7 +807,7 @@ def build(raw: Path, out: Path, only: list[str] | None = None, max_shard_chars: 
                         "license_read_at": src.license_read_at, "license_checked": "2026-12-20",
                         "notice": src.notice, "documents": docs, "characters": chars,
                         "rough_tokens": chars // 4, "dropped_near_empty": empty, "dropped_duplicates": dup,
-                        "shards": w.shards, "built": date.today().isoformat()}
+                        "shards": w.shards, "built": date.today().isoformat(), "corpus_version": CORPUS_VERSION}
         print(f"{key}: {docs} docs, {chars} chars (~{chars // 4} tokens), dropped {empty} near-empty, {dup} duplicates",
               flush=True)
     totals = {"documents": sum(e["documents"] for e in entries.values()),
@@ -779,8 +815,12 @@ def build(raw: Path, out: Path, only: list[str] | None = None, max_shard_chars: 
     totals["rough_tokens"] = totals["characters"] // 4
     manifest = {"description": "Ember continued pre-training corpus (plain security text). Each shard: one "
                                "document per blank-line-separated block; the first block is the license notice.",
-                "updated": date.today().isoformat(), "corpus_version": CORPUS_VERSION,
-                "emails": "every email address in document text is replaced with <email>",
+                "updated": date.today().isoformat(),
+                # the oldest builder any source was made with (a source without raw data keeps its old build)
+                "corpus_version": min((int(e.get("corpus_version", 1)) for e in entries.values()),
+                                      default=CORPUS_VERSION),
+                "emails": "email addresses in document text (also URL-encoded or spelled out) are replaced with "
+                          "<email>; SSH remotes and RFC 2606 example domains are kept",
                 "sources": entries, "totals": totals,
                 "not_included": NOT_INCLUDED}
     out.mkdir(parents=True, exist_ok=True)

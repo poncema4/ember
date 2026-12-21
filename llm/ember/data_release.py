@@ -42,14 +42,16 @@ RAW_HOSTS = {"raw.githubusercontent.com"}
 SAFE_FILE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 SAFE_PART = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]*$")
 # Windows device names: a file called CON, NUL or COM1 (with any extension) cannot be written safely
-WINDOWS_RESERVED = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
+WINDOWS_RESERVED = {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$", *(f"COM{i}" for i in range(10)),
+                    *(f"LPT{i}" for i in range(10)), *(f"COM{c}" for c in "\u00b9\u00b2\u00b3"),
+                    *(f"LPT{c}" for c in "\u00b9\u00b2\u00b3")}
 VERSIONS_MEMBER = "splits/converter_versions.json"
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
 
 
 def part_ok(part: str) -> bool:
     """One path component: plain characters, not '.' or '..', not a Windows device name."""
-    return bool(SAFE_PART.match(part or "")) and part not in (".", "..") \
+    return bool(SAFE_PART.match(part or "")) and part not in (".", "..") and not part.endswith((".", " ")) \
         and part.split(".")[0].upper() not in WINDOWS_RESERVED
 ALLOWED_TOP = {"splits", "pretrain", "reference", "notices"}
 VERIFIED = "2026-12-21"
@@ -219,7 +221,7 @@ SOURCES: dict[str, dict] = {
 LABELLED = ("securecodepairs", "gandalf", "mcp_tools", "zenodo_clean")
 # The combined held-out test file. The older test.baseline*.jsonl files stay on the computer that
 # scored with them; they hold test inputs from older converters, so they are not published.
-BASELINE = "test.baseline-v4.jsonl"
+BASELINE = "test.baseline-v5.jsonl"
 
 # (asset name, sources, member paths relative to data/ or a folder ending in "/")
 ASSETS: list[tuple[str, tuple[str, ...], list[str]]] = [
@@ -232,7 +234,8 @@ ASSETS: list[tuple[str, tuple[str, ...], list[str]]] = [
 ]
 
 def held_summary(data: Path) -> str:
-    """'508 Zenodo pairs from 15 repositories; 393 of them from semplon/genixcms', read from data/held."""
+    """A summary such as '509 Zenodo pairs from 15 repositories; 395 of them from semplon/genixcms',
+    counted from data/held/<split>.zenodo_vuln_fn.jsonl (one unsafe row per pair)."""
     from collections import Counter
 
     repos: Counter = Counter()
@@ -256,7 +259,7 @@ def not_included(data: Path) -> list[dict]:
                 "repositories without a permissive license, SecureCodePairs agent trajectories. Only processed, "
                 "checked files are published.",
          "rebuild": "python -m ember.fetch_data splits; python -m ember.fetch_data corpus"},
-        {"what": "data/splits/test.baseline.jsonl, test.baseline-v2.jsonl, test.baseline-v3.jsonl",
+        {"what": "data/splits/test.baseline.jsonl and test.baseline-v2/v3/v4.jsonl",
          "why": f"Older combined test files, kept for the history of earlier scores; they hold code inputs with "
                 f"comments that give the answer away or a stray line break. {BASELINE} replaces them.",
          "rebuild": "not needed"},
@@ -282,7 +285,7 @@ _ADVICE_WORDS = re.compile(
     r"\b(?:vulnerab\w*|insecure|unsafe|safe(?:ly|r)?|secure(?:ly)?|fixed|fix(?:es)?|patch(?:ed)?|bad|good|vuln\w*|"
     r"exploit\w*|sanitiz\w*|escap\w*|never|always|don'?t|avoid\w*|cwe-?\d+|timing|constant[- ]time|ssrf|csrf|"
     r"xss|sqli|xxe|rce|idor|inject\w*|leak\w*|pinn\w*|samesite|traversal|reject\w*|strict\w*|rotat\w*|\w+-only|"
-    r"whitelist\w*|allowlist\w*|throttl\w*|hard-?cod\w*|plaintext)\b", re.I)
+    r"whitelist\w*|allowlist\w*|throttl\w*|hard-?cod\w*|plaintext|brute[- ]?forc\w*)\b", re.I)
 
 
 def code_of(row: dict) -> str:
@@ -298,7 +301,7 @@ def advice_comments(code: str, language: str | None = None) -> list[str]:
 
 def leak_scan(rows_by_file: dict[str, list[dict]]) -> dict:
     from .comments import language_of
-    from .datasets import strip_label_comments
+    from .datasets import strip_label_comments, strip_snippet_comments
 
     out = {"code_rows_scanned": 0, "label_comment_hits": [], "advice_comment_hits": []}
     seen = set()  # the combined test file repeats the test rows; report each hit once
@@ -308,8 +311,11 @@ def leak_scan(rows_by_file: dict[str, list[dict]]) -> dict:
                 continue
             out["code_rows_scanned"] += 1
             code, lang = code_of(r), language_of(r["input"])
+            # each source's own converter rule: snippets keep only file-name headers, real code only
+            # loses hinting comments
+            rule = strip_snippet_comments if r["source"].startswith("securecodepairs:") else strip_label_comments
             try:
-                left = strip_label_comments(code, lang) != code
+                left = rule(code, lang) != code
                 why = "the converter's rule would still remove a comment"
             except ValueError as e:
                 left, why = True, str(e)
@@ -601,9 +607,12 @@ def prepare(data: Path, out: Path, tag: str | None = None, part_bytes: int = PAR
     from .corpus import CORPUS_VERSION
 
     pm = data / "pretrain" / "manifest.json"
-    corpus_version = json.loads(pm.read_text(encoding="utf-8")).get("corpus_version", 1) if pm.exists() else 0
-    if corpus_version < CORPUS_VERSION:
-        raise ValueError(f"the pre-training corpus was built by an older builder (version {corpus_version}, now "
+    built = (json.loads(pm.read_text(encoding="utf-8")).get("sources") or {}) if pm.exists() else {}
+    old = {s: int(built.get(s, {}).get("corpus_version", 1)) if s in built else 0
+           for _, srcs, pats in ASSETS if any(x.startswith("pretrain/") for x in pats) for s in srcs}
+    old = {s: v for s, v in old.items() if v < CORPUS_VERSION}
+    if old:
+        raise ValueError(f"pre-training sources built by an older corpus builder or missing {old} (now "
                          f"{CORPUS_VERSION}: email addresses replaced); run `python -m ember.fetch_data corpus` first")
     versions = split_versions(data / "splits")
     notices = load_notices(data)
@@ -681,9 +690,13 @@ def safe_member(path: str) -> bool:
     return parts[0] in ALLOWED_TOP and len(parts) >= 2 and all(part_ok(p) for p in parts)
 
 
+def _is_int(x: object) -> bool:
+    return isinstance(x, int) and not isinstance(x, bool)
+
+
 def _sized(entry: object, what: str) -> None:
     """A manifest entry must carry a whole-number size and a SHA-256."""
-    if not isinstance(entry, dict) or not isinstance(entry.get("bytes"), int) or entry["bytes"] < 0 \
+    if not isinstance(entry, dict) or not _is_int(entry.get("bytes")) or entry["bytes"] < 0 \
             or not SHA256.match(str(entry.get("sha256", ""))):
         raise ValueError(f"manifest entry for {what} has no valid size or SHA-256")
 
@@ -692,11 +705,16 @@ def check_manifest(m: dict) -> None:
     if not isinstance(m, dict) or m.get("name") != NAME or not isinstance(m.get("files"), list) or not m["files"]:
         raise ValueError(f"not an Ember data manifest: {m.get('name') if isinstance(m, dict) else m!r}")
     seen: dict[str, str] = {}
+    folded: dict[str, str] = {}  # Windows and macOS file systems ignore case: A.jsonl and a.jsonl collide
+    archives: set[str] = set()
     for f in m["files"]:
         if not isinstance(f, dict) or not SAFE_FILE.match(str(f.get("file", ""))) or not f["file"].endswith(".tar.gz") \
                 or not part_ok(f["file"]):
             raise ValueError(f"unsafe archive name in manifest: {f.get('file') if isinstance(f, dict) else f!r}")
         _sized(f, f["file"])
+        if f["file"].casefold() in archives:
+            raise ValueError(f"{f['file']} is listed twice")
+        archives.add(f["file"].casefold())
         if not isinstance(f.get("parts"), list) or not f["parts"] or not isinstance(f.get("members"), list) \
                 or not f["members"]:
             raise ValueError(f"{f['file']}: no parts or no files listed")
@@ -712,8 +730,10 @@ def check_manifest(m: dict) -> None:
             _sized(mem, path)
             if seen.setdefault(path, mem["sha256"]) != mem["sha256"] and path != VERSIONS_MEMBER:
                 raise ValueError(f"{path} is listed twice with different contents")
+            if folded.setdefault(path.casefold(), path) != path:
+                raise ValueError(f"{path} and {folded[path.casefold()]} differ only in case")
         versions = f.get("converter_versions", {})
-        if not isinstance(versions, dict) or any(k not in LABELLED or not isinstance(v, int)
+        if not isinstance(versions, dict) or any(k not in LABELLED or not _is_int(v)
                                                  for k, v in versions.items()):
             raise ValueError(f"{f['file']}: bad converter_versions {versions!r}")
 
@@ -752,6 +772,28 @@ def _merge_versions(data: Path, versions: dict) -> None:
     f.write_text(json.dumps(merged, indent=1, sort_keys=True) + "\n", encoding="utf-8")
 
 
+SHARD = re.compile(r"^(?P<src>[a-z]+)-\d{5}\.txt$")
+
+
+def remove_unlisted_shards(data: Path, members: list[dict]) -> list[str]:
+    """For each data/pretrain/<source>/ folder this archive fills, delete shard files (<source>-NNNNN.txt)
+    the release does not list, so an older, longer build does not leave extra shards behind."""
+    listed = {m["path"] for m in members}
+    removed = []
+    for folder in sorted({"/".join(m["path"].split("/")[:2]) for m in members
+                          if m["path"].startswith("pretrain/") and m["path"].count("/") == 2}):
+        src = folder.split("/")[1]
+        d = Path(data) / folder
+        if not d.is_dir():
+            continue
+        for f in sorted(d.iterdir()):
+            m = SHARD.match(f.name)
+            if f.is_file() and m and m.group("src") == src and f"{folder}/{f.name}" not in listed:
+                f.unlink()
+                removed.append(f"{folder}/{f.name}")
+    return removed
+
+
 def extract(archive: Path, members: list[dict], data: Path, force: bool = False,
             versions: dict | None = None) -> dict:
     """Unpack only the listed regular files, each checked against its SHA-256, into data/.
@@ -770,7 +812,9 @@ def extract(archive: Path, members: list[dict], data: Path, force: bool = False,
                 continue
             if not ti.isreg():
                 raise ValueError(f"{archive.name}: {ti.name!r} is not a regular file")
-            if ti.name not in want or not safe_member(ti.name) or ti.name in seen:
+            if ti.name in seen:
+                raise ValueError(f"{archive.name}: duplicate member {ti.name!r}")
+            if ti.name not in want or not safe_member(ti.name):
                 raise ValueError(f"{archive.name}: {ti.name!r} is not listed in the manifest")
             mem = want[ti.name]
             dest = (data / ti.name).resolve()
@@ -857,6 +901,8 @@ def fetch(tag: str | None = None, data: Path | None = None, repo: str = REPO, on
             continue
         if _present(data, f["members"], f.get("converter_versions")):
             report[short] = "present"
+            if force and (gone := remove_unlisted_shards(data, f["members"])):
+                log(f"  {short}: removed {len(gone)} local shards the release does not list")
             continue
         for p in f["parts"]:
             get(p["file"], "sha256:" + p["sha256"])
@@ -866,6 +912,8 @@ def fetch(tag: str | None = None, data: Path | None = None, repo: str = REPO, on
         if r["versions"].startswith("not recorded"):
             log(f"  {short}: converter version {r['versions']}")
         report[short] = "installed" if not r["kept_local"] else f"installed; kept {len(r['kept_local'])} local files"
+        if force and (gone := remove_unlisted_shards(data, f["members"])):
+            log(f"  {short}: removed {len(gone)} local shards the release does not list")
         if r["kept_local"]:
             log(f"  {short}: kept your own copy of {len(r['kept_local'])} files that differ (use --force to replace)")
         if not keep:

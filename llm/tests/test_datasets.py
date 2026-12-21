@@ -171,3 +171,72 @@ def test_convert_gandalf_dedups_near_duplicates_across_splits(tmp_path):
     counts = convert_gandalf(raw, tmp_path / "out")
     assert counts == {"train": 1, "val": 0, "test": 1}
     assert len(load_examples(tmp_path / "out" / "test.gandalf.jsonl")) == 1
+
+
+# Round-2 review: code that a comment scanner could mistake for a comment, per language. None may change.
+SYNTH_KEEP = [
+    ("JavaScript", 'a.split(/"/); b = "x // safe y";\nreturn b;'),
+    ("JavaScript", "s.replace(/'/g, ''); u = 'http: // safe';"),
+    ("JavaScript", "const help = `\n# Secure setup\nrun it\n`;"),
+    ("TypeScript", 'const re = /["]/; const msg = "see // insecure docs";'),
+    ("C#", 'var p = @$"C:\\dir\\"; var s = "a // safe-mode";'),
+    ("C#", 'var p = $@"C:\\dir\\"; var s = "a // safe-mode";'),
+    ("Go", 'sep := `\\`\nfmt.Println("a // safe b")\nx := 1'),
+    ("Go", "r := '\"'\nfmt.Println(\"a // safe b\")"),
+    ("Kotlin", 'val p = """C:\\dir\\"""\nprintln("a // safe b")'),
+    ("Rust", 'let p = br"C:\\x\\"; let u = "a // safe";'),
+    ("Rust", 'let p = r"C:\\x\\"; let u = "a // safe";'),
+    ("Shell", "echo ${#safe_hosts[@]}\nexit 0"),
+    ("Bash", "n=${#tokens_unsafe[@]}; echo $n"),
+    ("Shell", "cmd --insecure-skip-tls-verify\nfoo -- safe args"),
+    ("Ruby", "msg = %q(it's); url = 'http://a/#safe'\nputs url"),
+    ("Ruby", "sql = <<~SQL\n  SELECT 1 # secure\nSQL\nputs sql"),
+    ("Python", 'doc = """\nusage: tool -- safe-mode args\n"""\nprint(doc)'),
+    ("Python", "x = f'{d[\"k\"]} # safe'\nprint(x)"),
+    ("PHP", "<?php $u = '#safe'; echo $u;"),
+    ("SQL", "SELECT 'it''s -- safe' FROM t"),
+    ("Java", "char c = '\"'; String s = \"a // safe b\";"),
+    ("Java", 'String t = """\n  # secure: props\n  k=v\n  """;\nint y = 2;'),
+    ("Swift", 'let s = #"raw "quote" // safe"#\nprint(s)'),
+    ("Perl", "my $n = $#safe_list;\nprint $n;"),
+    ("PHP", "<p>{# unclosed template text, safe to keep\n<?php echo 1;"),
+]
+
+
+@pytest.mark.parametrize("lang, code", SYNTH_KEEP)
+def test_round2_code_is_never_changed(lang, code):
+    from ember.comments import strip_comments_except_headers
+    assert strip_label_comments(code, lang) == code
+    assert strip_comments_except_headers(code, lang) == code
+
+
+def test_round2_real_comments_are_cut_at_the_right_place():
+    from ember.comments import strip_hint_comments
+    assert strip_hint_comments("<?php echo $x; // safe ?><b>bold</b>", "PHP") == "<?php echo $x;?><b>bold</b>"
+    assert strip_hint_comments("other: x  # safe default", "YAML") == "other: x"
+    assert strip_hint_comments('Write-Host "a" <# safe #> ; $x = 1', "PowerShell") == 'Write-Host "a" ; $x = 1'
+    assert strip_hint_comments("@user.update(params[:user])  // role bound safe", "Ruby") == \
+        "@user.update(params[:user])"
+
+
+def test_snippets_keep_only_file_name_headers():
+    from ember.datasets import strip_snippet_comments
+    code = "# settings.py\nDEBUG = False  # PHI in logs\n# one-way\nx = 1"
+    assert strip_snippet_comments(code, "Python") == "# settings.py\nDEBUG = False\n\nx = 1"
+    assert strip_snippet_comments("<!-- profile.html -->\n<p>{{ x }}</p> <!-- escaped -->", "PHP") == \
+        "<!-- profile.html -->\n<p>{{ x }}</p>"
+    assert strip_snippet_comments("// src/app.js\nlet a = 1; // reversible", "JavaScript") == \
+        "// src/app.js\nlet a = 1;"
+    assert strip_snippet_comments("# application.properties  # Vulnerable\nk=v", "Java") == \
+        "# application.properties\nk=v"
+
+
+def test_every_removed_span_is_checked_independently():
+    from ember import comments
+    with pytest.raises(ValueError, match="comment marker"):
+        comments.check_span("x = 1", 0, 5, "line", "Python")
+    with pytest.raises(ValueError, match="not closed"):
+        comments.check_span("/* open", 0, 7, "block", "C")
+    with pytest.raises(ValueError, match=r"\?>"):
+        comments.check_span("// a ?> b", 0, 9, "line", "PHP")
+    comments.check_span("// fine", 0, 7, "line", "C")
