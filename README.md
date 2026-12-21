@@ -83,7 +83,7 @@ Inside the agent:
 | Command | What it does |
 |---|---|
 | `/check <text>` | Agent security: checks a prompt, MCP tool description or tool output, and shows a SAFE / UNSAFE card with findings and fixes |
-| `/review <file>` | Secure code review of a file in the workspace, with CWE findings and fixes |
+| `/review <file>` | Secure code review of a file in the workspace, with CWE findings and fixes. If the MITRE CWE notes are built (`python -m ember.reference`, see `llm/README.md`), each CWE finding also shows MITRE's official name and recommended mitigation |
 | anything else | A normal conversation with tool use (read, search and edit files in the workspace) |
 
 Settings live in `agent/.env`, which the first-run setup writes for you (or copy `.env.example` and edit it by hand): `EMBER_MODEL` picks the local model (`qwen3.5:2b` today, `ember` once the fine-tuned model is packaged), and `EMBER_PROVIDER` switches to another provider (see below).

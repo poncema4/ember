@@ -8,6 +8,7 @@ import { toolDefinitions, resolveWithinCwd } from "./tools.js";
 import type { ProviderName } from "./providers.js";
 import { buildSecurityPrompt, parseVerdict, type Verdict } from "./securityPrompts.js";
 import { flame, glyph, productName, tagline, theme } from "./theme.js";
+import { lookupCwe } from "./cweNotes.js";
 
 type StartReplOptions = {
   provider: ProviderName;
@@ -28,6 +29,21 @@ const HELP = [
   "/exit            quit (or press Esc)",
 ].join("\n");
 
+// MITRE's own name and top mitigation for a CWE finding, when the reference notes are built locally.
+function CweReference({ id }: { id: string }) {
+  const note = lookupCwe(id);
+  if (!note) return null;
+  return (
+    <Box flexDirection="column">
+      <Text color={theme.ash}>
+        {"  "}MITRE {note.id}: {note.name}
+        {note.alsoKnownAs ? ` (${note.alsoKnownAs})` : ""}
+      </Text>
+      {note.mitigation ? <Text color={theme.ash}>  MITRE mitigation: {note.mitigation}</Text> : null}
+    </Box>
+  );
+}
+
 function VerdictCard({ verdict }: { verdict: Verdict }) {
   const unsafe = verdict.verdict === "unsafe";
   return (
@@ -47,6 +63,7 @@ function VerdictCard({ verdict }: { verdict: Verdict }) {
           </Text>
           {f.evidence ? <Text>  {f.evidence}</Text> : null}
           {f.fix ? <Text color={theme.safe}>  fix: {f.fix}</Text> : null}
+          <CweReference id={f.category} />
         </Box>
       ))}
     </Box>
