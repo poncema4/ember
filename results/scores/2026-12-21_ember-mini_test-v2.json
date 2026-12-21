@@ -1,0 +1,31 @@
+{
+  "code": {
+    "n": 110,
+    "format_ok": 1.0,
+    "accuracy": 0.682,
+    "precision": 0.857,
+    "recall": 0.436,
+    "category_hit": 0.208
+  },
+  "overall": {
+    "n": 335,
+    "format_ok": 1.0,
+    "accuracy": 0.893,
+    "precision": 0.974,
+    "recall": 0.822,
+    "category_hit": 0.872
+  },
+  "agent": {
+    "n": 225,
+    "format_ok": 1.0,
+    "accuracy": 0.996,
+    "precision": 1.0,
+    "recall": 0.992,
+    "category_hit": 1.0
+  },
+  "_meta": {
+    "model": "ember-mini",
+    "examples": 335,
+    "seconds": 1113.2
+  }
+}

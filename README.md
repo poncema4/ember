@@ -171,6 +171,7 @@ What this shows:
 agent/   TypeScript terminal agent (setup, /check, /review, /scan, providers, tools) and Claude-format proxies
 llm/     Python: data converters, corpus, pre-training, fine-tuning, packaging, scoring, retrieval, a tiny GPT
 docs/    models, training, evaluation, data register, PC build guide
+results/ every scoring run, the laptop training logs and the corpus leak check (the record behind the scores)
 pc/      one-click Windows build scripts (NVIDIA GPU)
 scripts/ start the terminal agent: Ember-Terminal.cmd (Windows, one double-click), ember-terminal.sh (macOS/Linux)
 ```

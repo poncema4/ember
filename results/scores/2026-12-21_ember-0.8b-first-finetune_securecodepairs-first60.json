@@ -1,0 +1,23 @@
+{
+  "code": {
+    "n": 60,
+    "format_ok": 1.0,
+    "accuracy": 0.533,
+    "precision": 0.75,
+    "recall": 0.1,
+    "category_hit": 0.0
+  },
+  "overall": {
+    "n": 60,
+    "format_ok": 1.0,
+    "accuracy": 0.533,
+    "precision": 0.75,
+    "recall": 0.1,
+    "category_hit": 0.0
+  },
+  "_meta": {
+    "model": "ember-0.8b-test",
+    "examples": 60,
+    "seconds": 151.6
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "code": {
+    "n": 60,
+    "format_ok": 0.917,
+    "accuracy": 0.483,
+    "precision": 0.527,
+    "recall": 0.967,
+    "category_hit": 0.0
+  },
+  "overall": {
+    "n": 60,
+    "format_ok": 0.917,
+    "accuracy": 0.483,
+    "precision": 0.527,
+    "recall": 0.967,
+    "category_hit": 0.0
+  },
+  "_meta": {
+    "model": "qwen3.5:0.8b",
+    "examples": 60,
+    "seconds": 696.9
+  }
+}
