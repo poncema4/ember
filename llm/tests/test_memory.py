@@ -55,3 +55,13 @@ def test_messages_include_notes_only_when_found():
     without = build_messages("q", [])
     assert "Reference notes" not in without[0]["content"]
     assert without[-1] == {"role": "user", "content": "q"}
+
+
+def test_index_reads_subfolders_and_skips_readme(tmp_path):
+    facts = tmp_path / "ref"
+    (facts / "cwe").mkdir(parents=True)
+    (facts / "cwe" / "CWE-89.md").write_text("# CWE-89: SQL injection\nUse parameterized queries.", encoding="utf-8")
+    (facts / "cwe" / "README.md").write_text("# License\nMITRE terms of use.", encoding="utf-8")
+    idx = tmp_path / "i.json"
+    assert build_index(fake_embed, facts, idx) == 1
+    assert load_index(idx)[0]["source"] == "cwe/CWE-89.md"
