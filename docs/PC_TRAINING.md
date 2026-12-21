@@ -168,6 +168,8 @@ Every stop prints a plain message saying what to do (a network problem says so; 
 | Message | What to do |
 |---|---|
 | No NVIDIA graphics card driver found | Install the NVIDIA driver, restart, run again |
+| 4-bit training does not work on this GPU setup | Shown in the first minute of a Max build (and any 4-bit build), before the large download, when bitsandbytes cannot run a 4-bit layer on the GPU. Update the NVIDIA driver, restart and run again |
+| Pre-training is much slower than the estimate (Pro) | Pro uses most of the 16 GB of GPU memory; when it overflows, Windows moves part of it to system memory and training slows down instead of crashing. Close games, browsers with many tabs and other GPU-heavy apps, then run again (finished stages are kept) |
 | PyTorch cannot see the GPU | Update the NVIDIA driver and restart; if it still fails, delete `.venv-pc` and run again |
 | Python 3.12 or 3.13 is not installed / git is not installed | Install it from the link shown, run again |
 | The GitHub CLI (gh) is needed / GitHub sign-in is needed | Install gh, or run `gh auth login`, then run again |

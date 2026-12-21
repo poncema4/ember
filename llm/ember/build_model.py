@@ -193,6 +193,13 @@ def check_machine(size: str, gpu: dict, ram: tuple[float, float], disk_free_gb: 
 
 # ----------------------------------------------------------------------------- running
 
+def dir_size_gb(path: Path) -> float:
+    path = Path(path)
+    if not path.exists():
+        return 0.0
+    return sum(f.stat().st_size for f in path.rglob("*") if f.is_file()) / 2**30
+
+
 def training_env(base: dict, triton_present: bool | None = None) -> dict:
     """Environment for the training subprocesses.
 
@@ -292,7 +299,12 @@ class Builder:
         self.say(f"  GPU: {gpu.get('name', 'none')}" + (f", {gpu['vram_gb']} GB, PyTorch {gpu['torch']} CUDA "
                                                        f"{gpu['cuda_version']}" if gpu.get("cuda") else ""))
         self.say(f"  RAM: {ram[0]:.0f} GB ({ram[1]:.0f} GB free); disk: {free:.0f} GB free at {ROOT}")
-        problems, warnings, self.use_4bit = check_machine(self.size, gpu, ram, free, self.allow_cpu,
+        # disk_gb is the whole build's footprint; what an earlier, stopped run of this size already wrote
+        # counts toward it, so a resumed build is not refused for space it already uses.
+        written = sum(dir_size_gb(p) for p in (self.base_dir, self.pretrain_dir, self.ft_dir, self.package_dir))
+        if written >= 1:
+            self.say(f"  {written:.0f} GB of this build is already on disk (counted toward the space it needs)")
+        problems, warnings, self.use_4bit = check_machine(self.size, gpu, ram, free + written, self.allow_cpu,
                                                           need_disk=not self.done("package"))
         for w in warnings:
             self.say(f"  note: {w}")
@@ -300,7 +312,22 @@ class Builder:
             raise SystemExit("cannot continue: " + "; ".join(problems))
         if self.use_4bit:
             self.say("  training with a 4-bit base (QLoRA): the frozen base sits in 4-bit NF4 so it fits the GPU")
+            if gpu.get("cuda") and not self.done("finetune"):
+                self.check_4bit()
         self.gpu = gpu
+
+    def check_4bit(self) -> None:
+        """A 30-second 4-bit layer forward and backward on the GPU, before any large download, so a
+        bitsandbytes / CUDA library problem shows up in minute one rather than hours into training."""
+        self.say("  checking 4-bit training on the GPU (bitsandbytes)...")
+        code = ("import torch, bitsandbytes as bnb; "
+                "l = bnb.nn.Linear4bit(64, 64, compute_dtype=torch.bfloat16, quant_type='nf4').cuda(); "
+                "x = torch.randn(2, 64, device='cuda', dtype=torch.bfloat16, requires_grad=True); "
+                "l(x).sum().backward(); print('  4-bit check ok')")
+        if self.runner([sys.executable, "-c", code], LLM) != 0:
+            raise SystemExit("4-bit training does not work on this GPU setup (bitsandbytes could not run; see the "
+                             "message above). Update the NVIDIA driver and run again; if it persists, report the "
+                             f"message. The log is {self.log_path}.")
 
     def stage_data(self) -> None:
         gh = github_status()
@@ -448,7 +475,12 @@ class Builder:
             self.say("  Ollama is not installed or not running: writing the GGUF and Modelfile only "
                      "(install from https://ollama.com/download, then run again to add the model)")
         self.run(cmd, "packaging")
-        self.mark("package", gguf=str(next(self.package_dir.glob("*.gguf"))), ollama=ollama)
+        # The exact file this run wrote (package.build_gguf names it <name>.<outtype>.gguf), not any
+        # .gguf a stopped or fallback run may have left in the folder.
+        gguf = self.package_dir / f"{self.s.name}.{self.outtype}.gguf"
+        if not gguf.exists():
+            raise SystemExit(f"packaging finished but {gguf} is missing; run again to repackage")
+        self.mark("package", gguf=str(gguf), ollama=ollama)
 
     def test_file(self) -> Path:
         """Every held-out test example (test.<source>.jsonl; the older combined test.baseline file is

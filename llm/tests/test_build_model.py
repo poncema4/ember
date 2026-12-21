@@ -70,10 +70,11 @@ def test_machine_checks():
 class FakeRunner:
     def __init__(self):
         self.cmds = []
+        self.fail_on = None  # a substring: any command containing it returns 1
 
     def __call__(self, cmd, cwd):
         self.cmds.append(cmd)
-        return 0
+        return 1 if self.fail_on and any(self.fail_on in str(c) for c in cmd) else 0
 
 
 def make_builder(tmp_path, size="max", mode="quick"):
@@ -329,3 +330,54 @@ def test_transformers_honours_use_hub_kernels_no(monkeypatch):
     from transformers.integrations import hub_kernels
 
     assert hub_kernels._kernels_enabled() is False
+
+
+def _check_env(monkeypatch, free_gb):
+    monkeypatch.setattr(bm, "gpu_info", lambda: {"cuda": True, "name": "RTX", "vram_gb": 16, "bf16": True,
+                                                 "torch": "x", "cuda_version": "13.5"})
+    monkeypatch.setattr(bm, "ram_gb", lambda: (32.0, 20.0))
+    monkeypatch.setattr(bm.shutil, "disk_usage", lambda p: type("U", (), {"free": free_gb * 2**30})())
+
+
+def test_resumed_build_counts_the_space_it_already_uses(tmp_path, monkeypatch):
+    b, r = make_builder(tmp_path, "max")
+    _check_env(monkeypatch, free_gb=79)
+    monkeypatch.setattr(bm, "dir_size_gb", lambda p: 18.0 if p in (b.base_dir, b.pretrain_dir) else 0.0)
+    b.stage_check()  # 79 free + 36 already written >= 110 needed: not refused
+    assert any("-c" in c for c in r.cmds), "the 4-bit GPU check ran for max"
+
+
+def test_fresh_build_without_space_is_still_refused(tmp_path, monkeypatch):
+    b, _ = make_builder(tmp_path, "max")
+    _check_env(monkeypatch, free_gb=79)
+    monkeypatch.setattr(bm, "dir_size_gb", lambda p: 0.0)
+    with pytest.raises(SystemExit, match="110 GB"):
+        b.stage_check()
+
+
+def test_failed_4bit_check_stops_early_with_a_plain_message(tmp_path, monkeypatch):
+    b, r = make_builder(tmp_path, "max")
+    _check_env(monkeypatch, free_gb=500)
+    monkeypatch.setattr(bm, "dir_size_gb", lambda p: 0.0)
+    r.fail_on = "bitsandbytes"
+    with pytest.raises(SystemExit, match="4-bit training does not work"):
+        b.stage_check()
+
+
+def test_no_4bit_check_for_sizes_without_4bit(tmp_path, monkeypatch):
+    b, r = make_builder(tmp_path, "pro")
+    _check_env(monkeypatch, free_gb=500)
+    monkeypatch.setattr(bm, "dir_size_gb", lambda p: 0.0)
+    b.stage_check()
+    assert r.cmds == []
+
+
+def test_package_records_the_file_this_run_wrote_not_a_leftover(tmp_path, monkeypatch):
+    b, _ = make_builder(tmp_path, "pro")
+    b.mark("tools", llama_cpp=str(tmp_path / "llama.cpp"), quantize=str(tmp_path / "llama-quantize.exe"))
+    monkeypatch.setattr(bm.Builder, "ollama_ok", lambda self: False)
+    b.package_dir.mkdir(parents=True)
+    (b.package_dir / "ember-pro.q8_0.gguf").write_bytes(b"old fallback")  # sorts first
+    (b.package_dir / "ember-pro.Q4_K_M.gguf").write_bytes(b"new")
+    b.stage_package()
+    assert b.state["done"]["package"]["gguf"].endswith("ember-pro.Q4_K_M.gguf")
