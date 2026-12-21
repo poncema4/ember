@@ -1,13 +1,24 @@
 import { AnthropicProvider, GeminiProvider, OpenAIProvider, type LlmProvider, type ProviderName } from "./providers.js";
 import type { Mode } from "./mode.js";
+import { redactApiKeys } from "./sanitize.js";
 import type { ConfirmTool } from "./tools.js";
 
 export type AgentTurnResult = {
   text: string;
 };
 
+/** The same error with every API key in its message replaced by [redacted]. */
+export function redactError(error: unknown, apiKey?: string): Error {
+  const message = error instanceof Error ? error.message : String(error);
+  const clean = redactApiKeys(message, process.env, [apiKey]);
+  if (error instanceof Error && clean === message) return error;
+  return new Error(clean);
+}
+
 export class CodingAgent {
   private readonly provider: LlmProvider;
+  // Kept only to take it out of error messages (an SDK error can quote a request).
+  private readonly apiKey: string;
 
   // confirmTool is asked before every side-effecting tool call (write_file, run_shell). Without
   // one, those calls are denied: the safe default for scripts and pipes.
@@ -21,6 +32,7 @@ export class CodingAgent {
     confirmTool?: ConfirmTool;
     mode?: Mode;
   }) {
+    this.apiKey = args.apiKey;
     const gate = { ...(args.confirmTool ? { confirmTool: args.confirmTool } : {}), mode: args.mode ?? "quick" };
     if (args.provider === "gemini") {
       this.provider = new GeminiProvider({
@@ -68,6 +80,18 @@ export class CodingAgent {
     this.provider.mode = mode;
   }
 
+  /** The model requests go to. */
+  get model(): string {
+    return this.provider.model;
+  }
+
+  /** Switch to another model of the same provider (same key, same server). The conversation stays. */
+  setModel(model: string): void {
+    const m = model.trim();
+    if (!m) throw new Error("A model name is needed.");
+    this.provider.model = m;
+  }
+
   /** Replace the confirmation callback (the REPL installs its y/N prompt here). */
   setConfirmTool(confirm: ConfirmTool | undefined): void {
     this.provider.confirmTool = confirm;
@@ -77,12 +101,31 @@ export class CodingAgent {
     this.provider.clear();
   }
 
+  /**
+   * Keep a /check or /review and its verdict in the conversation, so "why is that unsafe?" or
+   * "how do I fix it?" right after knows what was checked. Long inputs are cut to keep the chat small.
+   */
+  remember(user: string, assistant: string): void {
+    const cut = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}
+[... cut, ${s.length - n} more characters]` : s);
+    this.provider.remember(cut(user, 6000), cut(assistant, 4000));
+  }
+
+  // Errors are shown on screen and printed by a one-shot run: no key may be in them.
   async runTurn(prompt: string): Promise<AgentTurnResult> {
-    return this.provider.runTurn(prompt);
+    try {
+      return await this.provider.runTurn(prompt);
+    } catch (error) {
+      throw redactError(error, this.apiKey);
+    }
   }
 
   // Stateless, tool-free request for a security verdict (/check, /review).
   async check(prompt: string): Promise<AgentTurnResult> {
-    return this.provider.check(prompt);
+    try {
+      return await this.provider.check(prompt);
+    } catch (error) {
+      throw redactError(error, this.apiKey);
+    }
   }
 }

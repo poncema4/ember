@@ -2,6 +2,7 @@
 // model here: every request below is either rejected at the door or answered locally
 // (count_tokens, /v1/models). OLLAMA_BASE_URL points at a closed port.
 
+import "./testEnv.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
@@ -13,6 +14,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { readJsonBody, resolveProxyToken } from "../src/localProxyGuard.ts";
+import { sandboxedEnv } from "./sandboxEnv.mjs";
 
 const AGENT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -21,7 +23,7 @@ async function startProxy(script, extraEnv = {}) {
   const envFile = path.join(dir, "empty.env");
   writeFileSync(envFile, "");
   const env = {
-    ...process.env,
+    ...sandboxedEnv(process.env, dir),
     EMBER_ENV_FILE: envFile,
     ANTHROPIC_COMPAT_PORT: "0",
     ANTHROPIC_COMPAT_PROVIDER: "ollama",

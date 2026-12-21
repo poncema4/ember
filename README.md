@@ -69,12 +69,16 @@ Ember works on the files of its workspace, the `agent` folder; start it with `--
 | `/explain <CWE-id>` | MITRE's name, other names and top mitigation for a CWE id, from the local notes (no model call) |
 | `/save [file]` | Saves the last verdict or table as a Markdown report in the workspace (default `ember-report-YYYYMMDD-HHMM.md`) |
 | `/mode quick` or `/mode deep` | Quick answers (the default), or Deep: the model thinks first, slower and more careful |
-| `/model` | Pick another provider or model |
+| `/model` | Switch to another model of the same provider (its full list, asked live with your key; no new key, the conversation stays), or change provider. `/model <name>` switches straight to that model |
 | `/tools` | List the tools the model can use |
-| `/help` | Every command, grouped, with what it is for |
-| `/help <command>` | One command in detail: what it does, when to use it, syntax, an example, the answer you get and notes (for example `/help review` or `/help /scan`) |
+| `/help` | Every command, grouped, one line each |
+| `/guide [command]` | The in-depth guide to one command, in two parts: in plain words (what it does, when to use it, an example and the answer you get), then how it works (what is read and sent, the prompt format, the limits, what stays on this computer, how the answer is read). `/guide` alone lists the commands; `/guide check` and `/guide /check` are the same |
 | `/clear`, `/exit` | New conversation, quit (Esc also quits) |
-| anything else | A normal conversation; the model can read, list and search files in the folder. A mistyped command such as `/frobnicate` is not sent to the model: Ember says it is unknown |
+| anything else | A question for the chosen model (for example `what does src/login.py do?`); the model can read, list and search files in the folder. A mistyped command such as `/frobnicate` is not sent to the model: Ember says it is unknown |
+
+While the model works, a status line shows a small animated spark, a word picked for that task (the next task gets a different one) and the seconds so far (`✶ Inspecting… 4s`); on a scan it also shows the file it is on. When it ends, a dim line such as `✻ Inspecting · done in 12s` stays above the answer. Esc stops a check, a review or a scan.
+
+**API keys.** Setup checks a key with one cheap signed-in request to the provider's own server, so "Key accepted" means the provider accepted it; a refusal shows the provider's own reason. A key is saved only when you answer `y`, and never in the repository: it goes in a per-user file on this device, `%APPDATA%\ember\keys.env` on Windows or `~/.config/ember/keys.env` on macOS and Linux, which Ember limits to your user account (icacls on Windows, chmod 600 on macOS and Linux). To remove a saved key, delete its line or the whole file. A key that an older version saved in `agent/.env` still works, and `npm run dev -- --move-keys` moves it out of the repository. The safer choice is to set the key as an environment variable (for example `OPENAI_API_KEY`) before you start Ember: then nothing is written to disk. Keys are never shown: not on screen, not in errors, not in saved reports, and not in what the tools send back to the model. Details: [docs/SETUP.md](docs/SETUP.md#api-keys-where-they-live).
 
 **Paths.** `/review`, `/scan` and `/check-config` take a path relative to the workspace or an absolute path anywhere (for example `C:\Users\you\Desktop\app.py`). Put quotes around a path with spaces. A file or folder outside the workspace is only read after you answer `y` to "Read a file outside the workspace?" (or "Scan a folder outside the workspace?"), which shows the full path; nothing at that path is touched before you answer. Network (UNC) and device paths such as `\\server\share\app.py` are refused: local paths only. Files over the size limit (60,000 characters) and binary files are refused; UTF-8 and UTF-16 text files (with a byte-order mark) are read.
 

@@ -17,6 +17,8 @@ export type ParsedArgs = {
   allowTools: boolean;
   /** --deep: start in Deep mode (thinking on, slower, more careful). */
   deep: boolean;
+  /** --move-keys: move API keys an older version saved in agent/.env to the per-user keys file. */
+  moveKeys: boolean;
 };
 
 /** The value after a flag. A missing value, or another flag in its place, is an error. */
@@ -38,6 +40,7 @@ export function parseArgs(argv: string[], defaultCwd = process.cwd()): ParsedArg
   let forceSetup = false;
   let allowTools = false;
   let deep = false;
+  let moveKeys = false;
 
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
@@ -54,6 +57,10 @@ export function parseArgs(argv: string[], defaultCwd = process.cwd()): ParsedArg
     }
     if (arg === "--tools") {
       showTools = true;
+      continue;
+    }
+    if (arg === "--move-keys") {
+      moveKeys = true;
       continue;
     }
     if (arg === "--deep") {
@@ -90,7 +97,7 @@ export function parseArgs(argv: string[], defaultCwd = process.cwd()): ParsedArg
     promptParts.push(arg);
   }
 
-  const parsed: ParsedArgs = { cwd, showHelp, showTools, forceSetup, allowTools, deep };
+  const parsed: ParsedArgs = { cwd, showHelp, showTools, forceSetup, allowTools, deep, moveKeys };
   if (provider !== undefined) {
     parsed.provider = provider;
   }

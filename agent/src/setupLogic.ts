@@ -3,20 +3,22 @@
 // Ollama checks and the model download. Nothing is downloaded or saved unless the caller
 // passes an explicit yes.
 
+import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
 import { parse as parseDotenv } from "dotenv";
 
 import { EMBER_SIZES, emberSize, isEmberSizeName, type EmberModel } from "./device.js";
-import { defaultEnvPath } from "./envPath.js";
+import { REPO_DIR, defaultEnvPath, isInsideRepo, isKeyVar, keysInFile, keysPathLabel, system32Exe, userKeysPath } from "./envPath.js";
 import type { ProviderName } from "./providers.js";
 import { PROVIDER_CHOICES, choiceById, presetForBaseURL, providerChoice, type ChoiceId, type ProviderChoice } from "./presets.js";
 import { isNewerRelease, type EmberRelease } from "./releases.js";
-import { redactSecret } from "./sanitize.js";
+import { redactSecret, stripControl } from "./sanitize.js";
 
-export { defaultEnvPath };
+export { defaultEnvPath, keysPathLabel, userKeysPath };
 
 export type FetchLike = typeof fetch;
 
@@ -151,7 +153,8 @@ export function maskKey(key: string): string {
 // .env reading and merging
 // ---------------------------------------------------------------------------------------------
 
-const LINE_RE = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/;
+// KEY=value, and the KEY: value form dotenv also reads.
+const LINE_RE = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*[=:]\s*(.*)$/;
 
 /** Parse a .env text exactly the way dotenv (which loads the file at startup) reads it. */
 export function parseEnvText(text: string): Record<string, string> {
@@ -201,6 +204,21 @@ export function mergeEnvText(text: string, updates: Record<string, string>): str
   return result.join(eol) + (result.length > 0 ? eol : "");
 }
 
+/** Drop the active KEY=value lines for the given keys from a .env text; everything else is kept. */
+export function removeEnvKeys(text: string, names: readonly string[]): string {
+  const drop = new Set(names);
+  const eol = text.includes("\r\n") ? "\r\n" : "\n";
+  const lines = text.split(/\r?\n/);
+  const trailingNewline = /\r?\n$/.test(text);
+  if (trailingNewline && lines[lines.length - 1] === "") lines.pop();
+  const kept = lines.filter((line) => {
+    if (/^\s*#/.test(line)) return true;
+    const key = LINE_RE.exec(line)?.[1];
+    return key === undefined || !drop.has(key);
+  });
+  return kept.join(eol) + (kept.length > 0 && trailingNewline ? eol : "");
+}
+
 export function readEnvFile(filePath: string): Record<string, string> {
   return existsSync(filePath) ? parseEnvText(readFileSync(filePath, "utf8")) : {};
 }
@@ -219,10 +237,13 @@ export function writeFileAtomic(
   filePath: string,
   text: string,
   fsImpl: AtomicWriteFs = { writeFileSync, renameSync, rmSync },
+  /** Runs on the temporary file before it replaces the old one (restrictToCurrentUser). */
+  beforeRename?: (tmpPath: string) => void,
 ): void {
   const tmp = path.join(path.dirname(filePath), `.${path.basename(filePath)}.${randomBytes(6).toString("hex")}.tmp`);
   try {
     fsImpl.writeFileSync(tmp, text, { encoding: "utf8", mode: 0o600, flag: "wx" });
+    beforeRename?.(tmp);
     fsImpl.renameSync(tmp, filePath);
   } catch (error) {
     try {
@@ -234,10 +255,221 @@ export function writeFileAtomic(
   }
 }
 
-/** Update (or create) a .env file with only the given keys changed. */
-export function writeEnvUpdates(filePath: string, updates: Record<string, string>, fsImpl?: AtomicWriteFs): void {
+export type ExecFileSyncLike = (
+  file: string,
+  args: readonly string[],
+  options: { stdio: "ignore" | ["ignore", "pipe", "ignore"]; windowsHide: true; encoding?: "utf8" },
+) => unknown;
+
+export type RestrictOptions = {
+  platform?: NodeJS.Platform;
+  /** Runs whoami and icacls on Windows; tests pass a fake. */
+  execFileSyncImpl?: ExecFileSyncLike;
+  chmodSyncImpl?: (file: string, mode: number) => void;
+  /** The account to grant access to on Windows. Defaults to the signed-in user's SID. */
+  username?: string;
+  env?: NodeJS.ProcessEnv;
+};
+
+/**
+ * The signed-in Windows account as icacls takes it: "*<SID>" from `whoami /user` (System32's own
+ * whoami, by full path), else DOMAIN\user from the environment.
+ */
+export function currentWindowsAccount(exec: ExecFileSyncLike = execFileSync as unknown as ExecFileSyncLike, env: NodeJS.ProcessEnv = process.env): string {
+  try {
+    const out = String(
+      exec(system32Exe("whoami.exe", env), ["/user", "/fo", "csv", "/nh"], { stdio: ["ignore", "pipe", "ignore"], windowsHide: true, encoding: "utf8" }) ?? "",
+    );
+    const sid = /"(S-1-[0-9-]+)"/.exec(out)?.[1];
+    if (sid) return `*${sid}`;
+  } catch {
+    // fall through to the name
+  }
+  const user = env.USERNAME?.trim() || os.userInfo().username;
+  const domain = env.USERDOMAIN?.trim();
+  return domain ? `${domain}\\${user}` : user;
+}
+
+/**
+ * Limit a file to the current user, because it can hold API keys.
+ * Windows: %SystemRoot%\System32\icacls.exe <file> /inheritance:r /grant:r *<SID>:F (inherited
+ * access removed, full control for the signed-in user only), run with execFile and an argument
+ * list, so no shell reads the path and no icacls.exe found through PATH runs. macOS and Linux:
+ * chmod 600. Throws when that is not possible.
+ */
+export function restrictToCurrentUser(filePath: string, opts: RestrictOptions = {}): void {
+  const platform = opts.platform ?? process.platform;
+  const env = opts.env ?? process.env;
+  if (platform === "win32") {
+    const exec = opts.execFileSyncImpl ?? (execFileSync as unknown as ExecFileSyncLike);
+    const account = opts.username ?? currentWindowsAccount(exec, env);
+    try {
+      exec(system32Exe("icacls.exe", env), [filePath, "/inheritance:r", "/grant:r", `${account}:F`], { stdio: "ignore", windowsHide: true });
+    } catch {
+      throw new Error(`Could not limit ${filePath} to your user account (icacls failed), so nothing was saved.`);
+    }
+    return;
+  }
+  try {
+    (opts.chmodSyncImpl ?? chmodSync)(filePath, 0o600);
+  } catch {
+    throw new Error(`Could not limit ${filePath} to your user account (chmod 600 failed), so nothing was saved.`);
+  }
+}
+
+/** Limit a file to the user when possible; a drive that has no permissions (exFAT, some network shares) is fine. */
+export function bestEffort(restrict: (file: string) => void): (file: string) => void {
+  return (file) => {
+    try {
+      restrict(file);
+    } catch {
+      // the settings file holds no key, so it is still written
+    }
+  };
+}
+
+/**
+ * Update (or create) a .env file with only the given keys changed. The new file goes through
+ * `restrict` before it replaces the old one; when that throws, nothing is written. The keys file
+ * requires the lock; the settings file (which never receives a key) passes bestEffort(...).
+ */
+export function writeEnvUpdates(
+  filePath: string,
+  updates: Record<string, string>,
+  fsImpl?: AtomicWriteFs,
+  restrict: (file: string) => void = restrictToCurrentUser,
+): void {
   const before = existsSync(filePath) ? readFileSync(filePath, "utf8") : "";
-  writeFileAtomic(filePath, mergeEnvText(before, updates), fsImpl);
+  writeFileAtomic(filePath, mergeEnvText(before, updates), fsImpl, restrict);
+}
+
+/**
+ * Save API keys to the per-user keys file (outside the repository). The folder is created; the
+ * file is limited to the current user and read back before it replaces the old one, and nothing
+ * is written when either fails. A path inside the repository (by text, or once the folder exists,
+ * by its real path through junctions, links and short names) is refused.
+ */
+export function writeUserKeys(
+  keysPath: string,
+  keys: Record<string, string>,
+  restrict: (file: string) => void = restrictToCurrentUser,
+  repoDir: string = REPO_DIR,
+): void {
+  for (const k of Object.keys(keys)) {
+    if (!isKeyVar(k)) throw new Error(`${k} is not an API key variable`);
+  }
+  const refuse = () => new Error(`Refusing to save an API key inside the repository (${keysPath}). Nothing was saved.`);
+  if (isInsideRepo(keysPath, repoDir)) throw refuse();
+  mkdirSync(path.dirname(keysPath), { recursive: true, mode: 0o700 });
+  if (isInsideRepo(keysPath, repoDir)) throw refuse(); // the real path, now that the folder exists
+  writeEnvUpdates(keysPath, keys, undefined, (tmp) => {
+    restrict(tmp);
+    try {
+      readFileSync(tmp, "utf8");
+    } catch {
+      throw new Error(`Could not read ${keysPath} back after limiting it to your user account, so nothing was saved.`);
+    }
+  });
+}
+
+/**
+ * Take key lines out of an older agent/.env (or EMBER_ENV_FILE). Returns the names removed.
+ * The file is parsed again afterwards, and a name that is still there is an error.
+ */
+export function removeKeysFromSettings(
+  envPath: string,
+  names: readonly string[],
+  restrict: (file: string) => void = restrictToCurrentUser,
+): string[] {
+  if (!existsSync(envPath)) return [];
+  const before = readFileSync(envPath, "utf8");
+  const present = names.filter((n) => n in parseEnvText(before));
+  if (present.length === 0) return [];
+  writeFileAtomic(envPath, removeEnvKeys(before, present), undefined, restrict);
+  const left = present.filter((n) => n in parseEnvText(readFileSync(envPath, "utf8")));
+  if (left.length > 0) throw new Error(`Could not remove ${left.join(", ")} from ${envPath}; remove the line by hand.`);
+  return present;
+}
+
+/** API keys still saved in the settings file inside the repository by an older version. */
+export function legacyKeys(envPath: string): string[] {
+  return Object.keys(keysInFile(envPath));
+}
+
+/** The one line shown when a key is still saved in agent/.env, offering to move it. */
+export function legacyKeysNotice(envPath: string, keysPath: string): string | null {
+  const names = legacyKeys(envPath);
+  if (names.length === 0) return null;
+  return `${names.join(", ")} ${names.length === 1 ? "is" : "are"} saved in ${envPath}, inside the Ember folder. Run \`npm run dev -- --move-keys\` to move ${names.length === 1 ? "it" : "them"} to ${keysPath} (outside the repository).`;
+}
+
+export type MovedKeys = {
+  /** Copied to the keys file, then removed from the settings file. */
+  moved: string[];
+  /** Removed from the settings file only: the keys file already had a key under that name. */
+  alreadySaved: string[];
+};
+
+/**
+ * Move every key from the settings file in the repository to the per-user keys file. A key the
+ * keys file already holds is not overwritten (it was the one in use); the old copy is removed and
+ * reported in alreadySaved. The keys file is written first, so a failure leaves the old file as it was.
+ */
+export function moveLegacyKeys(
+  envPath: string,
+  keysPath: string,
+  restrict: (file: string) => void = restrictToCurrentUser,
+  repoDir: string = REPO_DIR,
+): MovedKeys {
+  const legacy = keysInFile(envPath);
+  const names = Object.keys(legacy);
+  if (names.length === 0) return { moved: [], alreadySaved: [] };
+  const existing = keysInFile(keysPath);
+  const toWrite: Record<string, string> = {};
+  for (const n of names) if (!existing[n]) toWrite[n] = legacy[n] ?? "";
+  if (Object.keys(toWrite).length > 0) writeUserKeys(keysPath, toWrite, restrict, repoDir);
+  const saved = keysInFile(keysPath);
+  const missing = Object.keys(toWrite).filter((n) => saved[n] !== toWrite[n]);
+  if (missing.length > 0) throw new Error(`Could not save ${missing.join(", ")} in ${keysPath}; nothing was removed.`);
+  removeKeysFromSettings(envPath, names, restrict);
+  return { moved: Object.keys(toWrite), alreadySaved: names.filter((n) => !(n in toWrite)) };
+}
+
+/**
+ * Where a key in use lives: "user" (the per-user keys file), "legacy" (agent/.env inside the
+ * repository, from an older version) or "environment" (set outside Ember; nothing on disk).
+ */
+export function whereKeyLives(
+  keyVar: string,
+  value: string,
+  files: { keysPath: string; envPath: string },
+  read: (p: string) => Record<string, string> = keysInFile,
+): "user" | "legacy" | "environment" {
+  const v = value.trim();
+  const at = (p: string) => {
+    try {
+      return (read(p)[keyVar] ?? "").trim() === v && v !== "";
+    } catch {
+      return false;
+    }
+  };
+  if (at(files.keysPath)) return "user";
+  if (at(files.envPath)) return "legacy";
+  return "environment";
+}
+
+/**
+ * Where an already-set key comes from: "file" when the settings file holds that same value,
+ * "environment" when it was set outside Ember (nothing of it is on disk because of Ember).
+ */
+export function keySource(envPath: string, keyVar: string, value: string, read: (p: string) => Record<string, string> = readEnvFile): "file" | "environment" {
+  let saved = "";
+  try {
+    saved = read(envPath)[keyVar]?.trim() ?? "";
+  } catch {
+    saved = "";
+  }
+  return saved && saved === value.trim() ? "file" : "environment";
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -251,7 +483,7 @@ export type SetupResult = {
   baseURL?: string;
   /** The OpenAI-compatible preset picked (kimi, qwen, deepseek...); unset for local, Anthropic, Gemini. */
   preset?: ChoiceId;
-  /** What the user agreed to save to agent/.env. */
+  /** What the user agreed to save: the choice to agent/.env, the key to the per-user keys file. */
   saveChoice: boolean;
   saveKey: boolean;
 };
@@ -322,6 +554,64 @@ export function keyCheckRequest(
   return { url: `${base}/v1beta/models?pageSize=1`, headers: { "x-goog-api-key": apiKey } };
 }
 
+/** The server a key check talks to, for "Key accepted by api.openai.com". */
+export function keyCheckHost(provider: Exclude<ProviderName, "local">, baseURL?: string): string {
+  try {
+    return new URL(keyCheckRequest(provider, "", baseURL).url).host;
+  } catch {
+    return "the server";
+  }
+}
+
+const MAX_REASON_BYTES = 8 * 1024;
+const MAX_REASON_CHARS = 240;
+
+/**
+ * The provider's own words for a refused request: error.message from the JSON body that OpenAI,
+ * Anthropic, Gemini, OpenRouter and the other compatible servers send, or a short plain-text body.
+ * Only the first 8 KB is read. Control characters are removed, the key is replaced with
+ * [redacted], and the text is cut to one short line. Empty when there is nothing useful.
+ */
+export async function providerReason(res: Response, apiKey: string): Promise<string> {
+  let text = "";
+  try {
+    const reader = res.body?.getReader();
+    if (reader) {
+      const decoder = new TextDecoder();
+      let bytes = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        bytes += value.length;
+        text += decoder.decode(value, { stream: true });
+        if (bytes >= MAX_REASON_BYTES) break;
+      }
+      await reader.cancel().catch(() => {});
+    }
+  } catch {
+    return "";
+  }
+  let reason = "";
+  try {
+    const body = JSON.parse(text) as unknown;
+    const pick = (v: unknown): string => {
+      if (typeof v === "string") return v;
+      if (v && typeof v === "object") {
+        const o = v as Record<string, unknown>;
+        return pick(o.message) || pick(o.error) || pick(o.detail) || "";
+      }
+      return "";
+    };
+    reason = pick(Array.isArray(body) ? body[0] : body);
+  } catch {
+    // Not JSON: a short plain-text body is shown, an HTML page is not.
+    reason = /^\s*</.test(text) ? "" : text;
+  }
+  reason = redactSecret(stripControl(reason), apiKey).replace(/\s+/g, " ").trim();
+  if (reason.length > MAX_REASON_CHARS) reason = `${reason.slice(0, MAX_REASON_CHARS - 1).trimEnd()}…`;
+  return reason;
+}
+
 export async function validateApiKey(
   provider: Exclude<ProviderName, "local">,
   apiKey: string,
@@ -355,14 +645,17 @@ export async function validateApiKey(
     await res.body?.cancel().catch(() => {});
     return { ok: true };
   }
-  await res.body?.cancel().catch(() => {});
+  // The provider's own reason, word for word (minus the key), after Ember's plain summary.
+  const reason = await providerReason(res, key);
+  const host = new URL(url).host;
+  const said = reason ? ` ${host} said: "${reason}"` : "";
   if (res.status === 401 || res.status === 403 || (provider === "gemini" && res.status === 400)) {
-    return { ok: false, message: `That key was not accepted (HTTP ${res.status}). Check it and try again.` };
+    return { ok: false, message: `That key was not accepted (HTTP ${res.status}).${said} Paste it again, or press Esc to go back.` };
   }
   if (res.status === 429) {
-    return { ok: false, message: "The key works but the account is out of quota or rate limited (HTTP 429)." };
+    return { ok: false, message: `The key works but the account is out of quota or rate limited (HTTP 429).${said}` };
   }
-  return { ok: false, message: `The server answered HTTP ${res.status}. Try again in a moment.` };
+  return { ok: false, message: `${host} answered HTTP ${res.status}.${said} Try again in a moment.` };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -721,18 +1014,59 @@ export async function downloadIfConfirmed(answer: string, pull: () => Promise<vo
   return "pulled";
 }
 
+export type SaveOptions = {
+  env?: NodeJS.ProcessEnv;
+  /** The settings file (agent/.env or EMBER_ENV_FILE). Never receives an API key. */
+  envPath?: string;
+  /** The per-user keys file outside the repository. Defaults to userKeysPath(env). */
+  keysPath?: string;
+  /** Limits a written file to the current user; tests pass a fake. */
+  restrict?: (file: string) => void;
+  /** The repository folder a key must never be saved in; tests pass their own. */
+  repoDir?: string;
+};
+
+export type SavedSetup = {
+  /** Settings written to envPath (provider, model, server). */
+  settings: string[];
+  /** API key variables written to keysPath. */
+  keys: string[];
+  envPath: string;
+  keysPath: string;
+};
+
 /**
- * Use the finished setup: put its settings in `env` for this run, and write to the .env file
- * only what the user agreed to save. Returns the keys written (empty when nothing was saved).
+ * Use the finished setup: put its settings in `env` for this run, and save only what the user
+ * agreed to: settings to the settings file, the API key to the per-user keys file outside the
+ * repository (never to agent/.env). A key saved there by an older version is removed from
+ * agent/.env when a new one is saved, so only one copy remains.
  */
-export function applySetupResult(
-  r: SetupResult,
-  opts: { env?: NodeJS.ProcessEnv; envPath?: string } = {},
-): string[] {
+export function saveSetupResult(r: SetupResult, opts: SaveOptions = {}): SavedSetup {
   const env = opts.env ?? process.env;
   for (const [k, v] of Object.entries(sessionEnv(r))) env[k] = v;
+  const envPath = opts.envPath ?? defaultEnvPath(env);
+  const restrict = opts.restrict ?? restrictToCurrentUser;
+  // The settings file never holds a key: lock it when the drive allows, but a drive without
+  // permissions (exFAT, some network shares) must not stop "remember this choice".
+  const settingsRestrict = bestEffort(restrict);
   const updates = envUpdatesToSave(r);
-  const keys = Object.keys(updates);
-  if (keys.length > 0) writeEnvUpdates(opts.envPath ?? defaultEnvPath(env), updates);
-  return keys;
+  const keyUpdates: Record<string, string> = {};
+  const settingUpdates: Record<string, string> = {};
+  for (const [k, v] of Object.entries(updates)) (isKeyVar(k) ? keyUpdates : settingUpdates)[k] = v;
+  const keys = Object.keys(keyUpdates);
+  const settings = Object.keys(settingUpdates);
+  // Only worked out when a key is saved, so an injected environment needs no home folder otherwise.
+  const keysPath = keys.length > 0 ? (opts.keysPath ?? userKeysPath(env)) : (opts.keysPath ?? "");
+  if (keys.length > 0) {
+    writeUserKeys(keysPath, keyUpdates, restrict, opts.repoDir ?? REPO_DIR);
+    removeKeysFromSettings(envPath, keys, settingsRestrict);
+  }
+  if (settings.length > 0) writeEnvUpdates(envPath, settingUpdates, undefined, settingsRestrict);
+  return { settings, keys, envPath, keysPath };
+}
+
+/** saveSetupResult, returning every variable saved (empty when nothing was saved). */
+export function applySetupResult(r: SetupResult, opts: SaveOptions = {}): string[] {
+  const s = saveSetupResult(r, opts);
+  return [...s.settings, ...s.keys];
 }

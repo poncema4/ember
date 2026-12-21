@@ -13,6 +13,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { AnthropicProvider, GeminiProvider, ANTHROPIC_DEFAULT_BASE_URL } from "../src/providers.ts";
 import { defaultEnvPath } from "../src/envPath.ts";
+import { sandboxedEnv } from "./sandboxEnv.mjs";
 
 const AGENT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -40,7 +41,7 @@ test("a hostile .env in the launch folder has no effect", async () => {
     const script = `const m = await import(${JSON.stringify(configUrl)});
       console.log(JSON.stringify({ hostile: process.env.HOSTILE_SENTINEL ?? null, own: process.env.OWN_SENTINEL ?? null,
         provider: process.env.EMBER_PROVIDER ?? null, base: process.env.OPENAI_BASE_URL ?? null }));`;
-    const env = { ...process.env, EMBER_ENV_FILE: own };
+    const env = { ...sandboxedEnv(process.env, dir), EMBER_ENV_FILE: own };
     for (const k of ["EMBER_PROVIDER", "OPENAI_BASE_URL", "OPENAI_API_KEY", "HOSTILE_SENTINEL", "OWN_SENTINEL"]) delete env[k];
     // Launched from the hostile folder (cwd), the way a user opening a terminal in a cloned repo would.
     const r = await run(["--import", import.meta.resolve("tsx"), "--input-type=module", "-e", script], { cwd: dir, env });

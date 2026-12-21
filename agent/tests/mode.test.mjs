@@ -2,6 +2,7 @@
 // Every model server here is a fake node:http server on 127.0.0.1; nothing reaches the real
 // Ollama on 11434 or a hosted API.
 
+import "./testEnv.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";

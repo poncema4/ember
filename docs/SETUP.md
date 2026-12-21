@@ -219,33 +219,74 @@ Remember this choice? [y/N]
 Paste your OpenAI (ChatGPT) API key
 Get one at https://platform.openai.com/api-keys
 Ember reads it from OPENAI_API_KEY.
-The key is hidden while you type and is not saved unless you say so.
+The key is hidden while you type and checked with the provider. It is saved only if you say y, and
+only on this device in C:\Users\you\AppData\Roaming\ember\keys.env, never in the repository.
+Safer: set OPENAI_API_KEY as an environment variable before you start Ember; then no key is written to disk.
 ```
 
-Paste the key (it shows as dots) and press Enter. If you saved a key for this provider before, the screen offers it as `Press Enter to use the key already saved (••••••••abcd)`.
+Paste the key (it shows as dots) and press Enter. If a key for this provider is already set, the screen offers it and says where it comes from: `Press Enter to use the key saved in ...ember\keys.env (••••••••abcd)`, or `Press Enter to use the key from the environment variable OPENAI_API_KEY (••••••••abcd). Nothing is written to disk.` A key that an older version of Ember saved in `agent/.env` is still offered, with a note that `npm run dev -- --move-keys` moves it out of the repository.
 
-**Checking the key.** Ember sends one small request (a model list) to the provider to check the key. Possible answers:
+**Checking the key.** Ember sends one cheap, signed-in request to the provider's own server (its list of models; for OpenRouter, its key endpoint), so `Key accepted` means the provider itself accepted the key. When the provider refuses it, its own reason is shown after Ember's summary, with the key taken out. Possible answers:
 
 | Message | Meaning |
 |---|---|
-| `Key accepted.` | Go on to the model list |
-| `That key was not accepted (HTTP 401)` | Wrong or revoked key. Paste it again |
-| `The key works but the account is out of quota or rate limited (HTTP 429)` | Add credit or wait, at the provider |
+| `Key accepted by api.openai.com.` | Go on to the model list |
+| `That key was not accepted (HTTP 401). api.openai.com said: "Incorrect API key provided: ..." Paste it again, or press Esc to go back.` | Wrong or revoked key. Paste it again, or press Esc to pick another provider |
+| `The key works but the account is out of quota or rate limited (HTTP 429).` | Add credit or wait, at the provider |
 | `Could not reach api.openai.com ...` | No internet connection, or a firewall or proxy blocks it |
 | `That doesn't look like an API key (it has spaces or line breaks in it)` | Copy the key again without extra characters |
 
-**Which model?** The provider's models are listed with the default marked `default`. Pick one, or **Type a different model name**.
+**Which model?** With the key accepted, Ember asks the provider for its full model list with that key (Anthropic `GET /v1/models`, Gemini `models.list`, `GET /models` on OpenAI and the OpenAI-compatible servers) and shows every chat model, with Ember's recommended model first and marked `recommended`. Models that cannot chat (embeddings, speech, images, moderation) are left out. A long list scrolls: the arrows move through it and `↑ 12 more` / `↓ 40 more` show what is above and below. When the list cannot be loaded, Ember's own suggestions are shown and a line says why. Pick one, or **Type a different model name**.
 
 **Save your key for next time?** Shown only when you typed a key.
 
 ```
 Save your key for next time?
-It would go in ...agent\.env as OPENAI_API_KEY (••••••••abcd). That file stays on this
-computer and is never committed to git. Say no to be asked again next time.
+It would go in C:\Users\you\AppData\Roaming\ember\keys.env as OPENAI_API_KEY (••••••••abcd). That
+file is on this device only, outside the repository, and limited to your user account. To remove
+the key later, delete the OPENAI_API_KEY line or the whole file.
+Say no to use the key for this run only. To skip this question for good, set OPENAI_API_KEY as an
+environment variable instead.
 Save the key? [y/N]
 ```
 
-**Remember this choice?** The same question as for local models. Both questions default to no. Your answer stays visible as a dim line on the next screen, for example `Save the key? answered n`.
+**Remember this choice?** The same question as for local models. It saves the provider, model and server address in `agent/.env`, never the key. Both questions default to no. Your answer stays visible as a dim line on the next screen, for example `Save the key? answered n`.
+
+### API keys: where they live
+
+A key is never saved in the repository folder. When you answer `y` to **Save the key?**, it goes in a per-user file on this device, outside the Ember folder:
+
+| System | Keys file |
+|---|---|
+| Windows | `%APPDATA%\ember\keys.env` (usually `C:\Users\<you>\AppData\Roaming\ember\keys.env`) |
+| macOS and Linux | `$XDG_CONFIG_HOME/ember/keys.env` when that variable is set, otherwise `~/.config/ember/keys.env` |
+
+| Where the key comes from | What is on disk | How to remove it |
+|---|---|---|
+| An environment variable you set (the safer choice) | Nothing written by Ember | Unset the variable |
+| Saved by setup after you answered `y` | One line in the keys file above | Delete that line, or the whole file |
+| Typed in setup, not saved | Nothing; the key is used for this run only | Nothing to remove |
+| Saved in `agent/.env` by an older version of Ember | One line in `agent/.env`, inside the Ember folder | Run `npm run dev -- --move-keys` (from the `agent` folder) to move it to the keys file, or delete that line |
+
+Ember looks for a key in this order: the environment variable, then the keys file, then `agent/.env` (only for a key an older version saved there; Ember never writes a new key to it). When a key is still in `agent/.env`, Ember prints one line at start that names it and offers `--move-keys`. The keys file holds API keys only: any other setting in it is ignored. The provider, model and server address you choose to remember stay in `agent/.env`.
+
+Each provider reads its own variable: `ANTHROPIC_API_KEY`, `DEEPSEEK_API_KEY`, `GEMINI_API_KEY`, `GROQ_API_KEY`, `MOONSHOT_API_KEY` (Kimi), `OPENAI_API_KEY` (also any other OpenAI-compatible server), `OPENROUTER_API_KEY` and `DASHSCOPE_API_KEY` (Qwen). To set one for the current terminal only:
+
+```
+Windows PowerShell:   $env:OPENAI_API_KEY = "sk-..."
+Windows cmd:          set OPENAI_API_KEY=sk-...
+macOS and Linux:      export OPENAI_API_KEY=sk-...
+```
+
+To keep it for every new terminal, use Windows **Settings > System > About > Advanced system settings > Environment Variables** (a user variable), or add the `export` line to `~/.zshrc` or `~/.bashrc`. A variable set this way wins over a saved key.
+
+How a saved key is protected:
+
+- The keys file is outside the repository, so it cannot be committed, copied with the project folder or shared with it. Ember refuses to write a key to a path inside the repository.
+- The keys file is limited to your user account each time Ember writes it: on Windows with `icacls <file> /inheritance:r /grant:r <you>:F` (inherited access removed, full control for you only), on macOS and Linux with `chmod 600`. If that fails, nothing is written and setup says so.
+- `.env` and `.env.*` stay in the project's `.gitignore`, so an older `agent/.env` is never committed either.
+- A key is only ever sent to the server it belongs to, over https (plain http only for a server on this computer).
+- A key is never shown: setup shows at most its last 4 characters, and any key Ember knows about is replaced with `[redacted]` in errors, on screen, in saved reports and in what the tools send back to the model.
 
 ### Where to get each API key
 
@@ -288,7 +329,9 @@ C:\...\ember\agent
 /check · /review · /scan · /check-config · /explain · /save · /model · /help
 ```
 
-Type a command at the prompt and press Enter. **Up** and **Down** bring back earlier inputs from this session. **Esc** quits when nothing is running. A small model on a laptop CPU can take from several seconds to a minute or more per answer (see [Troubleshooting](#7-troubleshooting)).
+Type a question or a command at the prompt (it reads `Type a question, or /check <text>, /review <path>, /help`) and press Enter. **Up** and **Down** bring back earlier inputs from this session. **Esc** quits when nothing is running.
+
+While the model works, a status line shows a small animated spark, a word picked for that task (the next task gets a different one) and the seconds so far, for example `✶ Inspecting… 4s`; on a scan it also shows the file it is on (`reviewing 3/12 src/db.py`). During a check, a review or a scan it ends with `(Esc to stop)`: Esc stops waiting, and an answer that arrives later is dropped. A plain question runs to the end. When the task ends, the live line is replaced by a dim line that stays in the transcript above the answer, such as `✻ Inspecting · done in 12s` (or `stopped after 8s` after Esc). The time is real elapsed time: `59s`, then `1m 0s`, `1m 1s` and so on. A small model on a laptop CPU can take from several seconds to a minute or more per answer (see [Troubleshooting](#7-troubleshooting)).
 
 The answers below show what a correct answer looks like. The exact words depend on the model, and a small model can miss things or raise a false alarm: treat Ember as one check among others.
 
@@ -481,20 +524,35 @@ Saves the last verdict card or table as a Markdown report in the workspace, name
 
 `/mode quick` switches back, and `/mode` alone shows the current mode. The header shows the mode, and every command uses it. `--deep` on the command line starts in Deep mode. On Kimi K3 models both modes are the same, because those models always think; on Gemini the requests are the same in both modes.
 
-### /model, /tools, /help, /clear, /exit
+### /model, /tools, /help, /guide, /clear, /exit
 
 | Command | What it does |
 |---|---|
-| `/model` | Opens setup again to pick another provider or model. Cancel it to keep the current one |
+| `/model` | Opens the switch menu: every model of the provider you are on, the current one marked, then **Change provider (rerun setup)**. Picking a model switches to it for this session: same key, same conversation, and the header shows the new model. Esc keeps the current model |
+| `/model <name>` | Switches straight to that model, when the provider lists it |
 | `/tools` | Lists the tools the model can use in chat: `list_files`, `read_file`, `search_text`, `write_file` and `run_shell` |
-| `/help` | Lists every command in groups (security checks, reference, results, settings, session) with one line on what each is for |
-| `/help <command>` | Explains one command: what it does, when to use it, the exact syntax and arguments, an example, what the answer looks like, and notes such as the y/N question for paths outside the workspace. The slash is optional: `/help review` and `/help /review` are the same. An unknown name lists the commands |
+| `/help` | Lists every command in groups (security checks, reference, results, settings, help, session), one line each |
+| `/guide` | Lists the commands again, with how to open a guide |
+| `/guide <command>` | The in-depth guide to one command. **In plain words**: what it does, when to use it, the syntax and arguments, an example, the answer you get and notes. **How it works**: what is read from disk, what is sent to the model and in which prompt format, the limits (such as 25 files per scan or 60,000 characters per file), what runs on this computer and what goes to the provider, what is redacted, and how the verdict is read from the reply. The slash is optional: `/guide review` and `/guide /review` are the same. An unknown name lists the commands |
 | `/clear` | Starts a new conversation |
 | `/exit` | Quits (so does Esc) |
 
+```
+/model
+
+╭ Switch model (same provider: anthropic) ─────────────
+│ 9 models from api.anthropic.com.
+│ › 1. claude-sonnet-5-5 · current, recommended
+│   2. claude-opus-5-5
+│   ...
+│  10. Change provider (rerun setup)
+```
+
+On a cloud provider the list is the provider's own, asked live with your key; when it cannot be loaded, Ember's suggestions are shown. On a local model the menu lists the chat models installed in Ollama, Ember sizes first; to download another model or an Ember size, pick **Change provider**, which opens setup.
+
 ### Plain chat
 
-Anything that is not a command is a normal conversation (a mistyped command such as `/frobnicate` is not sent to the model; Ember says it is unknown), and the model can list, read and search files in the workspace. Writing a file or running a command always shows you the exact action first and asks `Allow? [y/N]`; only `y` allows it. Commands stop after 60 seconds.
+Anything that is not a command is a question for the chosen model (a mistyped command such as `/frobnicate` is not sent to the model; Ember says it is unknown), and the model can list, read and search files in the workspace. Writing a file or running a command always shows you the exact action first and asks `Allow? [y/N]`; only `y` allows it. Commands stop after 60 seconds.
 
 Ember sizes are trained for security checks, not general chat. After your first chat message on an Ember size, Ember suggests switching to a general model with `/model` (for example `qwen3.5:2b`) for everyday questions or code style.
 
@@ -502,7 +560,7 @@ Ember sizes are trained for security checks, not general chat. After your first 
 
 ### Change the model
 
-Type `/model` inside Ember, or start it with `--setup`:
+Inside Ember, `/model` switches between the models of the same provider without a new key (see [/model](#model-tools-help-guide-clear-exit)); it lists every model the provider returns (the list scrolls), **Type a model name…** takes a model id the list does not show (for example `claude-fable-5-2`), and the last entry, **Change provider**, opens setup and then continues the session on the new provider. Or start Ember with `--setup`:
 
 ```
 scripts\Ember-Terminal.cmd --setup
@@ -514,7 +572,7 @@ To switch for one run only, without setup: `scripts\Ember-Terminal.cmd --provide
 
 **Git:** in the Ember folder, run `git pull`.
 
-**ZIP:** download the new ZIP (with the Unblock step), extract it, and copy `agent\.env` from the old folder into the new one if you saved a choice or key. Then delete the old folder.
+**ZIP:** download the new ZIP (with the Unblock step), extract it, and copy `agent\.env` from the old folder into the new one if you saved a choice. A saved key is in the keys file outside the Ember folder, so it carries over by itself. Then delete the old folder.
 
 The next start installs the app's packages again only when they changed.
 
@@ -563,10 +621,11 @@ python -m ember.fetch_release --size ember
    ollama rm ember
    ollama rm qwen3.5:2b
    ```
-2. **Delete the Ember folder.** This also deletes `agent/.env` with any saved key, the app's packages, and any downloaded notes or models inside it.
-3. **Delete Ember's per-user folder if it is there:** `%LOCALAPPDATA%\ember` on Windows, `~/.cache/ember` on macOS and Linux. It holds `installed.json` (which releases setup installed) and, only when a model install stopped partway, the checked download.
-4. **Revoke saved API keys** on the provider's key page if you no longer need them.
-5. **Optional:** uninstall Node.js and Ollama if nothing else uses them. If the script installed them on Windows:
+2. **Delete the Ember folder.** This also deletes `agent/.env` with any saved choice, the app's packages, and any downloaded notes or models inside it.
+3. **Delete the saved API keys file.** It is outside the Ember folder, so deleting the folder does not remove it: `%APPDATA%\ember\keys.env` on Windows, `~/.config/ember/keys.env` on macOS and Linux (or `$XDG_CONFIG_HOME/ember/keys.env`). Delete the `ember` folder there if nothing else is in it.
+4. **Delete Ember's per-user folder if it is there:** `%LOCALAPPDATA%\ember` on Windows, `~/.cache/ember` on macOS and Linux. It holds `installed.json` (which releases setup installed) and, only when a model install stopped partway, the checked download.
+5. **Revoke saved API keys** on the provider's key page if you no longer need them.
+6. **Optional:** uninstall Node.js and Ollama if nothing else uses them. If the script installed them on Windows:
    ```
    winget uninstall -e --id Ollama.Ollama
    winget uninstall -e --id OpenJS.NodeJS.LTS

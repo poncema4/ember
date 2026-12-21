@@ -37,7 +37,11 @@ export interface LlmProvider {
   // A single stateless request with NO tools offered. Used by /check and /review: small local
   // models otherwise wander into tool calls instead of giving the verdict.
   check(prompt: string): Promise<AgentTurnResult>;
+  /** Add a finished exchange (a /check or /review and its verdict) to the chat, so a follow-up question knows about it. */
+  remember(user: string, assistant: string): void;
   clear(): void;
+  /** The model each request names. /model can change it; the conversation stays. */
+  model: string;
   /** Quick (thinking off, short answers) or Deep (thinking on, more room). */
   mode: Mode;
   /** Asked before every side-effecting tool call (write_file, run_shell). Unset means deny. */
@@ -105,7 +109,8 @@ export class AnthropicProvider implements LlmProvider {
   confirmTool: ConfirmTool | undefined;
   mode: Mode;
   private readonly client: Anthropic;
-  private readonly model: string;
+  // Not readonly: /model switches it within the provider, keeping the conversation.
+  model: string;
   private readonly cwd: string;
   private readonly baseURL: string;
   private readonly local: boolean;
@@ -145,6 +150,10 @@ export class AnthropicProvider implements LlmProvider {
 
   clear(): void {
     this.messages.length = 0;
+  }
+
+  remember(user: string, assistant: string): void {
+    this.messages.push({ role: "user", content: user }, { role: "assistant", content: assistant });
   }
 
   // "Connection error." alone does not tell the user that Ollama is simply not running.
@@ -251,7 +260,8 @@ export class GeminiProvider implements LlmProvider {
   // Kept for the header; Gemini requests are the same in both modes.
   mode: Mode = "quick";
   private readonly client: GoogleGenAI;
-  private readonly model: string;
+  // Not readonly: /model switches it within the provider, keeping the conversation.
+  model: string;
   private readonly cwd: string;
   private readonly contents: GeminiContent[] = [];
 
@@ -268,6 +278,10 @@ export class GeminiProvider implements LlmProvider {
 
   clear(): void {
     this.contents.length = 0;
+  }
+
+  remember(user: string, assistant: string): void {
+    this.contents.push({ role: "user", parts: [{ text: user }] }, { role: "model", parts: [{ text: assistant }] });
   }
 
   async check(prompt: string): Promise<AgentTurnResult> {
@@ -393,7 +407,8 @@ export class OpenAIProvider implements LlmProvider {
   confirmTool: ConfirmTool | undefined;
   mode: Mode;
   private readonly apiKey: string;
-  private readonly model: string;
+  // Not readonly: /model switches it within the provider, keeping the conversation.
+  model: string;
   private readonly cwd: string;
   private readonly baseURL: string;
   private readonly timeoutMs: number;
@@ -442,6 +457,10 @@ export class OpenAIProvider implements LlmProvider {
 
   clear(): void {
     this.messages.length = 0;
+  }
+
+  remember(user: string, assistant: string): void {
+    this.messages.push({ role: "user", content: user }, { role: "assistant", content: assistant });
   }
 
   async check(prompt: string): Promise<AgentTurnResult> {
