@@ -174,3 +174,34 @@ test("/mode command: reports, switches, and rejects unknown modes", () => {
   assert.equal(bad.mode, "deep");
   assert.match(bad.message, /Unknown mode "fast"/);
 });
+
+test("hosted Claude: quick sends each model's documented thinking-off value, never temperature on 4.6 and later", async () => {
+  const fake = await fakeServer("anthropic");
+  try {
+    const cases = [
+      // [model, quick thinking type (undefined = no field), temperature 0 sent on a check]
+      ["claude-sonnet-5-5", "between_tools", false],
+      ["claude-haiku-5-5", "disabled", false],
+      ["claude-opus-5-5", undefined, false],
+      ["claude-fable-5-2", undefined, false],
+      ["claude-opus-4-7", "disabled", false],
+      ["claude-sonnet-4-20250514", undefined, true],
+      ["claude-3-5-haiku-20241022", undefined, true],
+    ];
+    for (const [model, quickThinking, temperatureZero] of cases) {
+      fake.bodies.length = 0;
+      const p = new AnthropicProvider({ apiKey: "k", model, cwd: os.tmpdir(), baseURL: fake.base, maxRetries: 0 });
+      await p.check("x");
+      p.mode = "deep";
+      await p.check("x");
+      const [quick, deep] = fake.bodies;
+      if (quickThinking) assert.deepEqual(quick.thinking, { type: quickThinking }, model);
+      else assert.equal("thinking" in quick, false, model);
+      assert.equal("thinking" in deep, false, `${model}: deep keeps the model's default thinking`);
+      assert.equal("temperature" in quick, temperatureZero, `${model} temperature`);
+      if (temperatureZero) assert.equal(quick.temperature, 0);
+    }
+  } finally {
+    await fake.close();
+  }
+});

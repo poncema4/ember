@@ -18,8 +18,8 @@ test("providerLabel returns human readable provider names", () => {
 test("providerModelCatalog includes active model and defaults", () => {
   const catalog = providerModelCatalog("openai", { OPENAI_MODEL: "gpt-5.2" });
   assert.equal(catalog[0], "gpt-5.2");
-  assert.ok(catalog.includes("gpt-4.1"));
-  assert.ok(catalog.includes("o4-mini"));
+  assert.ok(catalog.includes("gpt-6.2-sol"));
+  assert.ok(catalog.includes("gpt-6-luna"));
 });
 
 test("providerModelCatalog merges custom environment models", () => {
@@ -44,7 +44,7 @@ test("providerAdditionalModelOptions are picker-friendly", () => {
 test("openrouter catalog includes provider-qualified model ids", () => {
   const catalog = providerModelCatalog("openrouter", { OPENROUTER_MODEL: "anthropic/claude-sonnet-4" });
   assert.equal(catalog[0], "anthropic/claude-sonnet-4");
-  assert.ok(catalog.includes("google/gemini-2.5-flash"));
+  assert.ok(catalog.includes("google/gemini-helium"));
   assert.ok(catalog.includes("openai/gpt-oss-120b"));
 });
 
@@ -53,5 +53,5 @@ test("bedrock catalog includes current Anthropic Bedrock ids", () => {
     BEDROCK_MODEL: "us.anthropic.claude-sonnet-4-20250514-v1:0",
   });
   assert.equal(catalog[0], "us.anthropic.claude-sonnet-4-20250514-v1:0");
-  assert.ok(catalog.includes("us.anthropic.claude-3-7-sonnet-20250219-v1:0"));
+  assert.ok(catalog.includes("anthropic.claude-sonnet-5-5"));
 });

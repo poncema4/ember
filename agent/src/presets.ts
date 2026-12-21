@@ -60,15 +60,20 @@ export const PROVIDER_CHOICES: readonly ProviderChoice[] = [
   },
   // --- cloud presets, alphabetical ---
   {
+    // Source: https://platform.claude.com/docs/en/about-claude/models/overview (claude-sonnet-5-5,
+    // the speed/intelligence balance, as the default; claude-fable-5-2, claude-opus-5-5 and
+    // claude-haiku-5-5). Sampling and thinking rules for these models: see claudeTakesTemperatureZero
+    // and claudeQuickThinking in providers.ts.
     id: "anthropic",
     provider: "anthropic",
     label: "Anthropic (Claude)",
     hint: "needs an Anthropic API key",
-    defaultModel: "claude-sonnet-4-20250514",
-    models: ["claude-sonnet-4-20250514", "claude-opus-4-1-20250805", "claude-3-5-haiku-20241022"],
+    defaultModel: "claude-sonnet-5-5",
+    models: ["claude-sonnet-5-5", "claude-fable-5-2", "claude-opus-5-5", "claude-haiku-5-5"],
     keyVar: "ANTHROPIC_API_KEY",
     modelVar: "ANTHROPIC_MODEL",
     keyHelpUrl: "https://platform.claude.com/keys/api-keys",
+    source: "https://platform.claude.com/docs/en/about-claude/models/overview",
   },
   {
     // Source: https://api-docs.deepseek.com/ (base URL, Bearer DEEPSEEK_API_KEY),
@@ -89,15 +94,21 @@ export const PROVIDER_CHOICES: readonly ProviderChoice[] = [
     source: "https://api-docs.deepseek.com/",
   },
   {
+    // Source: https://ai.google.dev/gemini-api/docs/models (now served at
+    // https://aistudio.google.com/docs/models). gemini-helium is the default: the everyday model,
+    // and on the free tier (gemini-4-neon is paid only). gemini-4-neon and gemini-4-carbon are
+    // the stronger Gemini 4 models, gemini-3.8-flash the previous-generation stable Flash. The
+    // gemini-2.5 models are deprecated. Gemini 4 ignores an in-range temperature, so checks keep 0.
     id: "gemini",
     provider: "gemini",
     label: "Gemini (Google)",
     hint: "needs a Google AI Studio API key",
-    defaultModel: "gemini-2.5-flash",
-    models: ["gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.5-flash-lite"],
+    defaultModel: "gemini-helium",
+    models: ["gemini-helium", "gemini-4-neon", "gemini-4-carbon", "gemini-3.8-flash"],
     keyVar: "GEMINI_API_KEY",
     modelVar: "GEMINI_MODEL",
     keyHelpUrl: "https://aistudio.google.com/apikey",
+    source: "https://aistudio.google.com/docs/models",
   },
   {
     // Source: https://console.groq.com/docs/openai (base URL, GROQ_API_KEY, no logprobs/logit_bias/n>1,
@@ -132,16 +143,23 @@ export const PROVIDER_CHOICES: readonly ProviderChoice[] = [
     source: "https://platform.kimi.ai/docs/guide/start-using-kimi-api",
   },
   {
+    // Source: https://platform.openai.com/docs/models (now served at
+    // https://developers.openai.com/api/docs/models). gpt-6.2-sol, the everyday model, is the
+    // default; gpt-6.3-astra the flagship, gpt-6.1-terra and gpt-6-luna the faster, cheaper ones.
+    // gpt-6.2-sol and gpt-6.3-astra reject reasoning effort "none"; Ember sends no reasoning effort
+    // to a hosted server unless OPENAI_REASONING_EFFORT sets one, and retries a check without
+    // temperature when a reasoning model refuses it.
     id: "openai",
     provider: "openai",
     label: "OpenAI (ChatGPT)",
     hint: "needs an OpenAI API key",
-    defaultModel: "gpt-5-mini",
-    models: ["gpt-5-mini", "gpt-5", "gpt-5-nano", "gpt-4.1"],
+    defaultModel: "gpt-6.2-sol",
+    models: ["gpt-6.2-sol", "gpt-6.3-astra", "gpt-6.1-terra", "gpt-6-luna"],
     keyVar: "OPENAI_API_KEY",
     modelVar: "OPENAI_MODEL",
     keyHelpUrl: "https://platform.openai.com/api-keys",
     baseURL: "https://api.openai.com/v1",
+    source: "https://developers.openai.com/api/docs/models",
   },
   {
     // Source: https://openrouter.ai/docs/quickstart (base URL, Bearer OPENROUTER_API_KEY; the
@@ -189,7 +207,7 @@ export const PROVIDER_CHOICES: readonly ProviderChoice[] = [
     provider: "openai",
     label: "Other OpenAI-compatible server",
     hint: "type its address (LM Studio, vLLM, a company gateway...)",
-    defaultModel: "gpt-5-mini",
+    defaultModel: "gpt-6.2-sol",
     models: [],
     keyVar: "OPENAI_API_KEY",
     modelVar: "OPENAI_MODEL",

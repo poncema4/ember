@@ -21,14 +21,14 @@ const envSchema = z.object({
   EMBER_MODEL: z.string().min(1).default("qwen3.5:2b"),
   OLLAMA_BASE_URL: z.string().url().default("http://127.0.0.1:11434"),
   ANTHROPIC_API_KEY: z.string().optional(),
-  ANTHROPIC_MODEL: z.string().min(1).default("claude-sonnet-4-20250514"),
+  ANTHROPIC_MODEL: z.string().min(1).default("claude-sonnet-5-5"),
   GEMINI_API_KEY: z.string().optional(),
-  GEMINI_MODEL: z.string().min(1).default("gemini-2.5-flash"),
+  GEMINI_MODEL: z.string().min(1).default("gemini-helium"),
   // OPENAI_BASE_URL is validated only when the openai provider is chosen (see loadConfig), so a
   // stray value there never blocks the local default.
   OPENAI_API_KEY: z.string().optional(),
   OPENAI_BASE_URL: z.string().optional(),
-  OPENAI_MODEL: z.string().min(1).default("gpt-5-mini"),
+  OPENAI_MODEL: z.string().min(1).default("gpt-6.2-sol"),
   // Sent as reasoning_effort. Local servers default to "none": thinking models (Qwen3.5 on Ollama /v1)
   // otherwise reason for a long time before answering (measured: 25 s vs 0.8 s for a tiny reply).
   OPENAI_REASONING_EFFORT: z.string().optional(),

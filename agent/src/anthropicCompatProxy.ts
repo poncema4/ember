@@ -248,13 +248,13 @@ function defaultPortFor(provider: CompatProvider): string {
 function resolveModel(provider: CompatProvider): string {
   switch (provider) {
     case "openai":
-      return process.env.OPENAI_MODEL?.trim() || "gpt-5-mini";
+      return process.env.OPENAI_MODEL?.trim() || "gpt-6.2-sol";
     case "gemini":
-      return process.env.GEMINI_MODEL?.trim() || "gemini-2.5-flash";
+      return process.env.GEMINI_MODEL?.trim() || "gemini-helium";
     case "groq":
       return process.env.GROQ_MODEL?.trim() || "openai/gpt-oss-20b";
     case "openrouter":
-      return process.env.OPENROUTER_MODEL?.trim() || "anthropic/claude-sonnet-4";
+      return process.env.OPENROUTER_MODEL?.trim() || "anthropic/claude-sonnet-5.5";
     case "ollama":
       return process.env.OLLAMA_MODEL?.trim() || "qwen3";
     case "copilot":
@@ -542,7 +542,9 @@ async function runOpenAI(body: AnthropicMessageRequest, model: string): Promise<
           tools: compactRequest.tools,
           tool_choice: buildResponsesToolChoice(body.tool_choice, compactRequest.tools),
           parallel_tool_calls: true,
-          reasoning: { effort: "none" },
+          // "low", not "none": gpt-6.2-sol and gpt-6.3-astra reject "none", and every current
+          // model takes "low" (https://developers.openai.com/api/docs/models, checked 2026-12-21).
+          reasoning: { effort: "low" },
           store: false,
           stream: true,
           include: [],
@@ -845,7 +847,7 @@ function providerHttpError(provider: CompatProvider, status: number, model: stri
   if (status === 404 || normalized.includes("not found") || normalized.includes("unknown model")) {
     const modelHint =
       provider === "openrouter"
-        ? 'OpenRouter model ids usually look like "anthropic/claude-sonnet-4" or "google/gemini-2.5-pro".'
+        ? 'OpenRouter model ids usually look like "anthropic/claude-sonnet-5.5" or "google/gemini-4-neon".'
         : "Check the exact model id for this provider and try again.";
     return new CompatProxyError(
       `${prefix} The selected model was not found.\n${modelHint}\nProvider message: ${message}`,

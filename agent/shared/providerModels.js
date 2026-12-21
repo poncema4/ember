@@ -20,25 +20,30 @@ const PROVIDER_LABELS = {
   zai: "z.ai",
 };
 
+// Cloud model ids checked on 2026-12-21 against:
+//   bedrock    https://platform.claude.com/docs/en/about-claude/models/overview (Amazon Bedrock ID row)
+//   openai     https://developers.openai.com/api/docs/models
+//   gemini     https://aistudio.google.com/docs/models (was ai.google.dev/gemini-api/docs/models)
+//   openrouter https://openrouter.ai/api/v1/models
 const DEFAULT_MODEL_CATALOG = {
   bedrock: [
-    "us.anthropic.claude-sonnet-4-20250514-v1:0",
-    "us.anthropic.claude-3-7-sonnet-20250219-v1:0",
-    "us.anthropic.claude-3-5-sonnet-20241022-v2:0",
-    "anthropic.claude-3-5-haiku-20241022-v1:0",
+    "anthropic.claude-sonnet-5-5",
+    "global.anthropic.claude-fable-5-2",
+    "anthropic.claude-opus-5-5",
+    "anthropic.claude-haiku-5-5",
   ],
-  openai: ["gpt-5-mini", "gpt-5.2", "gpt-5-nano", "gpt-5.2-codex", "gpt-4.1", "o3-mini", "o4-mini"],
-  gemini: ["gemini-2.5-flash", "gemini-2.5-pro", "gemma-3-27b-it"],
+  openai: ["gpt-6.2-sol", "gpt-6.3-astra", "gpt-6.1-terra", "gpt-6-luna"],
+  gemini: ["gemini-helium", "gemini-4-neon", "gemini-4-carbon", "gemini-3.8-flash"],
   groq: ["openai/gpt-oss-20b", "openai/gpt-oss-120b", "qwen/qwen3-32b", "llama-3.3-70b-versatile"],
   openrouter: [
     "openrouter/free",
-    "openai/gpt-oss-20b:free",
-    "meta-llama/llama-3.3-70b-instruct:free",
-    "anthropic/claude-sonnet-4",
-    "google/gemini-2.5-flash",
-    "google/gemini-2.5-pro",
+    "z-ai/glm-5.3:free",
+    "google/gemma-4-31b-it:free",
+    "anthropic/claude-sonnet-5.5",
+    "google/gemini-helium",
+    "openai/gpt-6.2-sol",
+    "moonshotai/kimi-k3.1-pro",
     "openai/gpt-oss-120b",
-    "meta-llama/llama-3.3-70b-instruct",
   ],
   ollama: ["qwen3", "qwen2.5-coder:7b", "qwen2.5-coder:14b", "deepseek-r1:8b"],
   copilot: ["openai/gpt-4.1-mini", "openai/gpt-4.1", "openai/gpt-4o", "openai/o4-mini"],

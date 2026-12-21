@@ -57,6 +57,50 @@ export type AnthropicProviderArgs = {
   maxRetries?: number;
 };
 
+// Claude model ids as "claude-<family>-<major>[-<minor>][-<date>]" (claude-sonnet-5-5,
+// claude-opus-4-1-20250805). Older ids such as claude-3-5-haiku-20241022 and any non-Claude name
+// (a local Ollama model) give undefined.
+function claudeVersion(model: string): { family: string; version: number } | undefined {
+  const m = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?$/.exec(model.trim().toLowerCase());
+  if (!m) return undefined;
+  return { family: m[1]!, version: Number(m[2]) + (m[3] ? Number(m[3]) / 10 : 0) };
+}
+
+/**
+ * Whether a check may send temperature 0. The SDK sends anthropic-version 2023-06-01, where
+ * Claude 4.7 and later models accept only temperature 1 and Claude 4.6 with thinking only 1, and
+ * any other value is a 400 error; Fable and Mythos models take none at all. Those models get the
+ * default. Older Claude models and every non-Claude model (local Ollama) keep temperature 0.
+ * Source: https://platform.claude.com/docs/en/build-with-claude/thinking/reference/configuration#sampling-parameters
+ * (checked 2026-12-21).
+ */
+export function claudeTakesTemperatureZero(model: string): boolean {
+  const name = model.trim().toLowerCase();
+  if (/^claude-(fable|mythos)\b/.test(name)) return false;
+  const v = claudeVersion(name);
+  return !v || v.version < 4.6;
+}
+
+/**
+ * The thinking value that turns thinking off in Quick mode for a hosted Claude model, or
+ * undefined to send none. Claude Sonnet 5.5 takes "between_tools" ("disabled" is a 400 error);
+ * Claude Haiku 5.5, Opus 5, Sonnet 5 and the 4.5-4.8 models with thinking on by default take
+ * "disabled"; Claude Opus 5.5, Fable and Mythos always think and take neither. Older models do
+ * not think unless asked, so they get nothing.
+ * Source: https://platform.claude.com/docs/en/build-with-claude/thinking/turn-off and the model
+ * pages under https://platform.claude.com/docs/en/models/ (checked 2026-12-21).
+ */
+export function claudeQuickThinking(model: string): "disabled" | "between_tools" | undefined {
+  const v = claudeVersion(model);
+  if (!v) return undefined;
+  if (v.family === "sonnet" && v.version === 5.5) return "between_tools";
+  if (v.family === "opus" && v.version >= 5.5) return undefined;
+  if (v.family === "haiku" && v.version === 5.5) return "disabled";
+  if (v.version === 5 && (v.family === "opus" || v.family === "sonnet")) return "disabled";
+  if (v.version >= 4.6 && v.version < 5) return "disabled";
+  return undefined;
+}
+
 export class AnthropicProvider implements LlmProvider {
   confirmTool: ConfirmTool | undefined;
   mode: Mode;
@@ -89,10 +133,14 @@ export class AnthropicProvider implements LlmProvider {
     this.mode = args.mode ?? "quick";
   }
 
-  // Quick: thinking off (when asked for) and 2048 tokens. Deep: the model may think, with room for it.
+  // Quick: thinking off (where the model allows it) and 2048 tokens. Deep: the model may think,
+  // with room for it. A local model gets "disabled"; a hosted Claude model gets the value its
+  // documentation names, or nothing when thinking cannot be turned off or is already off.
   private extra(): { max_tokens: number; thinking?: { type: "disabled" } } {
-    const thinkingOff = this.disableThinking && this.mode === "quick";
-    return { max_tokens: maxTokensFor(this.mode), ...(thinkingOff ? { thinking: { type: "disabled" as const } } : {}) };
+    const off = this.mode !== "quick" ? undefined : this.disableThinking ? "disabled" : claudeQuickThinking(this.model);
+    // The SDK's types predate "between_tools"; the API takes it for Claude Sonnet 5.5.
+    const thinking = off ? { thinking: { type: off } as { type: "disabled" } } : {};
+    return { max_tokens: maxTokensFor(this.mode), ...thinking };
   }
 
   clear(): void {
@@ -122,7 +170,7 @@ export class AnthropicProvider implements LlmProvider {
   async check(prompt: string): Promise<AgentTurnResult> {
     const response = await this.create({
       model: this.model,
-      temperature: 0,
+      ...(claudeTakesTemperatureZero(this.model) ? { temperature: 0 } : {}),
       ...this.extra(),
       system: CHECK_SYSTEM_PROMPT,
       messages: [{ role: "user", content: prompt }],
@@ -413,7 +461,7 @@ export class OpenAIProvider implements LlmProvider {
         response = await this.post(body);
       } catch (error) {
         if (attempt >= 2 || !(error instanceof OpenAIHttpError) || error.status !== 400) throw error;
-        // OpenAI reasoning models (gpt-5-mini) reject any temperature but the default, and want
+        // OpenAI reasoning models (gpt-6.2-sol) reject any temperature but the default, and want
         // max_completion_tokens instead of max_tokens. Adjust and retry rather than fail the check.
         if ("temperature" in body && /temperature/i.test(error.body)) {
           delete body.temperature;

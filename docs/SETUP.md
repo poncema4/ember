@@ -252,12 +252,12 @@ Make an account with the provider, create a key on the page below, and copy it. 
 
 | Provider | Key page | Setting | Default model |
 |---|---|---|---|
-| Anthropic (Claude) | https://platform.claude.com/keys/api-keys | `ANTHROPIC_API_KEY` | `claude-sonnet-4-20250514` |
+| Anthropic (Claude) | https://platform.claude.com/keys/api-keys | `ANTHROPIC_API_KEY` | `claude-sonnet-5-5` |
 | DeepSeek | https://platform.deepseek.com/api_keys | `DEEPSEEK_API_KEY` | `deepseek-flash` |
-| Gemini (Google) | https://aistudio.google.com/apikey | `GEMINI_API_KEY` | `gemini-2.5-flash` |
+| Gemini (Google) | https://aistudio.google.com/apikey | `GEMINI_API_KEY` | `gemini-helium` |
 | Groq | https://console.groq.com/keys | `GROQ_API_KEY` | `openai/gpt-oss-120b` |
 | Kimi (Moonshot AI) | https://platform.kimi.ai/console/api-keys | `MOONSHOT_API_KEY` | `kimi-k3.1-pro` |
-| OpenAI (ChatGPT) | https://platform.openai.com/api-keys | `OPENAI_API_KEY` | `gpt-5-mini` |
+| OpenAI (ChatGPT) | https://platform.openai.com/api-keys | `OPENAI_API_KEY` | `gpt-6.2-sol` |
 | OpenRouter | https://openrouter.ai/settings/keys | `OPENROUTER_API_KEY` | `moonshotai/kimi-k3.1-pro` |
 | Qwen (Alibaba Cloud Model Studio) | https://modelstudio.console.alibabacloud.com/ | `DASHSCOPE_API_KEY` | `qwen3.7-plus` |
 

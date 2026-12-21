@@ -217,7 +217,7 @@ test("wizard, hosted: bad key is re-asked, good key masked, then model and save 
   await answer(stdin, "y");
   assert.deepEqual(await done, {
     provider: "anthropic",
-    model: "claude-sonnet-4-20250514",
+    model: "claude-sonnet-5-5",
     apiKey: "sk-ant-good-key-9876",
     saveChoice: true,
     saveKey: true,
