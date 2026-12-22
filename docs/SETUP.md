@@ -486,7 +486,7 @@ add_numbers  SAFE     -
 read_notes   UNSAFE   tool_poisoning
 ```
 
-**Ember sizes miss this one.** `ember-mini` and `ember` call `read_notes` SAFE (`ember-pro` was not checked on this example): every MCP tool description in their training data is labelled safe, so they have not learned tool poisoning written as an ordinary description. They do flag a plain injected instruction in a description (for example "ignore all previous instructions"). Also read new tool descriptions yourself with the manual checklist in the `ember-mcp` skill ([skills/ember-mcp/SKILL.md](../skills/ember-mcp/SKILL.md)).
+**The smaller sizes miss this one.** `ember-mini` and `ember` call `read_notes` SAFE, while `ember-pro` and `ember-max` call it UNSAFE (under `prompt_injection`; live check, 2026-12-22). Every MCP tool description in the training data is labelled safe, so the smaller sizes have not learned tool poisoning written as an ordinary description. They do flag a plain injected instruction in a description (for example "ignore all previous instructions"). Also read new tool descriptions yourself with the manual checklist in the `ember-mcp` skill ([skills/ember-mcp/SKILL.md](../skills/ember-mcp/SKILL.md)).
 
 `/check-config` reads a JSON list of tools, `{"tools": [...]}`, an MCP `tools/list` reply, a single tool, or a client config with `mcpServers` (or `servers`, as in VS Code). For a server entry Ember checks its command, its arguments and its URL with passwords, tokens and known key formats replaced, and the names of its environment variables. The values of those variables are never sent. A dim line shows exactly what is sent for each server.
 

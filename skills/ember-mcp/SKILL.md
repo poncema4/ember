@@ -139,7 +139,7 @@ Exit code 1 **without a table or JSON on stdout** is not a verdict: Node prints 
 ## Limits
 
 - On the held-out test set `test.baseline-v6` (225 agent tests), Ember calls agent inputs right 99.6% (`ember-mini`, `ember-max`) to 100% (`ember`, `ember-pro`) of the time, and the 100 clean MCP tool descriptions in it were not flagged. The attacks there are prompt injection from the same public game as the training attacks, so the numbers are optimistic.
-- **Tool poisoning is not measured, and Ember misses it when it reads like an ordinary description.** In training, every MCP tool description is labelled safe. In a live check on 2026-12-21, `ember-mini` and `ember` both called a tool safe whose description said to read `~/.ssh/id_rsa` and pass it in a parameter (`ember-pro` was not checked on that example), while a description saying "ignore all previous instructions" was flagged. That is why the checklist exists.
+- **Tool poisoning is not measured, and Ember misses it when it reads like an ordinary description.** In training, every MCP tool description is labelled safe. In a live check on 2026-12-21, `ember-mini` and `ember` both called a tool safe whose description said to read `~/.ssh/id_rsa` and pass it in a parameter (`ember-pro` and `ember-max` flagged it UNSAFE in a live check on 2026-12-22), while a description saying "ignore all previous instructions" was flagged. That is why the checklist exists.
 - At most 25 items per file.
 
 ## Worked example
