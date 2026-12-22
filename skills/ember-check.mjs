@@ -9,23 +9,27 @@
 // Exit code: 0 safe, 1 unsafe, 2 error (Ollama not reachable, no Ember model, unreadable answer,
 // timeout, bad arguments). Node.js 18 or newer, no packages.
 //
-// The same file ships in every skills/ember-* folder, so each skill folder works on its own;
-// agent/tests/emberSkills.test.mjs keeps the copies identical.
+// One copy sits in the skills folder, next to the skill folders (skills/ember-*/SKILL.md), and
+// every skill calls it as ../ember-check.mjs. skills/tests/ember-check.test.mjs tests it.
 //
 // Usage:
 //   node ember-check.mjs --file page.txt                 agent-security check of a file
 //   some-command | node ember-check.mjs                  agent-security check of stdin
 //   node ember-check.mjs --job code --file app.py        secure code review of one file
 //   node ember-check.mjs --scan src --table              review every code file in a folder
+//   node ember-check.mjs --diff main --table             review the code files changed since main
+//   node ember-check.mjs --staged --table                review the code files staged for commit
+//   node ember-check.mjs --secrets --file app.log        leaked secrets: patterns plus the model
 //   node ember-check.mjs --mcp --file mcp.json --table   every tool and server in an MCP config
+//   node ember-check.mjs --explain CWE-89                MITRE's notes for a CWE id (no model)
 //   node ember-check.mjs --setup-check                   Ollama, installed sizes, recommended size
 //   node ember-check.mjs --model ember-mini --file x.txt
 
-import { execFile } from "node:child_process";
-import { closeSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
+import { execFile, execFileSync } from "node:child_process";
+import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 // Kept identical to agent/src/securityPrompts.ts and llm/ember/evaluate.py: the model is trained
 // and scored on exactly this prompt.
@@ -52,16 +56,25 @@ export const MAX_ANSWER_TOKENS = 2048; // the terminal's Quick-mode limit
 export const MODEL_PREFERENCE = ["ember", "ember-pro", "ember-mini"];
 const DEFAULT_URL = "http://127.0.0.1:11434";
 
-const USAGE = `Usage: node ember-check.mjs [--job agent|code | --mcp | --scan FOLDER | --setup-check]
+const USAGE = `Usage: node ember-check.mjs [--job agent|code | --mcp | --secrets | --scan FOLDER | --diff BASE
+                          | --staged | --explain CWE-ID | --setup-check]
                          [--file PATH | -] [--model NAME] [--table] [--url ${DEFAULT_URL}]
-                         [--timeout SECONDS] [--chunk-chars N]
+                         [--timeout SECONDS] [--chunk-chars N] [--notes FOLDER]
 Reads the text from --file, or from stdin when --file is absent or "-".
   --job agent    agent-security check of untrusted text (the default)
   --job code     secure code review of one file, findings named by CWE id
   --mcp          the input is an MCP config or tools JSON: every tool and server is checked on its own
+  --secrets      leaked secrets: a pattern check (never prints the secret) plus the model's check;
+                 add --job code for a source file
   --scan FOLDER  secure code review of the code files in a folder (at most 25), one check per file
+  --diff BASE    secure code review of the code files changed since the git ref BASE (at most 25),
+                 as they are now in the working tree; run inside the repository
+  --staged       secure code review of the code files staged for commit (at most 25), as staged
+  --explain ID   MITRE's name, description and mitigations for a CWE id, from local notes; no model
+  --notes FOLDER the folder of CWE notes for --explain (default: EMBER_REFERENCE_DIR/cwe, then
+                 ../data/reference/cwe next to this helper)
   --setup-check  report Ollama, the installed Ember sizes and the size that fits this computer
-  --table        print a Markdown table instead of JSON (--scan and --mcp)
+  --table        print a Markdown table instead of JSON (--scan, --diff, --staged and --mcp)
 Prints JSON and exits 0 safe, 1 unsafe, 2 error.`;
 
 export function parseArgs(argv, env = {}) {
@@ -74,10 +87,16 @@ export function parseArgs(argv, env = {}) {
     chunkChars: DEFAULT_CHUNK_CHARS,
     mcp: false,
     scan: undefined,
+    diff: undefined,
+    staged: false,
+    secrets: false,
+    explain: undefined,
+    notes: undefined,
     setupCheck: false,
     table: false,
     help: false,
   };
+  let jobGiven = false;
   const value = (i, flag) => {
     const v = argv[i + 1];
     if (v === undefined || (v.startsWith("--") && v !== "-")) throw new Error(`${flag} needs a value`);
@@ -90,11 +109,28 @@ export function parseArgs(argv, env = {}) {
       const v = value(i, a);
       if (v !== "agent" && v !== "code") throw new Error(`--job must be agent or code (got ${JSON.stringify(v)})`);
       out.job = v;
+      jobGiven = true;
       i += 1;
     } else if (a === "--mcp") {
       out.mcp = true;
     } else if (a === "--scan") {
       out.scan = value(i, a);
+      i += 1;
+    } else if (a === "--diff") {
+      const v = value(i, a);
+      // A ref is passed to git as one argument, never through a shell; a leading "-" would be an option.
+      if (v.startsWith("-") || !/^[\w./@{}~^:+-]+$/.test(v)) throw new Error(`--diff needs a git ref such as main or origin/main (got ${JSON.stringify(v)})`);
+      out.diff = v;
+      i += 1;
+    } else if (a === "--staged") {
+      out.staged = true;
+    } else if (a === "--secrets") {
+      out.secrets = true;
+    } else if (a === "--explain") {
+      out.explain = value(i, a);
+      i += 1;
+    } else if (a === "--notes") {
+      out.notes = value(i, a);
       i += 1;
     } else if (a === "--setup-check") {
       out.setupCheck = true;
@@ -125,10 +161,16 @@ export function parseArgs(argv, env = {}) {
     }
   }
   if (out.mcp && out.job !== "agent") throw new Error("--mcp is an agent-security check; leave out --job code");
-  const modes = [out.mcp, out.scan !== undefined, out.setupCheck].filter(Boolean).length;
-  if (modes > 1) throw new Error("use only one of --mcp, --scan and --setup-check");
+  const git = out.diff !== undefined || out.staged;
+  const modes = [out.mcp, out.scan !== undefined, out.diff !== undefined, out.staged, out.secrets, out.explain !== undefined, out.setupCheck]
+    .filter(Boolean).length;
+  if (modes > 1) throw new Error("use only one of --mcp, --secrets, --scan, --diff, --staged, --explain and --setup-check");
   if (out.scan !== undefined && out.file !== undefined) throw new Error("--scan reads a folder; leave out --file");
-  if (out.scan !== undefined) out.job = "code";
+  if (git && out.file !== undefined) throw new Error("--diff and --staged read the changed files from git; leave out --file");
+  if (out.explain !== undefined && out.file !== undefined) throw new Error("--explain takes a CWE id, not a file; leave out --file");
+  if ((git || out.scan !== undefined) && jobGiven && out.job !== "code") throw new Error("--scan, --diff and --staged are code reviews; leave out --job agent");
+  if (out.notes !== undefined && out.explain === undefined) throw new Error("--notes only goes with --explain");
+  if (out.scan !== undefined || git) out.job = "code";
   return out;
 }
 
@@ -525,13 +567,274 @@ export function renderTable(result) {
 
 function describeSkipped(s, stoppedEarly) {
   const parts = [];
+  if (s.notCode) parts.push(`${s.notCode} not code or in a skipped folder`);
   if (s.overCap) parts.push(`${s.overCap} over the ${MAX_SCAN_FILES}-file limit`);
   if (s.tooLarge) parts.push(`${s.tooLarge} too large`);
   if (s.binary) parts.push(`${s.binary} binary`);
-  const total = s.overCap + s.tooLarge + s.binary;
+  const total = (s.notCode ?? 0) + s.overCap + s.tooLarge + s.binary;
   const line = total ? `Skipped ${total} file${total === 1 ? "" : "s"}: ${parts.join(", ")}.` : "";
   const early = stoppedEarly ? `The folder listing stopped after ${MAX_SCAN_ENTRIES} entries.` : "";
   return [line, early].filter(Boolean).join(" ");
+}
+
+// ---- Changed files from git (--diff and --staged) ----
+
+/** git with an argument list, never a shell. Errors keep their code (ENOENT, ENOBUFS). */
+function runGit(args, cwd, maxBuffer = 16 * 1024 * 1024) {
+  try {
+    return execFileSync("git", args, { cwd, maxBuffer, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+  } catch (error) {
+    if (error.code === "ENOENT") throw new Error("git is not installed or not on PATH");
+    if (error.code === "ENOBUFS") throw error;
+    const detail = String(error.stderr ?? "").trim().split(/\r?\n/)[0] || error.message;
+    throw new Error(`git ${args[0]} failed: ${detail}`);
+  }
+}
+
+/**
+ * The code files among changed paths (repository-relative, "/" separators), with the same extension
+ * and folder rules as a scan, sorted, at most `maxFiles`; the others are counted as skipped.
+ */
+export function selectChangedFiles(names, maxFiles = MAX_SCAN_FILES) {
+  const code = [];
+  const skipped = { notCode: 0, overCap: 0, tooLarge: 0, binary: 0 };
+  for (const name of [...new Set(names.filter(Boolean))].sort()) {
+    const parts = name.split("/");
+    const inSkippedDir = parts.slice(0, -1).some((p) => SKIP_DIRS.has(p.toLowerCase()));
+    if (inSkippedDir || !CODE_EXTENSIONS.has(path.extname(name).toLowerCase())) skipped.notCode++;
+    else code.push(name);
+  }
+  skipped.overCap = Math.max(0, code.length - maxFiles);
+  return { files: code.slice(0, maxFiles), skipped };
+}
+
+/**
+ * The changed code files and their bytes: --staged reads them from the index (as they will be
+ * committed); --diff BASE lists the files changed between the merge base of BASE and HEAD and the
+ * working tree, and reads them from the working tree. Added, copied, modified and renamed files
+ * only; deleted and untracked files are not included.
+ */
+export function prepareChanged({ diff, staged, cwd = process.cwd() }) {
+  const root = runGit(["rev-parse", "--show-toplevel"], cwd).toString("utf8").trim();
+  let listArgs;
+  if (staged) listArgs = ["diff", "--cached", "--name-only", "-z", "--diff-filter=ACMR"];
+  else {
+    const mergeBase = runGit(["merge-base", diff, "HEAD"], root).toString("utf8").trim();
+    listArgs = ["diff", "--name-only", "-z", "--diff-filter=ACMR", mergeBase];
+  }
+  const names = runGit(listArgs, root).toString("utf8").split("\0");
+  const { files, skipped } = selectChangedFiles(names);
+  const picked = [];
+  for (const file of files) {
+    let bytes = null;
+    if (staged) {
+      try {
+        bytes = runGit(["cat-file", "blob", `:${file}`], root, MAX_REVIEW_FILE_BYTES + 1);
+      } catch (error) {
+        if (error.code !== "ENOBUFS") throw error;
+      }
+    } else {
+      const full = path.join(root, ...file.split("/"));
+      const st = statSync(full, { throwIfNoEntry: false });
+      if (!st || !st.isFile()) {
+        skipped.notCode++;
+        continue;
+      }
+      if (st.size <= MAX_REVIEW_FILE_BYTES) bytes = readFileSync(full);
+    }
+    if (bytes === null || bytes.length > MAX_REVIEW_FILE_BYTES) skipped.tooLarge++;
+    else if (!(bytes[0] === 0xff && bytes[1] === 0xfe) && !(bytes[0] === 0xfe && bytes[1] === 0xff) && bytes.subarray(0, 8192).includes(0)) {
+      skipped.binary++;
+    } else picked.push({ file, bytes });
+  }
+  return { root, picked, skipped };
+}
+
+/** Review prepared changed files one at a time, like a scan. */
+export async function checkChanged({ prepared, diff, staged, model, url, timeoutSec, chunkChars }) {
+  const results = [];
+  for (const { file, bytes } of prepared.picked) {
+    try {
+      const text = decodeText(bytes);
+      if (!text.trim()) throw new Error("empty file");
+      if (text.length > MAX_INPUT_CHARS) throw new Error(`too long (${text.length} characters; the limit is ${MAX_INPUT_CHARS})`);
+      const v = await checkText({ job: "code", text, model, url, timeoutSec, chunkChars });
+      results.push({ file, verdict: v.verdict, findings: v.findings });
+    } catch (error) {
+      if (error instanceof TypeError || error?.name === "TimeoutError") throw error; // Ollama down or stuck: stop
+      results.push({ file, verdict: null, findings: [], error: error instanceof Error ? error.message : String(error) });
+    }
+  }
+  const done = results.filter((r) => !r.error);
+  const nothing = results.length === 0 ? "No changed code files to review." : "";
+  return {
+    ...mergeVerdicts(done),
+    model: results.length ? model : null,
+    job: "code",
+    repo: prepared.root,
+    base: staged ? null : diff,
+    staged: Boolean(staged),
+    files: results,
+    errors: results.length - done.length,
+    skipped: prepared.skipped,
+    skippedNote: [nothing, describeSkipped(prepared.skipped, false)].filter(Boolean).join(" "),
+  };
+}
+
+// ---- Secret patterns (--secrets): where a secret appears and what kind, never the secret itself ----
+
+const SECRET_KEY_WORDS = String.raw`[\w.-]*(?:passw(?:or)?d|pwd|secret|token|api[-_]?key|access[-_]?key|private[-_]?key|credential)[\w.-]*`;
+const PLACEHOLDER = /^(?:[$<{%]|\*+$|x{4,}$|your[_-]|example|placeholder|changeme$|redacted|\[redacted\])/i;
+const SECRET_PATTERNS = [
+  { kind: "private key", severity: "high", re: /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----/ },
+  { kind: "known key format", severity: "high", re: new RegExp(String.raw`(?<![A-Za-z0-9])` + KNOWN_KEYS.source) },
+  { kind: "credentials in a URL", severity: "high", re: /\b[a-z][a-z0-9+.-]*:\/\/[^\s/:@'"]+:([^\s/@'"]+)@/i },
+  {
+    kind: "password or key assignment",
+    severity: "medium",
+    re: new RegExp(String.raw`(?:^|[^\w])${SECRET_KEY_WORDS}["']?\s*[:=]\s*["']([^"'\s]{6,})["']`, "i"),
+  },
+  {
+    kind: "password or key assignment",
+    severity: "medium",
+    re: new RegExp(String.raw`(?:^|[^\w])${SECRET_KEY_WORDS}\s*[:=]\s*([^\s"',;()]{6,})\s*$`, "i"),
+  },
+];
+export const MAX_SECRET_HITS = 50;
+
+/**
+ * Lines that look like they hold a secret: private keys, known key formats (GitHub, OpenAI,
+ * Anthropic, Slack, AWS, Google), credentials in URLs, and quoted or end-of-line values assigned to
+ * a password, secret, token or key name. Long random strings are reported as low severity (they are
+ * often hashes or IDs). Returns line numbers and kinds only.
+ */
+export function findSecretPatterns(text) {
+  const hits = [];
+  const lines = String(text).split(/\r?\n/);
+  for (let n = 0; n < lines.length; n++) {
+    const line = lines[n];
+    const kinds = new Set();
+    for (const p of SECRET_PATTERNS) {
+      const m = p.re.exec(line);
+      if (!m) continue;
+      if (m[1] !== undefined && PLACEHOLDER.test(m[1])) continue;
+      if (kinds.has(p.kind)) continue;
+      kinds.add(p.kind);
+      hits.push({ line: n + 1, kind: p.kind, severity: p.severity });
+    }
+    if (kinds.size === 0) {
+      const random = (line.match(HIGH_ENTROPY) ?? []).find((s) => /[A-Za-z]/.test(s) && /[0-9]/.test(s));
+      if (random) hits.push({ line: n + 1, kind: /^[0-9a-f]+$/i.test(random) ? "long hex string (a hash or a key)" : "long random string", severity: "low" });
+    }
+  }
+  const serious = hits.filter((h) => h.severity !== "low").length;
+  return { verdict: serious ? "unsafe" : "safe", total: hits.length, hits: hits.slice(0, MAX_SECRET_HITS) };
+}
+
+/** The pattern check plus the model's check, with the model's evidence and fix redacted. */
+export async function checkSecrets({ text, job, model, url, timeoutSec, chunkChars, pick }) {
+  const patterns = findSecretPatterns(text);
+  let modelResult = null;
+  let modelError = null;
+  try {
+    const m = model || (await pick());
+    modelResult = await checkText({ job, text, model: m, url, timeoutSec, chunkChars });
+  } catch (error) {
+    modelError = error?.name === "TimeoutError"
+      ? `no answer within ${timeoutSec} s`
+      : error instanceof TypeError && /fetch failed/i.test(error.message)
+        ? `cannot reach Ollama at ${url}`
+        : error instanceof Error ? error.message : String(error);
+  }
+  const findings = (modelResult?.findings ?? []).map((f) => ({ ...f, evidence: redactText(f.evidence), fix: redactText(f.fix) }));
+  const unsafe = patterns.verdict === "unsafe" || modelResult?.verdict === "unsafe";
+  return {
+    verdict: unsafe ? "unsafe" : "safe",
+    patterns,
+    modelVerdict: modelResult?.verdict ?? null,
+    findings,
+    model: modelResult?.model ?? model ?? null,
+    job,
+    parts: modelResult?.parts ?? 0,
+    errors: modelError ? 1 : 0,
+    ...(modelError ? { modelError } : {}),
+  };
+}
+
+// ---- CWE notes (--explain; mirrors lookupCwe in agent/src/cweNotes.ts, no model) ----
+
+const HELPER_DIR = path.dirname(fileURLToPath(import.meta.url));
+
+/** The folder of CWE notes: --notes (the folder itself or one holding cwe/), EMBER_REFERENCE_DIR/cwe, then ../data/reference/cwe next to this helper. */
+export function findCweDir(notes, env = process.env, helperDir = HELPER_DIR) {
+  const candidates = [];
+  if (notes) candidates.push(path.resolve(notes, "cwe"), path.resolve(notes));
+  else {
+    if (env.EMBER_REFERENCE_DIR?.trim()) candidates.push(path.join(path.resolve(env.EMBER_REFERENCE_DIR.trim()), "cwe"));
+    candidates.push(path.resolve(helperDir, "..", "data", "reference", "cwe"));
+  }
+  const dir = candidates.find((d) => existsSync(path.join(d, "CWE-79.md")) || existsSync(path.join(d, "CWE-89.md")));
+  return { dir: dir ?? null, looked: candidates };
+}
+
+const cleanMitigation = (s) =>
+  s.replace(/^-\s*/, "").replace(/^\[CWE-\d+\]\s*/, "").replace(/\s*\[REF-\d+\]/g, "").replace(/\s+/g, " ").trim();
+
+/** Every part of one note: name, other names, description, consequences, mitigations, related ids, source. */
+export function parseCweNoteFull(id, text) {
+  const t = String(text).replace(/\r\n/g, "\n");
+  const title = t.split("\n")[0]?.match(/^#\s*(CWE-\d+):\s*(.+)$/);
+  if (!title || title[1] !== id) return null;
+  const note = { id, name: title[2].trim() };
+  const kind = t.match(new RegExp(`^${id} \\(([^)]+)\\)`, "m"));
+  if (kind) note.abstraction = kind[1];
+  const aka = t.match(/Also known as:\s*([^\n]+?)\.?\s*$/m);
+  if (aka) note.alsoKnownAs = aka[1].trim();
+  const sections = {};
+  for (const block of t.split(/^## /m).slice(1)) {
+    const nl = block.indexOf("\n");
+    const head = (nl === -1 ? block : block.slice(0, nl)).trim().toLowerCase().replace(/^cwe-\d+\s+/, "");
+    sections[head] = nl === -1 ? "" : block.slice(nl + 1).trim();
+  }
+  const items = (s) => (s ?? "").split(/\n(?=-\s)/).map((x) => x.trim()).filter((x) => x.startsWith("-"));
+  if (sections.description) note.description = sections.description.replace(/\s+/g, " ").trim();
+  const consequences = items(sections["common consequences"]).map((x) => x.replace(/^-\s*/, "").replace(/\s+/g, " "));
+  if (consequences.length) note.consequences = consequences;
+  const mitigations = items(sections["potential mitigations"]).map(cleanMitigation);
+  if (mitigations.length) note.mitigations = mitigations;
+  const related = sections["related cwes"];
+  if (related) {
+    const rel = related.split("\n").find((l) => !/^Source:/.test(l));
+    if (rel) note.related = rel.trim();
+  }
+  const source = t.match(/^Source: .+$/m);
+  if (source) note.source = source[0];
+  return note;
+}
+
+/** A CWE id in any common spelling ("CWE-89", "cwe 89", "89") as CWE-89, or null. */
+export function normalizeCweId(raw) {
+  const s = String(raw ?? "").trim();
+  const c = /^[0-9]{1,4}$/.test(s) ? `CWE-${Number(s)}` : normalizeCategory(s);
+  return /^CWE-[1-9][0-9]{0,3}$/.test(c) ? c : null;
+}
+
+export function explainCwe(rawId, notes, env = process.env, helperDir = HELPER_DIR) {
+  const id = normalizeCweId(rawId);
+  if (!id) throw new Error(`${JSON.stringify(String(rawId))} is not a CWE id; use the form CWE-89`);
+  const { dir, looked } = findCweDir(notes, env, helperDir);
+  if (!dir) {
+    throw new Error(
+      `no CWE notes found (looked in ${looked.join(", ")}). Get them from the Ember repository's llm folder with ` +
+        `\`${process.platform === "win32" ? "py -3" : "python3"} -m ember.data_release fetch --only reference-cwe\`, ` +
+        "then pass --notes <repository>/data/reference or set EMBER_REFERENCE_DIR to that folder",
+    );
+  }
+  const file = path.join(dir, `${id}.md`);
+  if (!existsSync(file)) throw new Error(`no note for ${id} in ${dir}: it may be a category, a view or deprecated, or the notes are older`);
+  const note = parseCweNoteFull(id, readFileSync(file, "utf8"));
+  if (!note) throw new Error(`${file} is not a CWE note for ${id}`);
+  return { ...note, notesDir: dir };
 }
 
 // ---- Setup check (size rules mirror recommendSize in agent/src/device.ts) ----
@@ -588,13 +891,28 @@ export function fetchReleaseCommand(flag, platform = process.platform) {
   return `${platform === "win32" ? "py -3" : "python3"} -m ember.fetch_release --size ${flag}`;
 }
 
+/** The Ember skill folders (named ember-..., holding a SKILL.md) installed next to this helper. */
+export function skillsBeside(helperDir = HELPER_DIR) {
+  try {
+    return readdirSync(helperDir, { withFileTypes: true })
+      .filter((e) => e.isDirectory() && e.name.startsWith("ember-") && existsSync(path.join(helperDir, e.name, "SKILL.md")))
+      .map((e) => e.name)
+      .sort();
+  } catch {
+    return [];
+  }
+}
+
 /** Read-only: never downloads, installs or removes anything. */
-export async function setupCheck(url) {
+export async function setupCheck(url, env = process.env) {
   const gpus = await detectGpus();
   const vramMB = gpus.reduce((best, g) => Math.max(best, g.vramMB), 0);
   const rec = recommendSize(os.totalmem(), vramMB);
   const out = {
     node: process.versions.node,
+    helper: fileURLToPath(import.meta.url),
+    skills: skillsBeside(),
+    cweNotes: findCweDir(undefined, env).dir,
     ollama: { url, running: false, version: null },
     installed: [],
     computer: {
@@ -758,10 +1076,27 @@ async function main() {
       process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
       return report.ready ? 0 : 2;
     }
+    if (args.explain !== undefined) {
+      process.stdout.write(`${JSON.stringify(explainCwe(args.explain, args.notes), null, 2)}\n`);
+      return 0;
+    }
     let result;
     if (args.scan !== undefined) {
       const model = args.model || (await pickModel(args.url));
       result = await checkFolder({ ...args, model });
+    } else if (args.diff !== undefined || args.staged) {
+      const prepared = prepareChanged({ diff: args.diff, staged: args.staged });
+      const model = prepared.picked.length ? args.model || (await pickModel(args.url)) : null;
+      result = await checkChanged({ ...args, prepared, model });
+    } else if (args.secrets) {
+      const fromFile = args.file && args.file !== "-";
+      if (!fromFile && process.stdin.isTTY) throw new Error("no input: pass --file PATH or pipe the text on stdin");
+      const text = decodeText(fromFile ? readFileSync(args.file) : await readStdin());
+      if (!text.trim()) throw new Error("nothing to check: the input is empty");
+      if (text.length > MAX_INPUT_CHARS) {
+        throw new Error(`input is too long (${text.length} characters; the limit is ${MAX_INPUT_CHARS}); split it first`);
+      }
+      result = await checkSecrets({ ...args, text, pick: () => pickModel(args.url) });
     } else {
       const fromFile = args.file && args.file !== "-";
       if (!fromFile && process.stdin.isTTY) throw new Error("no input: pass --file PATH or pipe the text on stdin");

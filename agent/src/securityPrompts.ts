@@ -75,7 +75,7 @@ export type Verdict = { verdict: "safe" | "unsafe"; findings: Finding[] };
 // Local models (every Ember size) run with a 4,096-token context (num_ctx in their Modelfile), and
 // Ollama cuts a longer prompt without an error. So for a local model a longer input is checked in
 // parts of this many characters, overlapping so text cut at a boundary is seen whole once. Same rule
-// as DEFAULT_CHUNK_CHARS and CHUNK_OVERLAP_CHARS in skills/*/ember-check.mjs.
+// as DEFAULT_CHUNK_CHARS and CHUNK_OVERLAP_CHARS in skills/ember-check.mjs.
 export const LOCAL_PART_CHARS = 6_000;
 export const LOCAL_PART_OVERLAP_CHARS = 300;
 

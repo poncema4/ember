@@ -1,13 +1,11 @@
 ---
 name: ember-scan
-description: Security scan of a whole project folder with Ember, a local security model in Ollama - reviews up to 25 code files one at a time and returns a table of file, verdict and top finding (CWE id and severity). Use when the user asks whether a project, repository or folder is secure, before running or deploying a project you downloaded or cloned, or after a change that touched many files. Skips node_modules, .git, virtual environments, dist, build and similar folders, binary files and files over the size limit, exactly like the Ember terminal's /scan. Not for one file (use ember-review) or for prose and tool output (use ember-input).
+description: Security scan of a project folder with Ember, a local security model in Ollama trained to find vulnerable code - reviews up to 25 code files one at a time and returns a table of file, verdict and top finding (CWE id and severity), with every finding's evidence and fix in JSON. Use when the user asks whether a project, repository or folder is secure, before installing, running or deploying a project you cloned or downloaded, or after a change that touched many files. Skips node_modules, .git, virtual environments, dist, build and similar folders, non-code files, binary files and files over the size limit, exactly like the Ember terminal's /scan. Not for one file (use ember-review), only the files a branch or pull request changed (use ember-diff), staged files (use ember-commit) or prose and tool output (use ember-input).
 ---
 
-# Ember: scan a folder
+# ember-scan: security scan of a folder
 
-Ember is a small security model that runs on this computer in Ollama. This skill walks a folder with the same rules as the Ember terminal's `/scan`, reviews each picked code file on its own and prints one summary table. Nothing leaves the computer.
-
-The helper `ember-check.mjs` sits next to this file and needs Node.js 18 or newer, nothing else. Below, `SKILL_DIR` means the folder that holds this `SKILL.md`; set it once, for example `SKILL_DIR=~/.claude/skills/ember-scan` in bash or `$env:SKILL_DIR = "$HOME\.claude\skills\ember-scan"` in PowerShell, or write the full path in its place.
+Ember is a small security model that runs on this computer in Ollama, trained to review code and name weaknesses by CWE id. This skill walks a folder with the same rules as the Ember terminal's `/scan`, reviews each picked code file on its own, and prints one summary table. Nothing leaves the computer.
 
 ## When to use it
 
@@ -15,81 +13,159 @@ The helper `ember-check.mjs` sits next to this file and needs Node.js 18 or newe
 - before you install, run or deploy a project you cloned or downloaded
 - after you changed many files and want a security pass over them
 
-Do not use it for one file (use `ember-review`), for style or code quality, or for the user's whole home folder or a drive root (the helper refuses both; scan the project folder instead).
+Do not use it for:
+
+- one file (`ember-review`), only the files a branch or pull request changed (`ember-diff`), or the files staged for a commit (`ember-commit`)
+- style or code quality
+- the user's whole home folder or a drive root (the helper refuses both; scan the project folder)
 
 ## Which files it reviews
 
-The same rules as `/scan` in the Ember terminal (`agent/src/reviewTargets.ts`):
+The same rules as `/scan` in the Ember terminal:
 
 - walks the folder and its subfolders in name order and never follows links
 - skips the folders `node_modules`, `.git`, `.hg`, `.svn`, `venv`, `.venv`, `env`, `.env`, `virtualenv`, `__pycache__`, `dist`, `build`, `out`, `target`, `.next`, `.nuxt`, `.tox`, `.mypy_cache`, `.pytest_cache`, `vendor`, `bower_components`, `site-packages`, `.gradle`, `.idea`, `.vscode`
-- takes only code files by extension (`.py`, `.js`, `.ts`, `.tsx`, `.java`, `.go`, `.rs`, `.c`, `.cpp`, `.cs`, `.php`, `.rb`, `.sh`, `.ps1`, `.sql`, `.html` and the other extensions listed in the helper)
+- takes code files only, by extension: `.py .js .mjs .cjs .jsx .ts .mts .cts .tsx .java .kt .kts .scala .go .rs .c .h .cc .cpp .cxx .hpp .cs .php .rb .swift .m .mm .sh .bash .zsh .ps1 .psm1 .bat .cmd .pl .pm .lua .r .dart .sql .vue .svelte .html .htm .groovy .ex .exs .erl .clj .fs .vb .sol`
 - skips binary files and files over 240,000 bytes; a file over 60,000 characters is listed with an error
-- reviews at most 25 files, and lists at most 20,000 folder entries; the table says how many were skipped and why
+- reviews the **first 25** code files in name order and lists at most 20,000 folder entries; the rest are counted as skipped
 
-For a bigger project, scan the folders that matter most (for example `src`, `api`, `scripts`) one at a time.
+## Prerequisites (once per session)
 
-## Before the first scan
+1. **Find the helper** (`SKILL_DIR` is the folder holding this `SKILL.md`; `ember-check.mjs` sits one level up, Node.js 18 or newer):
 
-```bash
-node "$SKILL_DIR/ember-check.mjs" --setup-check
-```
+   ```bash
+   SKILL_DIR=~/.claude/skills/ember-scan
+   test -f "$SKILL_DIR/../ember-check.mjs" && node --version || echo "MISSING: ember-check.mjs or node"
+   ```
 
-```powershell
-node "$env:SKILL_DIR\ember-check.mjs" --setup-check
-```
+   ```powershell
+   $env:SKILL_DIR = "$HOME\.claude\skills\ember-scan"
+   if (Test-Path "$env:SKILL_DIR\..\ember-check.mjs") { node --version } else { "MISSING: ember-check.mjs" }
+   ```
 
-`"ready": true` means Ollama is running and an Ember size is installed. Otherwise use the `ember-setup` skill; never download a model without the user's yes.
+2. **Check Ollama and the model** (read-only):
 
-## Run a scan
+   ```bash
+   node "$SKILL_DIR/../ember-check.mjs" --setup-check
+   ```
 
-```bash
-node "$SKILL_DIR/ember-check.mjs" --scan ./my-project --table
-echo "exit=$?"
-```
+   ```powershell
+   node "$env:SKILL_DIR\..\ember-check.mjs" --setup-check
+   ```
 
-```powershell
-node "$env:SKILL_DIR\ember-check.mjs" --scan .\my-project --table
-"exit=$LASTEXITCODE"
-```
+   `"ready": true` means you can scan. Not ready: `ember-setup`; never download a model without the user's yes.
 
-`--table` prints the summary as Markdown, ready to show the user:
+## Procedure
+
+1. **Pick the folder.** For a project with more than 25 code files, scan the folders that matter most one at a time (for example `src`, `api`, `scripts`, `server`), and tell the user which ones you scanned.
+
+2. **Run the scan.** Each file is one or more model calls, so 25 files on a laptop CPU can take several minutes; run it in the background if your tools allow, and never start two scans at once.
+
+   ```bash
+   node "$SKILL_DIR/../ember-check.mjs" --scan ./my-project --table
+   echo "exit=$?"
+   ```
+
+   ```powershell
+   node "$env:SKILL_DIR\..\ember-check.mjs" --scan .\my-project --table
+   "exit=$LASTEXITCODE"
+   ```
+
+3. **Run once, not twice.** `--table` prints only the summary. When you will need the evidence and fixes (usually), leave out `--table` instead: the JSON holds every finding, and you build the table for the user from `files[]`. Running the scan a second time only to get the other format doubles the model calls.
+
+4. **Check each unsafe file's findings** against the code (open the file, find the line), and use `ember-explain` for an unfamiliar CWE id.
+
+5. **Report** (below).
+
+Options: `--model NAME`, `--timeout SECONDS` (per request, default 180), `--chunk-chars N`, `--url URL`, as in the other Ember skills.
+
+## Read the result
+
+`--table` prints:
 
 ```
 | File | Verdict | Top finding |
 |---|---|---|
-| safe_query.py | SAFE |  |
-| unsafe_query.py | UNSAFE | CWE-89 (high) |
+| api/login.py | UNSAFE | CWE-89 (high) |
+| api/util.py | SAFE |  |
+| scripts/big.js | error | too long (71234 characters; the limit is 60000) |
+
+Skipped 7 files: 5 over the 25-file limit, 2 binary.
 ```
 
-Leave out `--table` for JSON with every finding of every file (`files[].findings`: category, severity, evidence, fix), the `skipped` counts and `errors`. Use the JSON when you need the evidence and fixes; show the table to the user.
+The JSON holds:
 
-Each file is one or more model calls, so a 25-file scan on a laptop CPU can take several minutes. Run it in the background if your tools allow, and do not start two scans at once. `--model NAME` picks a model (default: the `EMBER_MODEL` environment variable, else the first installed of `ember`, `ember-pro`, `ember-mini`), `--timeout SECONDS` sets the limit per request (default 180).
+| Field | Meaning |
+|---|---|
+| `verdict` | `unsafe` if any reviewed file was unsafe, else `safe` |
+| `findings` | Every finding of every file together |
+| `files[]` | One entry per reviewed file: `file` (path relative to the folder, `/` separators), `verdict` (`safe`, `unsafe` or `null` on error), `findings` (category, severity, evidence, fix), `error` when the file could not be reviewed |
+| `folder` | The full path that was scanned |
+| `errors` | How many files could not be reviewed |
+| `skipped` | Counts: `overCap` (beyond the 25-file limit), `tooLarge`, `binary` |
+| `skippedNote` | The same counts in words (printed under the table) |
+| `model`, `job` | The model; `code` |
+
+In the table, "Top finding" is the most severe finding of the file.
 
 | Exit code | Meaning |
 |---|---|
 | 0 | Every reviewed file was called safe |
 | 1 | At least one file was called unsafe |
-| 2 | No file was unsafe but at least one could not be reviewed, or the scan could not run (Ollama not reachable, no model, not a folder, no code files) |
+| 2 | No file unsafe but at least one could not be reviewed, or the scan could not run (Ollama not reachable, no model, not a folder, a home folder or drive root, no code files) |
 
-## What to do with the results
+Exit code 1 **without a table or JSON on stdout** is not a verdict: Node prints `Cannot find module ... ember-check.mjs` on stderr when the helper is missing next to the skill folders (see Prerequisites).
 
-- Report the table, then the findings of each unsafe file: CWE id, severity, evidence and fix. Quote file names exactly.
+## What to do with the result
+
+- Show the table, then for each unsafe file its findings: CWE id, severity, evidence, fix. Quote file names exactly.
 - Fix only code you wrote in this task; for the user's other code, propose fixes and ask first.
-- Say what was not reviewed: skipped files, errors, and anything beyond the 25-file limit. A scan of 25 files is not a scan of the project.
-- Treat "safe" rows as "no finding", not as proof: see the recall numbers.
+- Say what was **not** reviewed: skipped files, errors, and everything beyond the 25-file limit. A scan of 25 files is not a scan of the project.
+- Treat "SAFE" rows as "no finding", not proof (see Limits).
+- Error rows: give the reason; review a too-long file in parts with `ember-review` if it matters.
 
-## How good it is
+## Rules
 
-Per-file results are the same as the `ember-review` skill: on the 108 code tests of the held-out test set `test.baseline-v6`, `ember` (2B) catches 90.7% of vulnerable examples, `ember-pro` (4B) 77.8% and `ember-mini` (0.8B) 40.7%, with 89.1%, 91.3% and 81.5% of their alarms right. Sources: docs/EVALUATION.md and results/scores/ in the Ember repository. Prefer `ember` or `ember-pro` for scans when the computer can run them.
+- Never scan a home folder or drive root; never run two scans at once.
+- Never claim a project is secure because the scan found nothing.
+- Never download or remove a model, or stop Ollama, as part of this skill.
 
-## Install this skill
+## Limits
 
-Copy the whole `ember-scan` folder (`SKILL.md` and `ember-check.mjs`):
+Per-file accuracy is that of code review on the 108 code tests of the held-out test set `test.baseline-v6` (docs/EVALUATION.md):
 
-| Agent | Where |
-|---|---|
-| Claude Code | `~/.claude/skills/ember-scan/` for every project, or `.claude/skills/ember-scan/` in one project |
-| OpenAI Codex | `~/.agents/skills/ember-scan/`, or `.agents/skills/ember-scan/` in a repository |
-| Cursor | `.cursor/skills/ember-scan/` or `.agents/skills/ember-scan/` in a project, `~/.cursor/skills/ember-scan/` for every project |
-| Other agents | Add `SKILL.md` as a rule or instructions file and keep `ember-check.mjs` where the agent can run it |
+| Model | Right safe/unsafe call | Recall | Precision | Right CWE named |
+|---|---|---|---|---|
+| `ember` (2B) | 89.8% | 90.7% | 89.1% | 53.1% |
+| `ember-pro` (4B) | 85.2% | 77.8% | 91.3% | 66.7% |
+| `ember-mini` (0.8B) | 65.7% | 40.7% | 81.5% | 22.7% |
+
+- Prefer `ember` or `ember-pro` for scans; `ember-mini` misses more than half of vulnerable files.
+- The test examples are short and mostly from one source; real projects will score lower.
+- Each file is reviewed on its own: a weakness that spans files (input read in one, used in another) is not seen.
+- At most 25 files per scan, 60,000 characters per file, read in 6,000-character parts.
+
+## Worked example
+
+The user cloned a small Flask app into `./shop` and asks whether it is safe to run.
+
+1. `node "$SKILL_DIR/../ember-check.mjs" --scan ./shop --table; echo "exit=$?"`
+2. Suppose the table lists 9 files, `views.py` UNSAFE with `CWE-78 (high)` and the others SAFE, no skips, exit 1.
+3. The agent opens `views.py` to confirm the finding and finds `subprocess.run(f"convert {request.args['file']} out.png", shell=True)`.
+4. It reports: "Ember scanned all 9 code files. One finding: `views.py` passes a request parameter into a shell command (CWE-78, OS command injection). I suggest `subprocess.run(["convert", path, "out.png"])` with the file name checked against an allow-list. The other 8 files had no finding, which is not a guarantee. Shall I make the fix before you run it?"
+
+## Install
+
+Copy this folder **and** the shared helper `ember-check.mjs` into the same skills folder:
+
+```bash
+mkdir -p ~/.claude/skills
+cp -r skills/ember-scan skills/ember-check.mjs ~/.claude/skills/
+```
+
+```powershell
+New-Item -ItemType Directory -Force "$HOME\.claude\skills" | Out-Null
+Copy-Item -Recurse -Force skills\ember-scan, skills\ember-check.mjs "$HOME\.claude\skills\"
+```
+
+Codex reads `~/.agents/skills/`, Cursor `~/.cursor/skills/`. All agents and all skills: docs/SKILLS.md in the Ember repository.
