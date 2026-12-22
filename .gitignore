@@ -11,8 +11,8 @@ dist/
 __pycache__/
 *.pyc
 
-# Data and model files are never committed. Finished models may be published as GitHub Releases
-# (pc/setup-and-run.ps1 asks first); the training data is not.
+# Data and model files are never committed. Finished models are published as GitHub Releases, and the
+# processed data separately in poncema4/ember-data; raw downloads never.
 data/
 models/
 output/

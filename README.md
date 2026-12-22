@@ -171,7 +171,7 @@ Every model is scored on held-out test examples that are never used in training.
 What this shows:
 
 - **Every Ember size beats its plain base model.** Overall (both jobs), Ember Mini is right 88.6% of the time against 62.8% for plain `qwen3.5:0.8b`, Ember (2B) 96.7% against 67.6% for plain `qwen3.5:2b`, Ember Pro 95.2% against 83.8% for plain `qwen3.5:4b`, and Ember Max 92.5% against 79.6% for plain `qwen3.5:9b`.
-- **Bigger is not always better here.** Ember (2B) scores highest overall, then Ember Pro and Ember Max. All four were trained on the same data; Ember Max made one pass over its fine-tuning examples where Ember and Ember Pro made two, which kept its build to about 4 hours.
+- **Bigger is not always better here.** Ember (2B) scores highest overall, then Ember Pro and Ember Max. All four were fine-tuned from the same labelled sources (Ember Mini without continued pre-training); Ember Max made one pass over its fine-tuning examples where Ember and Ember Pro made two, which kept its build to about 4 hours.
 - **For code review, `ember` (2B) is the best choice.** It catches the most vulnerable code (90.7% recall, against 77.8% for `ember-pro` and 59.3% for `ember-max`). The larger sizes are more careful: 94.1% of `ember-max`'s alarms and 91.3% of `ember-pro`'s are right, and they name the right CWE more often (68.8% and 66.7% against 53.1%), but they call more vulnerable code safe. `ember-mini` misses most vulnerable code (40.7% recall), so a "safe" from it on code is weak evidence.
 - **The plain models** either call almost all code unsafe (`qwen3.5:0.8b`: 98.1% recall, 51.5% precision; `qwen3.5:2b`: 90.7% recall, 52.1% precision, and the right CWE only 4.1% of the time) or are right on code only 58.3% and 65.7% of the time (`qwen3.5:4b`, `qwen3.5:9b`). Plain `qwen3.5:2b` also lets 43% of the attacks through, where Ember (2B) catches all of them.
 - **The agent score is optimistic.** The test attacks come from the same game (Lakera Gandalf) as the training attacks, and no test set measures tool poisoning ([the known gap](#what-a-check-looks-like)).
@@ -221,7 +221,7 @@ The full index is [docs/README.md](docs/README.md). New to Ember or to language 
 agent/   TypeScript terminal agent (setup, /check, /review, /scan, providers, tools) and Claude-format proxies
 llm/     Python: data converters, corpus, pre-training, fine-tuning, packaging, scoring, retrieval, a tiny GPT
 docs/    setup guide, models, training, evaluation, data register, PC build guide
-results/ every scoring run, the laptop training logs and the corpus leak check (the record behind the scores)
+results/ every scoring run, the training logs and the corpus leak check (the record behind the scores)
 pc/      one-click Windows build scripts (NVIDIA GPU)
 skills/  agent skills for Claude Code, Codex, Cursor and others (one folder per skill) and their shared helper ember-check.mjs
 scripts/ start the terminal agent: Ember-Terminal.cmd (Windows, one double-click), ember-terminal.sh (macOS/Linux)

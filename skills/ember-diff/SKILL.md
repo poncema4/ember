@@ -150,6 +150,7 @@ Per-file accuracy is that of code review on the 108 code tests of the held-out t
 |---|---|---|---|---|
 | `ember` (2B) | 89.8% | 90.7% | 89.1% | 53.1% |
 | `ember-pro` (4B) | 85.2% | 77.8% | 91.3% | 66.7% |
+| `ember-max` (9B) | 77.8% | 59.3% | 94.1% | 68.8% |
 | `ember-mini` (0.8B) | 65.7% | 40.7% | 81.5% | 22.7% |
 
 - `ember-mini` misses more than half of vulnerable files; prefer `ember` or `ember-pro`.

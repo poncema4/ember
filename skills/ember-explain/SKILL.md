@@ -150,7 +150,7 @@ Fields MITRE has no data for are left out.
 
 - The notes cover MITRE's weakness entries (about 950 in version 5.1); category and view ids have no note.
 - They are a snapshot (the version is in `source`); newer CWE entries are missing until the notes are refreshed.
-- The lookup explains the id; it does not confirm that the code has that weakness. Ember names the right CWE for 53.1% (`ember`), 66.7% (`ember-pro`) and 22.7% (`ember-mini`) of the vulnerable code it catches on `test.baseline-v6`, so check that the explanation matches the code before you use it.
+- The lookup explains the id; it does not confirm that the code has that weakness. Ember names the right CWE for 53.1% (`ember`), 66.7% (`ember-pro`), 68.8% (`ember-max`) and 22.7% (`ember-mini`) of the vulnerable code it catches on `test.baseline-v6`, so check that the explanation matches the code before you use it.
 
 ## Worked example
 

@@ -152,6 +152,7 @@ Measured on the held-out test set `test.baseline-v6` (333 tests, never used in t
 |---|---|---|---|---|
 | `ember` (2B) | 100% | 100% | 100% | 96.7% |
 | `ember-pro` (4B) | 100% | 100% | 100% | 95.2% |
+| `ember-max` (9B) | 99.6% | 100% | 99.2% | 92.5% |
 | `ember-mini` (0.8B) | 99.6% | 99.2% | 100% | 88.6% |
 
 - The agent tests cover **prompt injection** only. Their attacks come from the same public game (Lakera Gandalf) as the training attacks; indirect injections hidden in documents are not measured.

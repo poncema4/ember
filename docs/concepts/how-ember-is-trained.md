@@ -108,8 +108,8 @@ That is why the exam on held-out tests, not the loss, decides quality.
 |---|---|---|---|---|
 | Ember Mini | laptop CPU | not done (fine-tune only) | final 0.179 (measured once, at the end, on 40 validation examples); training loss 0.702 at the first step, 0.164 at the last | release `ember-mini-20261221`; `results/training/2026-12-21_ember-mini_train_log.jsonl` |
 | Ember | NVIDIA GPU (RTX 5070 Ti), quick build | 2.429 to 1.546 (9,928,704 tokens, 1 h 13 min) | 0.624 to 0.099 (1,200 examples, 2 epochs, 14 min) | release `ember-20261221` |
-| Ember Pro | NVIDIA GPU (RTX 5070 Ti), quick build | 1.972 to 1.318 (9,928,704 tokens, 2 h 43 min) | 0.461 to 0.072 (1,458 examples, 2 epochs, 24 min) | release `ember-pro-20261221`; `results/training/2026-12-21_ember-pro_*_log.jsonl` |
-| Ember Max | NVIDIA GPU (RTX 5070 Ti), quick build, 4-bit base (QLoRA) | 1.847 to 1.258 (9,928,704 tokens, 3 h 43 min) | 0.583 to 0.069 (1,658 examples, 1 epoch, 17 min) | release `ember-max-20261222`; `results/training/2026-12-22_ember-max_*_log.jsonl` |
+| Ember Pro | NVIDIA GPU (RTX 5070 Ti), quick build | 1.972 to 1.318 (9,928,704 tokens, 2 h 43 min) | 0.461 to 0.072 (1,456 examples, 2 epochs, 24 min) | release `ember-pro-20261221`; `results/training/2026-12-21_ember-pro_*_log.jsonl` |
+| Ember Max | NVIDIA GPU (RTX 5070 Ti), quick build, 4-bit base (QLoRA) | 1.847 to 1.258 (9,928,704 tokens, 3 h 43 min) | 0.583 to 0.069 (1,656 examples, 1 epoch, 17 min) | release `ember-max-20261222`; `results/training/2026-12-22_ember-max_*_log.jsonl` |
 
 The release notes are shown by `gh release view <tag> --repo poncema4/ember`. Remember the limits above when reading this table: the numbers say each run learned, not which model is better.
 

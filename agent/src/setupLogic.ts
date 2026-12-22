@@ -725,7 +725,7 @@ export const KNOWN_MODEL_SIZES: Record<string, string> = {
   "ember-mini:latest": "about 834 MB",
   "ember:latest": "about 2.1 GB",
   "ember-pro:latest": "about 2.8 GB",
-  "ember-max:latest": "about 6 GB",
+  "ember-max:latest": "about 5.8 GB",
 };
 
 export function knownModelSize(model: string): string {

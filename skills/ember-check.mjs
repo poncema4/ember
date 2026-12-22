@@ -53,7 +53,7 @@ export const DEFAULT_CHUNK_CHARS = 6_000;
 export const CHUNK_OVERLAP_CHARS = 300;
 export const MAX_ANSWER_TOKENS = 2048; // the terminal's Quick-mode limit
 // Preferred order when --model is not given: the best measured size first.
-export const MODEL_PREFERENCE = ["ember", "ember-pro", "ember-mini"];
+export const MODEL_PREFERENCE = ["ember", "ember-pro", "ember-max", "ember-mini"];
 const DEFAULT_URL = "http://127.0.0.1:11434";
 
 const USAGE = `Usage: node ember-check.mjs [--job agent|code | --mcp | --secrets | --scan FOLDER | --diff BASE
@@ -951,14 +951,14 @@ async function post(url, path, body, timeoutSec) {
   return res.json();
 }
 
-async function pickModel(url) {
+export async function pickModel(url) {
   const res = await fetch(`${url}/api/tags`, { signal: AbortSignal.timeout(10_000) });
   if (!res.ok) throw new Error(`Ollama answered HTTP ${res.status} for its model list`);
   const names = ((await res.json()).models ?? []).map((m) => String(m.name).replace(/:latest$/, ""));
   const model = MODEL_PREFERENCE.find((m) => names.includes(m));
   if (!model) {
     throw new Error(
-      "no Ember model is installed in Ollama (looked for ember, ember-pro, ember-mini). Install one with " +
+      `no Ember model is installed in Ollama (looked for ${MODEL_PREFERENCE.join(", ")}). Install one with ` +
         `the Ember terminal setup or \`${fetchReleaseCommand("mini")}\` from the repository's llm folder`,
     );
   }

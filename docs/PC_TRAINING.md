@@ -64,7 +64,7 @@ Ember Max uses a 4-bit base (QLoRA) so that a 9B model fits in 16 GB of GPU memo
 
 ## How long it takes
 
-Measured on an RTX 5070 Ti 16 GB, Ryzen 9 9950X3D and 32 GB of RAM (quick builds of the published releases; the times come from each release's training logs):
+Measured on an RTX 5070 Ti 16 GB, Ryzen 9 9950X3D and 32 GB of RAM (quick builds of the published releases; the times come from each release's training logs or report):
 
 | Size | Pre-training (10 M tokens) | Speed | Fine-tune | Whole build, data already downloaded |
 |---|---|---|---|---|
@@ -104,7 +104,7 @@ Plain progress lines, for example:
 
 ```
 Building ember-pro (pro, quick) from Qwen/Qwen3.5-4B
-  pre-training 10 M tokens, fine-tune 1458 examples x 2 epoch(s), GGUF Q4_K_M
+  pre-training 10 M tokens, fine-tune 1456 examples x 2 epoch(s), GGUF Q4_K_M
   estimated time on an RTX 5070 Ti: about 6 h 13 min (real progress and ETA are printed below)
 [1/10] check  - 0 s elapsed
   GPU: NVIDIA GeForce RTX 5070 Ti, 15.9 GB, PyTorch 2.16.0 CUDA 13.4
@@ -148,7 +148,7 @@ When the build is done the script says that the repository is public, so an uplo
 
 - If you are not signed in to GitHub yet, the GitHub CLI opens the browser to sign in. Nothing is stored in the scripts.
 - GitHub release files must be under 2 GB, so a larger model is cut into parts (`.part001`, `.part002`, ...). A `manifest.json` lists the SHA-256 checksum of every part and of the whole file.
-- The release is named after the model and the date, for example `ember-pro-20261222`, and carries the parts, the manifest, the Modelfile, the report and the scores.
+- The release is named after the model and the date, for example `ember-pro-20261221`, and carries the parts, the manifest, the Modelfile, the report and the scores.
 - A new release is first created as a draft. Once every file is up, the script checks each file's size on GitHub and only then publishes the release, so another computer never sees a half-uploaded model.
 - Running it again on the same day replaces the files of that release and checks them again; the build itself is not repeated. A rerun only to upload does not need the free disk space again.
 
@@ -160,7 +160,7 @@ From the `llm` folder on the other computer (with the Python setup from [llm/REA
 .venv\Scripts\python.exe -m ember.fetch_release --size pro
 ```
 
-It finds the newest `ember-pro-YYYYMMDD` release, downloads the parts into `models\release\<tag>\`, checks every part and the joined file against the manifest's SHA-256 checksums, and runs `ollama create ember-pro` with the included Modelfile. A download that stops can be run again: parts that are already complete and correct are kept. Use `--tag ember-pro-20261222` for a specific release, or `--no-create` to download and check only. No GitHub account is needed for this.
+It finds the newest `ember-pro-YYYYMMDD` release, downloads the parts into `models\release\<tag>\`, checks every part and the joined file against the manifest's SHA-256 checksums, and runs `ollama create ember-pro` with the included Modelfile. A download that stops can be run again: parts that are already complete and correct are kept. Use `--tag ember-pro-20261221` for a specific release, or `--no-create` to download and check only. No GitHub account is needed for this.
 
 The Ember agent then lists `ember-pro` as installed (`npm run dev -- --setup`, or `/model` inside the agent).
 

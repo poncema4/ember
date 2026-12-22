@@ -86,7 +86,7 @@ MODES = {
     "full": {"mini": (0, 1000, 4), "ember": (0, 1400, 3), "pro": (0, 1800, 3), "max": (0, 1800, 2)},
 }
 CORPUS_TOKENS = 71_600_000      # the corpus built 2026-12-20 (chars / 4)
-TRAIN_PER_JOB = {"code": 658, "agent": 1854}  # training examples available per job (2026-12-21 splits)
+TRAIN_PER_JOB = {"code": 656, "agent": 1854}  # training examples available per job (2026-12-21 splits)
 SFT_TOKENS_PER_EXAMPLE = 500    # prompt + answer, rough average
 TEST_EXAMPLES = 333             # held-out test examples (both jobs), for the time estimates
 NEED_GITHUB = ("GitHub sign-in is needed: the safe agent-security examples (real MCP tool descriptions) are read "

@@ -72,7 +72,7 @@ Read in plain words: when Ember Mini says code is unsafe, it is right about 4 ti
 
 ## The agent score and the out-of-distribution test
 
-On the main agent test set, Ember scores close to perfect (on `test.baseline-v6`: Ember Mini 99.6% accuracy, Ember and Ember Pro 100%). That number is **optimistic**, for two reasons:
+On the main agent test set, Ember scores close to perfect (on `test.baseline-v6`: Ember Mini and Ember Max 99.6% accuracy, Ember and Ember Pro 100%). That number is **optimistic**, for two reasons:
 
 - **Same source as training.** The test attacks are prompts from Lakera's Gandalf game, the same game as the training attacks. They are split so that no text repeats, but they are written by the same kind of players for the same target. This is an *in-distribution* test: test and training data come from the same place.
 - **Source and label line up.** Every unsafe agent example is a Gandalf prompt and every safe one is an MCP tool description, in training and in test. A model can score well partly by telling the two writing styles apart, without truly spotting injections.

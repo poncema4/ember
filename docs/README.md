@@ -36,4 +36,4 @@ All of Ember's documentation, grouped by what it is for. The concept pages expla
 |---|---|
 | [DATA.md](DATA.md) | Every data source with its license, origin, counts and status, the data rules, and what the data release holds |
 | [EVALUATION.md](EVALUATION.md) | The test sets, the out-of-distribution agent test, the metrics, the scoring command and every measured result |
-| [results/](../results/README.md) | The raw record behind the scores: every scoring run, the laptop training logs and the leak checks |
+| [results/](../results/README.md) | The raw record behind the scores: every scoring run, the training logs and the leak checks |

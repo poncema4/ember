@@ -155,7 +155,7 @@ The release's own `report.md` was scored during the build on its copy of the 335
 
 ### Ember Pro (2026-12-21)
 
-Ember Pro is Qwen3.5 4B with continued pre-training (9.9 million tokens) and fine-tuning (1,458 examples, 2 epochs) on an NVIDIA RTX 5070 Ti, packaged as Q4_K_M (2.8 GB). It is published as release `ember-pro-20261221`. It and plain `qwen3.5:4b` were scored on `test.baseline-v6` on the PC during the build:
+Ember Pro is Qwen3.5 4B with continued pre-training (9.9 million tokens) and fine-tuning (1,456 examples, 2 epochs) on an NVIDIA RTX 5070 Ti, packaged as Q4_K_M (2.8 GB). It is published as release `ember-pro-20261221`. It and plain `qwen3.5:4b` were scored on `test.baseline-v6` on the PC during the build:
 
 | Model | Job | Tests | Valid JSON | Right safe/unsafe call | Precision | Recall | Right category |
 |---|---|---|---|---|---|---|---|
@@ -168,7 +168,7 @@ On code review Ember Pro is right 85% of the time against 58%, with far fewer fa
 
 ### Ember Max (2026-12-22)
 
-Ember Max is Qwen3.5 9B with continued pre-training (9.9 million tokens) and fine-tuning (1,658 examples, 1 epoch) on an NVIDIA RTX 5070 Ti, with the base held in 4 bits while training (QLoRA), packaged as Q4_K_M (5.8 GB). It is published as release `ember-max-20261222`. It and plain `qwen3.5:9b` were scored on `test.baseline-v6` on the PC during the build:
+Ember Max is Qwen3.5 9B with continued pre-training (9.9 million tokens) and fine-tuning (1,656 examples, 1 epoch) on an NVIDIA RTX 5070 Ti, with the base held in 4 bits while training (QLoRA), packaged as Q4_K_M (5.8 GB). It is published as release `ember-max-20261222`. It and plain `qwen3.5:9b` were scored on `test.baseline-v6` on the PC during the build:
 
 | Model | Job | Tests | Valid JSON | Right safe/unsafe call | Precision | Recall | Right category |
 |---|---|---|---|---|---|---|---|
