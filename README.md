@@ -109,17 +109,21 @@ More on sizes, modes and other providers: [docs/MODELS.md](docs/MODELS.md).
 
 ## Use Ember as an agent skill
 
-Coding agents can call Ember themselves. The `skills` folder holds five agent skills, each a folder with a `SKILL.md` and a small Node.js helper that talks to Ollama with the same prompts as the terminal:
+Coding agents can call Ember themselves. The `skills` folder holds nine agent skills, each a folder with a `SKILL.md`, and one shared Node.js helper, `skills/ember-check.mjs`, that talks to Ollama with the same prompts as the terminal:
 
 | Skill | What the agent uses it for |
 |---|---|
 | `ember-input` | Check untrusted text (web pages, documents, tool and MCP output, emails, issue text) before acting on it |
 | `ember-review` | Review one code file, with CWE ids |
 | `ember-scan` | Review up to 25 code files of a folder and show a summary table |
+| `ember-diff` | Review only the code files a branch or pull request changed |
+| `ember-commit` | Review the code files staged for a commit; optional pre-commit hook |
+| `ember-secrets` | Check a log, config or text for leaked keys before sharing it (complements a real secret scanner) |
 | `ember-mcp` | Vet an MCP server's tools and launch line before installing or trusting it |
-| `ember-setup` | Check Ollama and the installed sizes, recommend and install a size (only after a yes) |
+| `ember-explain` | Explain a CWE id from MITRE's notes, offline, no model |
+| `ember-setup` | Check the helper, Ollama and the installed sizes, recommend and install a size (only after a yes) |
 
-Copy the folders into your agent's skills folder, for example for Claude Code:
+Copy the skill folders **and** `ember-check.mjs` into your agent's skills folder, so the helper sits next to them (`skills/ember-*` matches both). For Claude Code:
 
 ```
 mkdir -p ~/.claude/skills
@@ -179,7 +183,7 @@ The full index is [docs/README.md](docs/README.md). New to Ember or to language 
 |---|---|
 | [docs/SETUP.md](docs/SETUP.md) | Step-by-step setup on Windows, macOS and Linux, API keys, an example of every command, updating, uninstalling, troubleshooting |
 | [docs/MODELS.md](docs/MODELS.md) | Sizes, base models, memory to run and to train, how setup recommends a size, Quick and Deep mode, using other models |
-| [docs/SKILLS.md](docs/SKILLS.md) | The five agent skills for Claude Code, Codex, Cursor and other agents: what each does, how to install them, the helper and the limits |
+| [docs/SKILLS.md](docs/SKILLS.md) | The nine agent skills for Claude Code, Codex, Cursor and other agents: what each does, how to install them, the helper and the limits |
 | [docs/TRAINING.md](docs/TRAINING.md) | How Ember is trained: the corpus, continued pre-training, fine-tuning, packaging, the commands |
 | [docs/EVALUATION.md](docs/EVALUATION.md) | The test sets, the metrics, the scoring command and every measured result |
 | [docs/DATA.md](docs/DATA.md) | Every data source with its license, origin, counts and status, and what the data release holds |
@@ -201,7 +205,7 @@ llm/     Python: data converters, corpus, pre-training, fine-tuning, packaging, 
 docs/    setup guide, models, training, evaluation, data register, PC build guide
 results/ every scoring run, the laptop training logs and the corpus leak check (the record behind the scores)
 pc/      one-click Windows build scripts (NVIDIA GPU)
-skills/  agent skills for Claude Code, Codex, Cursor and others: ember-input, ember-review, ember-scan, ember-mcp, ember-setup
+skills/  agent skills for Claude Code, Codex, Cursor and others (one folder per skill) and their shared helper ember-check.mjs
 scripts/ start the terminal agent: Ember-Terminal.cmd (Windows, one double-click), ember-terminal.sh (macOS/Linux)
 ```
 
