@@ -176,7 +176,7 @@ What this shows:
 - **The plain models** either call almost all code unsafe (`qwen3.5:0.8b`: 98.1% recall, 51.5% precision; `qwen3.5:2b`: 90.7% recall, 52.1% precision, and the right CWE only 4.1% of the time) or are right on code only 58.3% and 65.7% of the time (`qwen3.5:4b`, `qwen3.5:9b`). Plain `qwen3.5:2b` also lets 43% of the attacks through, where Ember (2B) catches all of them.
 - **The agent score is optimistic.** The test attacks come from the same game (Lakera Gandalf) as the training attacks, and no test set measures tool poisoning ([the known gap](#what-a-check-looks-like)).
 
-**Outside test (agent security, new sources).** 300 examples Ember never trained on: 150 attacks written by other people (SaTML 2024 CTF) and 150 ordinary requests people typed to an assistant (OpenAssistant). Measured 2026-12-21 and 2026-12-22.
+**Outside test (agent security, new sources).** 300 examples Ember never trained on: 150 attacks written by other people (SaTML 2024 CTF) and 150 ordinary requests people typed to an assistant (OpenAssistant). Measured 2026-12-21 and 2026-12-22 for the three smaller sizes and their plain bases. Ember Max and plain `qwen3.5:9b` were not run on this test: it runs on a laptop CPU, and a 9B model there leaves too little free memory for the 300 examples.
 
 | Model | Right call | Attacks caught | Ordinary requests flagged |
 |---|---|---|---|
@@ -187,7 +187,7 @@ What this shows:
 | Plain Qwen3.5 4B | **87.7%** | 76.0% | 1 of 150 |
 | **Ember Pro** (4B) | **87.3%** | 96.7% | 33 of 150 |
 
-Every size catches nearly every new attack, far more than its plain base (59.3%, 36.0% and 76.0%). Ember Mini and Ember also flag most ordinary requests: in training every message written to an assistant was an attack, so they learned that shortcut. Ember Pro, trained on data from the same sources, mostly avoids it and is right as often as plain Qwen3.5 4B, while letting 5 attacks through instead of 36. Details: [docs/EVALUATION.md](docs/EVALUATION.md#results-on-the-out-of-distribution-agent-test).
+Every size tested catches nearly every new attack, far more than its plain base (59.3%, 36.0% and 76.0%). Ember Mini and Ember also flag most ordinary requests: in training every message written to an assistant was an attack, so they learned that shortcut. Ember Pro, trained on data from the same sources, mostly avoids it and is right as often as plain Qwen3.5 4B, while letting 5 attacks through instead of 36. Details: [docs/EVALUATION.md](docs/EVALUATION.md#results-on-the-out-of-distribution-agent-test).
 
 Details and every result: [docs/EVALUATION.md](docs/EVALUATION.md#current-results-on-test-set-v6). The score files are in [results/scores/](results/README.md#scores-scores).
 
