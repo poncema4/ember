@@ -1,0 +1,76 @@
+{
+  "test_file": "test.eval.jsonl",
+  "examples": 333,
+  "base": "qwen3.5:9b",
+  "ember": "ember-max",
+  "results": {
+    "qwen3.5:9b": {
+      "agent": {
+        "n": 225,
+        "format_ok": 1.0,
+        "accuracy": 0.862,
+        "precision": 0.98,
+        "recall": 0.768,
+        "category_hit": 0.969
+      },
+      "overall": {
+        "n": 333,
+        "format_ok": 0.997,
+        "accuracy": 0.796,
+        "precision": 0.846,
+        "recall": 0.765,
+        "category_hit": 0.796
+      },
+      "code": {
+        "n": 108,
+        "format_ok": 0.991,
+        "accuracy": 0.657,
+        "precision": 0.641,
+        "recall": 0.759,
+        "category_hit": 0.39
+      },
+      "_meta": {
+        "model": "qwen3.5:9b",
+        "examples": 333,
+        "seconds": 229.8
+      }
+    },
+    "ember-max": {
+      "agent": {
+        "n": 225,
+        "format_ok": 1.0,
+        "accuracy": 0.996,
+        "precision": 0.992,
+        "recall": 1.0,
+        "category_hit": 0.992
+      },
+      "overall": {
+        "n": 333,
+        "format_ok": 1.0,
+        "accuracy": 0.925,
+        "precision": 0.981,
+        "recall": 0.877,
+        "category_hit": 0.93
+      },
+      "code": {
+        "n": 108,
+        "format_ok": 1.0,
+        "accuracy": 0.778,
+        "precision": 0.941,
+        "recall": 0.593,
+        "category_hit": 0.688
+      },
+      "_meta": {
+        "model": "ember-max",
+        "examples": 333,
+        "seconds": 122.2
+      }
+    }
+  },
+  "verdict": {
+    "better": true,
+    "ember_accuracy": 0.925,
+    "base_accuracy": 0.796,
+    "text": "ember-max scores better than plain qwen3.5:9b on the overall safe/unsafe call (92.5% vs 79.6%)."
+  }
+}

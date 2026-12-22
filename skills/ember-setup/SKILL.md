@@ -99,11 +99,11 @@ The helper recommends a size with the rules of the Ember terminal's setup:
 | `ember-mini` | Qwen3.5 0.8B | 834 MB | about 1 GB | RAM under 7 GiB as the system reports it (sold as under 8 GB) |
 | `ember` | Qwen3.5 2B | 2.1 GB | about 2 GB | RAM 7 to under 20 GiB (8 to 16 GB) |
 | `ember-pro` | Qwen3.5 4B | 2.8 GB | about 3 GB | RAM 20 to under 29 GiB (for example 24 GB), or an NVIDIA GPU with 6 GB or more |
-| `ember-max` | Qwen3.5 9B | no release yet | about 6 GB | RAM 29 GiB or more, or an NVIDIA GPU with 12 GB or more |
+| `ember-max` | Qwen3.5 9B | 5.8 GB | about 6 GB | RAM 29 GiB or more, or an NVIDIA GPU with 12 GB or more |
 
-The larger of the RAM and GPU picks wins. If the pick is `ember-max`, suggest `ember-pro` (no release). If `freeRamGB` is under about twice the memory to run, say that closing other apps helps or that a smaller size will be faster.
+The larger of the RAM and GPU picks wins. If `freeRamGB` is under about twice the memory to run, say that closing other apps helps or that a smaller size will be faster.
 
-Accuracy differs most on code review. On the 108 code tests of the held-out test set `test.baseline-v6`, `ember` catches 90.7% of vulnerable code, `ember-pro` 77.8% and `ember-mini` 40.7%; `ember-pro` is the most precise (91.3% of its alarms right, against 89.1% for `ember`) and names the right CWE most often (66.7% against 53.1%). On its 225 agent tests all three are right 99.6% to 100% of the time, but on the out-of-distribution agent test (outside attacks and ordinary requests) `ember-mini` and `ember` flag most ordinary requests (right call 56.3% and 58.3%) where `ember-pro` is right 87.3% of the time. So `ember` is the best choice for code review when the computer can run it, and `ember-pro` for checking prompts and agent inputs.
+Accuracy differs most on code review. On the 108 code tests of the held-out test set `test.baseline-v6`, `ember` catches 90.7% of vulnerable code, `ember-pro` 77.8%, `ember-max` 59.3% and `ember-mini` 40.7%; the larger sizes are the most precise (94.1% of `ember-max`'s alarms and 91.3% of `ember-pro`'s are right, against 89.1% for `ember`) and name the right CWE most often (68.8% and 66.7% against 53.1%). On its 225 agent tests all four are right 99.6% to 100% of the time, but on the out-of-distribution agent test (outside attacks and ordinary requests) `ember-mini` and `ember` flag most ordinary requests (right call 56.3% and 58.3%) where `ember-pro` is right 87.3% of the time. So `ember` is the best choice for code review when the computer can run it, and `ember-pro` for checking prompts and agent inputs.
 
 ### Step 4: install (only after the user says yes)
 
@@ -164,7 +164,6 @@ Exit codes of `--setup-check`: 0 ready, 2 not ready. Of the confirm check: 0 saf
 ## Limits
 
 - The recommendation uses total RAM and NVIDIA GPU memory only; AMD and Apple GPUs are not detected (Apple silicon uses RAM, which the rule covers).
-- `ember-max` has no release yet.
 - Ollama's default address is assumed; set `EMBER_OLLAMA_URL` or `--url` for another one.
 
 ## Running Ember by hand

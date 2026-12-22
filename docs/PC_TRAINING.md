@@ -64,7 +64,17 @@ Ember Max uses a 4-bit base (QLoRA) so that a 9B model fits in 16 GB of GPU memo
 
 ## How long it takes
 
-Estimates for an RTX 5070 Ti 16 GB, Ryzen 9 9950X3D and 32 GB of RAM:
+Measured on an RTX 5070 Ti 16 GB, Ryzen 9 9950X3D and 32 GB of RAM (quick builds of the published releases; the times come from each release's training logs):
+
+| Size | Pre-training (10 M tokens) | Speed | Fine-tune | Whole build, data already downloaded |
+|---|---|---|---|---|
+| Ember | 1 h 13 min | about 2,270 tokens/s | 14 min | not recorded |
+| Pro | 2 h 43 min | about 1,020 tokens/s | 24 min | not recorded |
+| Max | 3 h 43 min | about 740 tokens/s | 17 min (1 epoch) | 4 h 18 min |
+
+Every size trained faster than the estimate below (Max about 3.7 times faster than the 200 tokens per second assumed), so treat the estimates as an upper bound. Ember Mini was built on a laptop CPU, not on the PC.
+
+Estimates for the same PC, made before any build ran, including the full builds that have not been run:
 
 | Size | Mode | Pre-training | Fine-tune | Whole build, data already downloaded | First build on the PC (adds setup and data) |
 |---|---|---|---|---|---|
@@ -79,7 +89,7 @@ Estimates for an RTX 5070 Ti 16 GB, Ryzen 9 9950X3D and 32 GB of RAM:
 
 The data and the Python packages are downloaded once and shared by every size, so only the first build pays for them. The whole-build column also includes downloading the base model, packaging and scoring.
 
-These numbers come from these assumptions, not from a run on that PC:
+The estimates come from these assumptions:
 
 - **Pre-training speed:** about 6 floating-point operations per model parameter per token (a forward pass, the forward pass again for gradient checkpointing, and a backward pass through the frozen weights). The card is assumed to sustain about 20 TFLOPS in bfloat16 for Ember and Ember Pro, which is a modest share of what it can do at peak, because Qwen3.5's linear-attention layers run on PyTorch's plain implementation here (the fused kernels are not installed). Smaller matrices use the card less well (about 13 TFLOPS for Mini), and the 4-bit base costs extra work to unpack (about 12 TFLOPS for Max). With the full checkpoint sizes (0.87, 2.27, 4.66 and 9.65 billion parameters) that gives about 2,500, 1,500, 700 and 200 tokens per second.
 - **Fine-tuning speed:** one example (about 500 tokens) per pass, which uses the card about a third as well: 800, 500, 250 and 80 tokens per second.

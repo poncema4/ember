@@ -59,9 +59,9 @@ Why this family:
 | Ember Mini | `ember-mini` | Qwen3.5 0.8B | 0.87 billion | Q8_0 | 834 MB (833,590,240 bytes) | about 1 GB | less than 8 GB of RAM |
 | Ember | `ember` | Qwen3.5 2B | 2.27 billion | Q8_0 | 2.1 GB (2,076,672,544 bytes) | about 2 GB | 8 to 16 GB of RAM |
 | Ember Pro | `ember-pro` | Qwen3.5 4B | 4.66 billion | Q4_K_M | 2.8 GB (2,815,891,616 bytes) | about 3 GB | more than 16 GB of RAM, or an NVIDIA GPU with 6 GB or more |
-| Ember Max | `ember-max` | Qwen3.5 9B | 9.65 billion | Q4_K_M | in its release when published | about 6 GB | 32 GB of RAM or more, or an NVIDIA GPU with 12 GB or more |
+| Ember Max | `ember-max` | Qwen3.5 9B | 9.65 billion | Q4_K_M | 5.8 GB (5,831,999,712 bytes) | about 6 GB | 32 GB of RAM or more, or an NVIDIA GPU with 12 GB or more |
 
-The published file sizes come from each release's `manifest.json` (`ember-mini-20261221`, `ember-20261221` and `ember-pro-20261221`). The memory figures are the approximate values the setup screen shows, not measurements; real use also grows with the length of the input. The exact rules setup uses to recommend a size are in [MODELS.md](../MODELS.md#how-setup-recommends-a-size).
+The published file sizes come from each release's `manifest.json` (`ember-mini-20261221`, `ember-20261221`, `ember-pro-20261221` and `ember-max-20261222`). The memory figures are the approximate values the setup screen shows, not measurements; real use also grows with the length of the input. The exact rules setup uses to recommend a size are in [MODELS.md](../MODELS.md#how-setup-recommends-a-size).
 
 ## Quantization: Q8_0 and Q4_K_M
 

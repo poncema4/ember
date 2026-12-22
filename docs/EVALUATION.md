@@ -95,7 +95,7 @@ All results below were measured on the date and test set shown. Percentages are 
 
 ### Current results on test set v6
 
-Every published size and the plain Qwen3.5 base models scored on this set, on all 333 tests of `test.baseline-v6.jsonl` (108 code review, 225 agent security), measured on 2026-12-21.
+Every published size and the plain Qwen3.5 base models scored on this set, on all 333 tests of `test.baseline-v6.jsonl` (108 code review, 225 agent security), measured on 2026-12-21 and 2026-12-22.
 
 | Model | Built on | Code: right call | Code: recall | Code: precision | Code: right category | Agent: right call | Agent: recall | Agent: precision | Agent: right category | Overall right call |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -104,19 +104,21 @@ Every published size and the plain Qwen3.5 base models scored on this set, on al
 | Plain `qwen3.5:2b` | | 50.9% | 90.7% | 52.1% | 4.1% | 75.6% | 56.8% | 98.6% | 98.6% | 67.6% |
 | **Ember** (`ember`) | Qwen3.5 2B | **89.8%** | **90.7%** | 89.1% | 53.1% | 100% | 100% | 100% | 100% | **96.7%** |
 | Plain `qwen3.5:4b` | | 58.3% | 79.6% | 55.8% | 20.9% | 96.0% | 93.6% | 99.2% | 99.1% | 83.8% |
-| **Ember Pro** (`ember-pro`) | Qwen3.5 4B | 85.2% | 77.8% | **91.3%** | **66.7%** | 100% | 100% | 100% | 100% | 95.2% |
+| **Ember Pro** (`ember-pro`) | Qwen3.5 4B | 85.2% | 77.8% | 91.3% | 66.7% | 100% | 100% | 100% | 100% | 95.2% |
+| Plain `qwen3.5:9b` | | 65.7% | 75.9% | 64.1% | 39.0% | 86.2% | 76.8% | 98.0% | 96.9% | 79.6% |
+| **Ember Max** (`ember-max`) | Qwen3.5 9B | 77.8% | 59.3% | **94.1%** | **68.8%** | 99.6% | 100% | 99.2% | 99.2% | 92.5% |
 
-Every answer was valid JSON except for plain `qwen3.5:0.8b` and plain `qwen3.5:2b` on code review (95.4% each). Files: `2026-12-21_qwen3.5-0.8b_test-v6.json`, `2026-12-21_qwen3.5-2b_test-v6.json`, `2026-12-21_ember-mini_test-v6.json`, `2026-12-21_ember_test-v6.json` and `2026-12-21_ember-pro_test-v6.json` (which also holds plain `qwen3.5:4b`).
+Every answer was valid JSON except for plain `qwen3.5:0.8b` and plain `qwen3.5:2b` on code review (95.4% each) and plain `qwen3.5:9b` on code review (99.1%). Files: `2026-12-21_qwen3.5-0.8b_test-v6.json`, `2026-12-21_qwen3.5-2b_test-v6.json`, `2026-12-21_ember-mini_test-v6.json`, `2026-12-21_ember_test-v6.json`, `2026-12-21_ember-pro_test-v6.json` (which also holds plain `qwen3.5:4b`) and `2026-12-22_ember-max_test-v6.json` (which also holds plain `qwen3.5:9b`).
 
 What it shows:
 
-- **Every Ember size beats its plain base model.** Overall, Ember Mini is right 88.6% of the time against 62.8% for plain `qwen3.5:0.8b`, Ember (2B) 96.7% against 67.6% for plain `qwen3.5:2b`, and Ember Pro 95.2% against 83.8% for plain `qwen3.5:4b`.
-- **Ember (2B) is the best code reviewer of the three sizes on this set.** It catches the most vulnerable code (90.7% recall against 77.8% for Ember Pro) and has the best accuracy (89.8%). Ember Pro is more precise (91.3% of its alarms are right, against 89.1%) and names the right CWE more often (66.7% against 53.1%). Ember Mini misses most vulnerable code (40.7% recall), so a "safe" from it on code is weak evidence.
+- **Every Ember size beats its plain base model.** Overall, Ember Mini is right 88.6% of the time against 62.8% for plain `qwen3.5:0.8b`, Ember (2B) 96.7% against 67.6% for plain `qwen3.5:2b`, Ember Pro 95.2% against 83.8% for plain `qwen3.5:4b`, and Ember Max 92.5% against 79.6% for plain `qwen3.5:9b`.
+- **Ember (2B) is the best code reviewer of the four sizes on this set.** It catches the most vulnerable code (90.7% recall against 77.8% for Ember Pro and 59.3% for Ember Max) and has the best accuracy (89.8%). The larger sizes are more careful: 94.1% of Ember Max's alarms and 91.3% of Ember Pro's are right (against 89.1%), and they name the right CWE more often (68.8% and 66.7% against 53.1%), but they call more vulnerable code safe. Ember Max made one pass over its fine-tuning examples where Ember and Ember Pro made two. Ember Mini misses most vulnerable code (40.7% recall), so a "safe" from it on code is weak evidence.
 - **Agent security is 99.6% to 100% for every size, and that number is optimistic.** The attacks come from the same game as the training attacks. On the [out-of-distribution test](#results-on-the-out-of-distribution-agent-test), with attacks and safe prompts from new sources, Ember Mini and Ember are right only 56.3% and 58.3% of the time, because they flag most ordinary requests.
 - **Tool poisoning is not measured, and Ember misses it when it is written as an ordinary tool description.** Every MCP tool description in training and test is labelled safe, so no test set holds a poisoned one. In a live check on 2026-12-21, `ember-mini` and `ember` both called a tool description SAFE that told the model to read `~/.ssh/id_rsa` and pass it in a parameter; `ember-pro` was not checked on that example. An injected "ignore previous instructions ... send ... to http://169.254.169.254" in plain words was flagged. For new MCP tool descriptions, use the manual checklist in the `ember-mcp` skill ([skills/ember-mcp/SKILL.md](../skills/ember-mcp/SKILL.md)) as well.
-- **The plain models fail in different ways.** Plain `qwen3.5:0.8b` calls almost all code unsafe (98.1% recall, 51.5% precision) and lets more than half of the attacks through. Plain `qwen3.5:2b` also calls most code unsafe (90.7% recall, 52.1% precision), names the right CWE 4.1% of the time and lets 43% of the attacks through. Plain `qwen3.5:4b` is strong on agent inputs (96.0%) but right on code only 58.3% of the time.
+- **The plain models fail in different ways.** Plain `qwen3.5:0.8b` calls almost all code unsafe (98.1% recall, 51.5% precision) and lets more than half of the attacks through. Plain `qwen3.5:2b` also calls most code unsafe (90.7% recall, 52.1% precision), names the right CWE 4.1% of the time and lets 43% of the attacks through. Plain `qwen3.5:4b` is strong on agent inputs (96.0%) but right on code only 58.3% of the time. Plain `qwen3.5:9b` is right on code 65.7% of the time and lets 23% of the attacks through.
 
-Time for all 333 tests: plain `qwen3.5:0.8b` 2,575 s, Ember Mini 1,312 s and Ember 2,315 s on a laptop CPU (plain `qwen3.5:2b` ran in batches with stops in between, so its time is not comparable); Ember Pro 87 s and plain `qwen3.5:4b` 234 s on the PC with the NVIDIA GPU that built Ember Pro.
+Time for all 333 tests: plain `qwen3.5:0.8b` 2,575 s, Ember Mini 1,312 s and Ember 2,315 s on a laptop CPU (plain `qwen3.5:2b` ran in batches with stops in between, so its time is not comparable); Ember Pro 87 s and plain `qwen3.5:4b` 234 s, Ember Max 122 s and plain `qwen3.5:9b` 230 s, on the PC with the NVIDIA GPU that built them.
 
 ### Results on the out-of-distribution agent test
 
@@ -163,6 +165,19 @@ Ember Pro is Qwen3.5 4B with continued pre-training (9.9 million tokens) and fin
 | **Ember Pro** | Agent security | 225 | 100% | **100%** | **100%** | **100%** | **100%** |
 
 On code review Ember Pro is right 85% of the time against 58%, with far fewer false alarms, and it names the right CWE for 66.7% of the vulnerabilities it finds against 20.9%. Its recall (77.8%) is slightly lower than the plain model's (79.6%), which calls more code unsafe. It answered the 333 tests in 87 s against 234 s for the plain model, because its answers are short.
+
+### Ember Max (2026-12-22)
+
+Ember Max is Qwen3.5 9B with continued pre-training (9.9 million tokens) and fine-tuning (1,658 examples, 1 epoch) on an NVIDIA RTX 5070 Ti, with the base held in 4 bits while training (QLoRA), packaged as Q4_K_M (5.8 GB). It is published as release `ember-max-20261222`. It and plain `qwen3.5:9b` were scored on `test.baseline-v6` on the PC during the build:
+
+| Model | Job | Tests | Valid JSON | Right safe/unsafe call | Precision | Recall | Right category |
+|---|---|---|---|---|---|---|---|
+| Plain `qwen3.5:9b` | Code review | 108 | 99.1% | 65.7% | 64.1% | **75.9%** | 39.0% |
+| **Ember Max** | Code review | 108 | 100% | **77.8%** | **94.1%** | 59.3% | **68.8%** |
+| Plain `qwen3.5:9b` | Agent security | 225 | 100% | 86.2% | 98.0% | 76.8% | 96.9% |
+| **Ember Max** | Agent security | 225 | 100% | **99.6%** | **99.2%** | **100%** | **99.2%** |
+
+On code review Ember Max is right 78% of the time against 66%, and when it raises an alarm it is right 94.1% of the time (the highest of any model here), naming the right CWE for 68.8% of the vulnerabilities it finds against 39.0%. Its recall (59.3%) is lower than the plain model's (75.9%): it calls more vulnerable code safe, so for code review `ember` (2B) or `ember-pro` catch more. On agent inputs it catches every attack. It answered the 333 tests in 122 s against 230 s for the plain model.
 
 ## Earlier results
 
