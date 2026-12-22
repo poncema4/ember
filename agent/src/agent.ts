@@ -13,6 +13,8 @@ import type { ConfirmTool } from "./tools.js";
 
 export type AgentTurnResult = {
   text: string;
+  /** True when the turn stopped because it reached the tool iteration limit, not with a final answer. */
+  limitReached?: boolean;
 };
 
 /** The same error with every API key in its message replaced by [redacted]. */

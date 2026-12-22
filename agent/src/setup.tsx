@@ -501,7 +501,7 @@ function Wizard({ options, onDone }: { options: SetupOptions; onDone: (r: SetupR
     if (update) go({ name: "confirmDownload", model: m, options: opts, update });
     else if (isModelInstalled(m, installed)) chooseLocal(m);
     // An Ember size is never pulled from the Ollama registry (Ember does not own those names there):
-    // it downloads from GitHub Releases when published, otherwise it is not available yet.
+    // it downloads from GitHub Releases when published, otherwise no release was found.
     else if (isEmberSizeName(m) && !releaseFor(m)) go({ name: "localModels", options: opts, error: EMBER_NOT_PUBLISHED_MESSAGE });
     else go({ name: "confirmDownload", model: m, options: opts });
   }

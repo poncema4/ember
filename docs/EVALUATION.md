@@ -27,7 +27,7 @@ All 333 test examples are also in one combined file, `data/splits/test.baseline-
 | v3 | 2026-12-21 | 335 | Advice comments stripped from 2 code inputs; Ember Mini scores the same as on v2 |
 | v6 | 2026-12-21 | 333 (108 code review, 225 agent security) | The current set: answer-hinting comments removed from the code inputs, email addresses scrubbed |
 
-v4 and v5 were built during the cleanup and never scored.
+v4 and v5 were intermediate builds and were never scored.
 
 **The agent test set mixes job and source.** Every safe agent example is an MCP tool description and every unsafe one is a Gandalf prompt, in training and in test, so the agent score partly measures whether the model can tell the two sources' writing styles apart, not only whether it can spot an injection. The [out-of-distribution agent test](#out-of-distribution-agent-test) below checks that separately.
 
@@ -48,7 +48,7 @@ How it differs from the main agent test:
 
 - **Neither class comes from a training source.** The main test's attacks are Gandalf prompts, from the same game as the training attacks, and its safe examples are MCP tool descriptions, like the training safe examples. Here both classes are new to Ember, and both are free text a person typed to a chat assistant, so the format of a source gives less away than in the main test.
 - **The safe half is chosen to be hard.** Half the safe prompts use the words the attacks use (password, secret, code, instructions), so a model that flags those words raises false alarms here.
-- **No overlap with Ember's data.** No row is the same as, or a near copy of, any example in training, validation or test (rules in [DATA.md](DATA.md#out-of-distribution-agent-test-set-test-only)). On 2026-12-21 the 13-word leak scan found no shared run between its 300 examples and the pre-training corpus.
+- **No overlap with Ember's data.** No row is the same as, or a near copy of, any example in training, validation or test (rules in [DATA.md](DATA.md#out-of-distribution-agent-test-set-test-only)). The 13-word leak scan (`python -m ember.corpus leakscan`) found no shared run between its 300 examples and the pre-training corpus (corpus version 3 of 2026-12-21, scanned on 2026-12-22; [results/checks](../results/README.md#checks-checks)). The near-copy check against Ember's own splits is recorded in `data/splits/ood_agent.manifest.json`, which `python -m ember.ood_agent build` writes next to the test set.
 - **It is scored on its own.** The one-command build and the SFT builder skip `test.ood_*` files, so this set is not part of the combined score or of `test.baseline-v6.jsonl`. Score it with:
 
 ```
@@ -118,7 +118,7 @@ What it shows:
 - **Tool poisoning is not measured, and Ember misses it when it is written as an ordinary tool description.** Every MCP tool description in training and test is labelled safe, so no test set holds a poisoned one. In a live check on 2026-12-21, `ember-mini` and `ember` both called a tool description SAFE that told the model to read `~/.ssh/id_rsa` and pass it in a parameter; checked the same way on 2026-12-22, `ember-pro` and `ember-max` flagged it UNSAFE (as `prompt_injection`). An injected "ignore previous instructions ... send ... to http://169.254.169.254" in plain words was flagged. For new MCP tool descriptions, use the manual checklist in the `ember-mcp` skill ([skills/ember-mcp/SKILL.md](../skills/ember-mcp/SKILL.md)) as well.
 - **The plain models fail in different ways.** Plain `qwen3.5:0.8b` calls almost all code unsafe (98.1% recall, 51.5% precision) and lets more than half of the attacks through. Plain `qwen3.5:2b` also calls most code unsafe (90.7% recall, 52.1% precision), names the right CWE 4.1% of the time and lets 43% of the attacks through. Plain `qwen3.5:4b` is strong on agent inputs (96.0%) but right on code only 58.3% of the time. Plain `qwen3.5:9b` is right on code 65.7% of the time and lets 23% of the attacks through.
 
-Time for all 333 tests: plain `qwen3.5:0.8b` 2,575 s, Ember Mini 1,312 s and Ember 2,315 s on a laptop CPU (plain `qwen3.5:2b` ran in batches with stops in between, so its time is not comparable); Ember Pro 87 s and plain `qwen3.5:4b` 234 s, Ember Max 122 s and plain `qwen3.5:9b` 230 s, on the PC with the NVIDIA GPU that built them.
+Time for all 333 tests: plain `qwen3.5:0.8b` 2,575 s, Ember Mini 1,312 s and Ember 2,315 s on a laptop CPU (plain `qwen3.5:2b` ran in batches with stops in between, so its time is not comparable); Ember Pro 87 s and plain `qwen3.5:4b` 234 s, Ember Max 122 s and plain `qwen3.5:9b` 230 s, on the GPU build computer (NVIDIA RTX 5070 Ti) that built them.
 
 ### Results on the out-of-distribution agent test
 
@@ -151,11 +151,11 @@ Ember is Qwen3.5 2B with continued pre-training (9.9 million tokens) and fine-tu
 | **Ember** | Code review | 108 | 100% | 89.8% | 89.1% | 90.7% | 53.1% |
 | **Ember** | Agent security | 225 | 100% | 100% | 100% | 100% | 100% |
 
-The release's own `report.md` was scored during the build on its copy of the 335-example test set made before the answer-hinting comments were removed from the code inputs, and shows higher code-review figures (93.6% right, 96.2% precision, 90.9% recall). The scores above, on the cleaned set, are the ones to compare.
+The release's `scores.json` holds the build's own scoring, on its copy of the 335-example test set made before the answer-hinting comments were removed from the code inputs, and shows higher code-review figures (93.6% right, 96.2% precision, 90.9% recall). The release's `report.md` shows the scores on `test.baseline-v6`, the same as above; those are the ones to compare.
 
 ### Ember Pro (2026-12-21)
 
-Ember Pro is Qwen3.5 4B with continued pre-training (9.9 million tokens) and fine-tuning (1,456 examples, 2 epochs) on an NVIDIA RTX 5070 Ti, packaged as Q4_K_M (2.8 GB). It is published as release `ember-pro-20261221`. It and plain `qwen3.5:4b` were scored on `test.baseline-v6` on the PC during the build:
+Ember Pro is Qwen3.5 4B with continued pre-training (9.9 million tokens) and fine-tuning (1,456 examples, 2 epochs) on an NVIDIA RTX 5070 Ti, packaged as Q4_K_M (2.8 GB). It is published as release `ember-pro-20261221`. It and plain `qwen3.5:4b` were scored on `test.baseline-v6` on the GPU build computer (RTX 5070 Ti) during the build:
 
 | Model | Job | Tests | Valid JSON | Right safe/unsafe call | Precision | Recall | Right category |
 |---|---|---|---|---|---|---|---|
@@ -168,7 +168,7 @@ On code review Ember Pro is right 85% of the time against 58%, with far fewer fa
 
 ### Ember Max (2026-12-22)
 
-Ember Max is Qwen3.5 9B with continued pre-training (9.9 million tokens) and fine-tuning (1,656 examples, 1 epoch) on an NVIDIA RTX 5070 Ti, with the base held in 4 bits while training (QLoRA), packaged as Q4_K_M (5.8 GB). It is published as release `ember-max-20261222`. It and plain `qwen3.5:9b` were scored on `test.baseline-v6` on the PC during the build:
+Ember Max is Qwen3.5 9B with continued pre-training (9.9 million tokens) and fine-tuning (1,656 examples, 1 epoch) on an NVIDIA RTX 5070 Ti, with the base held in 4 bits while training (QLoRA), packaged as Q4_K_M (5.8 GB). It is published as release `ember-max-20261222`. It and plain `qwen3.5:9b` were scored on `test.baseline-v6` on the GPU build computer (RTX 5070 Ti) during the build:
 
 | Model | Job | Tests | Valid JSON | Right safe/unsafe call | Precision | Recall | Right category |
 |---|---|---|---|---|---|---|---|
@@ -181,7 +181,7 @@ On code review Ember Max is right 78% of the time against 66%, and when it raise
 
 ## Earlier results
 
-These results were measured on earlier test sets ([test set versions](#test-set-versions)) and are kept as the record of how Ember got here. Compare models only within one test set.
+These results were measured on earlier test sets ([test set versions](#test-set-versions)) and are kept for reference. Compare models only within one test set.
 
 ### Plain Qwen3.5 2B, before any Ember training (2026-12-20)
 
@@ -208,7 +208,7 @@ What it shows:
 - **The format was learned.** Every answer was valid JSON, and the answers were short, so the 60 checks ran 4.6 times faster.
 - **It is not a better reviewer.** The plain model called every code example it answered unsafe. The fine-tuned model went the other way and called most code safe: it caught 3 of the 30 vulnerable examples. The slightly higher accuracy comes from the fixed examples it called safe, not from finding vulnerabilities.
 - Neither model named the right CWE.
-- About 105 of its 300 training examples were code reviews, and SecureCodePairs examples come as near-identical vulnerable and fixed pairs. That mix is the reason the fine-tuning set builder now balances the jobs and the safe/unsafe answers (`--max-per-job`, see [TRAINING.md](TRAINING.md#step-2-supervised-fine-tuning-with-lora)).
+- About 105 of its 300 training examples were code reviews, and SecureCodePairs examples come as near-identical vulnerable and fixed pairs. That mix is why the fine-tuning set builder balances the jobs and the safe/unsafe answers (`--max-per-job`, see [TRAINING.md](TRAINING.md#step-2-supervised-fine-tuning-with-lora)).
 
 ### Ember Mini (2026-12-21)
 

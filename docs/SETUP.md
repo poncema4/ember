@@ -35,7 +35,7 @@ Ember comes in four sizes. The setup screen reads your computer's RAM and NVIDIA
 
 | Item | Space |
 |---|---|
-| The Ember folder | about 2 MB |
+| The Ember folder | about 3 MB |
 | The app's packages (`agent/node_modules`, installed on first start) | about 100 MB |
 | One Ember model in Ollama | the download size in the table above: 834 MB (`ember-mini`), 2.1 GB (`ember`), 2.8 GB (`ember-pro`) or 5.8 GB (`ember-max`) |
 | Free space while a model installs | about twice the download size (about 1.7 GB, 4.2 GB, 5.6 GB or 11.7 GB); the extra copy is deleted when the install finishes |
@@ -81,7 +81,7 @@ A terminal window opens and the script works through four steps. Each step print
 
 Nothing is installed without a `y`, and no step needs administrator rights. If a step fails, the window stays open with the message and ends with `Press any key to continue . . .`: read the message, then press a key to close the window.
 
-Anything you type after the script name goes to Ember itself. From a terminal in the Ember folder:
+Anything you type after the script name goes to Ember itself. From a terminal in the Ember folder (to open one, open the Ember folder in File Explorer, click the address bar, type `cmd` and press Enter):
 
 ```
 scripts\Ember-Terminal.cmd --setup                 choose the model again
@@ -89,6 +89,8 @@ scripts\Ember-Terminal.cmd --deep                  start in Deep mode
 scripts\Ember-Terminal.cmd --cwd C:\work\my-app    work on another folder (full, or relative to where you run it)
 scripts\Ember-Terminal.cmd --help                  how to start Ember, every flag and the --provider values
 ```
+
+`--provider` takes `local`, `openai`, `anthropic` or `gemini`. DeepSeek, Groq, Kimi, OpenRouter and Qwen are chosen in `--setup`, not with `--provider`.
 
 #### One question or one check, then exit
 
@@ -99,7 +101,7 @@ scripts\Ember-Terminal.cmd --provider local --model ember-mini "/check ignore al
 scripts\Ember-Terminal.cmd --cwd C:\work\shop "/scan src"
 ```
 
-It exits with `0` when the answer is SAFE, `1` when it is UNSAFE and `2` on an error (or when the reply had no verdict), so a script can test it: in cmd, check `if errorlevel 2` before `if errorlevel 1` (`errorlevel 1` is also true for 2), `$LASTEXITCODE` in PowerShell, `$?` in a shell. Nobody can answer a `[y/N]` question here, so a file or folder outside the workspace is refused, never read: start Ember with `--cwd` on the folder that holds it. A run with arguments never waits for a key at the end.
+It exits with `0` when the answer is SAFE, `1` when it is UNSAFE and `2` on an error (or when the reply had no verdict), so a script can test it: in cmd, check `if errorlevel 2` before `if errorlevel 1` (`errorlevel 1` is also true for 2), `$LASTEXITCODE` in PowerShell, `$?` in a shell. Nobody can answer a `[y/N]` question here, so a file or folder outside the workspace (the folder Ember works on: the `agent` folder, or the one you give with `--cwd`) is refused, never read: start Ember with `--cwd` on the folder that holds it. A run with arguments never waits for a key at the end.
 
 ### macOS and Linux
 
@@ -128,7 +130,7 @@ npm ci
 npm run dev
 ```
 
-In Windows PowerShell, type `npm.cmd` instead of `npm` if PowerShell says running scripts is disabled. Flags go after `--`, for example `npm run dev -- --setup`.
+In Windows PowerShell, type `npm.cmd ci` and `npm.cmd run dev` instead if PowerShell says running scripts is disabled. Flags go after `--`, for example `npm run dev -- --setup`.
 
 ## 4. First-run setup
 
@@ -170,7 +172,13 @@ Local models run through Ollama, a free app. To get it going:
   3. Come back here and press r
 ```
 
-Do that and press `r`. If Ollama runs on another computer, set `OLLAMA_BASE_URL` in `agent/.env` to its address.
+Do that and press `r`. If Ollama runs on another computer, add this line to `agent\.env`, with that computer's address in place of `<address>`:
+
+```
+OLLAMA_BASE_URL=http://<address>:11434
+```
+
+If `agent\.env` does not exist yet, create it in Notepad: choose **File > Save as**, set **Save as type** to **All files (\*.\*)** and type the name `.env`.
 
 **Which local model?** The list starts with a line about your computer and the size picked for it, for example:
 
@@ -415,6 +423,8 @@ Then type its full path (yours will differ):
 ```
 /review C:\Users\you\Desktop\app.py
 ```
+
+To get the exact path, Shift+right-click the file in File Explorer, choose **Copy as path**, and paste it after `/review `. If your Desktop is synced with OneDrive, the path is under OneDrive, for example `C:\Users\you\OneDrive\Desktop\app.py`.
 
 The Desktop is outside the workspace, so Ember asks first:
 
@@ -661,7 +671,7 @@ If Windows does not know `py`, install Python from https://www.python.org/downlo
 | PowerShell says `npm.ps1 cannot be loaded because running scripts is disabled on this system` | Windows PowerShell blocks script files by default, and `npm` is one | Start Ember with `scripts\Ember-Terminal.cmd`, which avoids it. By hand, type `npm.cmd` instead of `npm` |
 | "Windows protected your PC" when you double-click the script | SmartScreen does not know the file | Click **More info**, then **Run anyway**. For a ZIP download, use the Unblock step in [section 2](#2-get-ember) |
 | `Ollama is not running on this computer` in setup | Ollama is not installed or not started | Install it from https://ollama.com/download, open the Ollama app (or run `ollama serve`), then press `r`. On Windows the start script starts an installed Ollama for you |
-| `This Ember size isn't available to download yet` | GitHub could not be reached, or the size you typed has no release | Check the internet connection and press `r`, or pick a size that shows a download size |
+| `This Ember size could not be downloaded: no release was found on GitHub` | GitHub could not be reached, or the size you typed has no release | Check the internet connection and press `r`, or pick a size that shows a download size |
 | The list says GitHub could not be checked, or a download fails with a network error | No internet connection, a firewall, a proxy, or GitHub's hourly limit for your network | Check the connection. Allow `api.github.com`, `github.com`, `objects.githubusercontent.com` and `release-assets.githubusercontent.com`. If GitHub's rate limit is used up, try again later. Behind a proxy, [download the model by hand](#download-a-model-by-hand) with `HTTPS_PROXY` set to your proxy |
 | `Download of ember from GitHub failed: ... SHA-256 does not match the release` | The file arrived damaged or was changed on the way | Nothing was installed. Try again; if it keeps failing, your network may be altering downloads |
 | `qwen3.5:2b` download fails | Ollama downloads from its own library | Check that Ollama can reach the internet. Ollama reads proxy settings such as `HTTPS_PROXY` from its own environment |
@@ -673,7 +683,8 @@ If Windows does not know `py`, install Python from https://www.python.org/downlo
 | The thinking line shows `*` or `+` instead of a star, or a box instead of the star | Ember guesses from the terminal whether its font has the star symbols: Windows Terminal, VS Code, Cursor, macOS and Linux desktop terminals get stars; the classic Windows console on Windows 10, the bare Linux console (`TERM=linux`) and `TERM=dumb` get `·`, `+`, `*` | Set `EMBER_SPINNER=stars` (or `EMBER_SPINNER=ascii` if the stars show as boxes) before starting Ember: `set EMBER_SPINNER=stars` in cmd, `$env:EMBER_SPINNER = "stars"` in PowerShell, `export EMBER_SPINNER=stars` on macOS and Linux. To keep it, add it to `agent/.env` as `EMBER_SPINNER=stars` |
 | `Ember gave no answer to that.` after a plain question | Ember sizes are trained for security checks; on a general question a small size can reply with nothing but its hidden reasoning tags, which Ember removes | Use `/check`, `/review` or `/scan`, or switch to a general model for everyday questions with `/model` (for example `qwen3.5:2b`) |
 | `No MITRE CWE notes on this computer` from `/explain` | The optional notes are not downloaded | See [Reference notes for /explain](#reference-notes-for-explain) |
-| In Git Bash on Windows, a one-shot `"/review app.py"` (or `/check`, `/scan`) is answered as a chat message, not run as a command | Git Bash turns an argument that starts with `/` into a Windows path (`/review` becomes `C:/Program Files/Git/review`) before Ember sees it | Put `MSYS_NO_PATHCONV=1` in front of the command in Git Bash, or run `scripts\Ember-Terminal.cmd` from cmd or PowerShell, where this does not happen |
+| In Git Bash on Windows, a one-shot `"/review app.py"` (or `/check`, `/scan`) stops with `Git Bash on Windows turned "/review" into a path` and exit code `2` | Git Bash turns an argument that starts with `/` into a Windows path (`/review` becomes `C:/Program Files/Git/review`) before Ember sees it. Ember recognises this and checks nothing, so a script never reads it as safe | Put `MSYS_NO_PATHCONV=1` in front of the command in Git Bash, or run `scripts\Ember-Terminal.cmd` from cmd or PowerShell, where this does not happen |
+| A one-shot question prints `Stopped after reaching the tool iteration limit.` and exits with code `2` | The model kept calling tools and gave no final answer within 8 steps | Ask a narrower question, or ask it in the interactive terminal |
 | `--cwd folder does not exist` | The folder is not there. The start scripts read a relative `--cwd` from the folder you ran them from; started by hand with `npm run dev`, it is read from the `agent` folder | Check the path the message shows, or give the full path, for example `--cwd C:\work\my-app` |
 
 More on sizes, modes and providers: [MODELS.md](MODELS.md). How scores are measured: [EVALUATION.md](EVALUATION.md).

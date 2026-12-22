@@ -1,4 +1,4 @@
-# Install the CPU build of PyTorch first (this laptop has no NVIDIA GPU):
+# For a CPU-only computer, install the CPU build of PyTorch first (for a GPU build see docs/TRAINING.md):
 #   python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
 torch>=2.6
 numpy>=2.0

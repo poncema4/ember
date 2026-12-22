@@ -222,7 +222,7 @@ test("/scan shows progress and one summary table; Esc stops it cleanly", async (
   }
 });
 
-test("Up recalls the previous input; /explain without notes says how to build them", async () => {
+test("Up recalls the previous input; /explain without notes says how to get them", async () => {
   const ws = mkdtempSync(path.join(os.tmpdir(), "ember-hist-"));
   const prev = process.env.EMBER_REFERENCE_DIR;
   process.env.EMBER_REFERENCE_DIR = path.join(ws, "no-notes-here");
@@ -232,7 +232,9 @@ test("Up recalls the previous input; /explain without notes says how to build th
     await r.type("/explain cwe-89");
     await r.enter();
     assert.match(r.last(), /No MITRE CWE notes on this computer/);
-    assert.match(missingCweMessage("CWE-89", path.join(ws, "none")), /python -m ember\.reference cwe/);
+    assert.match(missingCweMessage("CWE-89", path.join(ws, "none")), /py -3 -m ember\.data_release fetch --only reference-cwe \(Windows\)/);
+    assert.match(missingCweMessage("CWE-89", path.join(ws, "none")), /python3 -m ember\.data_release fetch --only reference-cwe \(macOS and Linux\)/);
+    assert.doesNotMatch(missingCweMessage("CWE-89", path.join(ws, "none")), /[^3] -m ember|^python -m/);
     r.stdin.write("\u001b[A");
     await sleep(150);
     assert.match(r.last(), /› \/explain cwe-89/);

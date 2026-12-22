@@ -10,6 +10,8 @@ All of Ember's documentation, grouped by what it is for. The concept pages expla
 | [SETUP.md](SETUP.md) | Step-by-step setup on Windows, macOS and Linux, API keys, an example of every command, updating, uninstalling, troubleshooting |
 | [MODELS.md](MODELS.md) | The sizes and base models, memory to run and to train, how setup recommends a size, Quick and Deep mode, using other providers |
 | [SKILLS.md](SKILLS.md) | The agent skills (ember-input, ember-review, ember-scan, ember-diff, ember-commit, ember-secrets, ember-mcp, ember-explain, ember-setup): what each does, how to install them in Claude Code, Codex, Cursor and other agents, and their limits |
+| [skills/README.md](../skills/README.md) | The skills folder itself: one folder per skill and the shared helper `ember-check.mjs` |
+| [scripts/](../scripts) | The launchers: `Ember-Terminal.cmd` (Windows, one double-click) and `ember-terminal.sh` (macOS and Linux) |
 
 ## How Ember works
 

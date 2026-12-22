@@ -136,7 +136,7 @@ test("wrapText: no leading space on a wrapped line, indentation kept, paths brea
   assert.ok(lines.every((l) => !l.startsWith(" ") && displayWidth(l) <= 72), JSON.stringify(lines));
   assert.deepEqual(wrapText("    return html.escape(value, quote=True)", 24), ["    return", "    html.escape(value,", "    quote=True)"]);
   assert.deepEqual(wrapText("\tx", 10), ["    x"]);
-  const p = wrapText("Saved the report to C:\\Users\\Owner\\AppData\\Local\\Temp\\ember-ws\\ember-report-20261221-1311.md.", 40);
+  const p = wrapText("Saved the report to C:\\Users\\you\\AppData\\Local\\Temp\\ember-ws\\ember-report-20261221-1311.md.", 40);
   assert.ok(p.every((l) => displayWidth(l) <= 40), JSON.stringify(p));
   for (const l of p.slice(0, -1)) assert.match(l, /[\\ .\-_]$|to$/, `a path line ends at a separator: ${JSON.stringify(p)}`);
   assert.deepEqual(wrapText("a\n\nb", 10), ["a", "", "b"]);
@@ -145,7 +145,7 @@ test("wrapText: no leading space on a wrapped line, indentation kept, paths brea
 test("joinFit never leaves a separator at the end of a line; fitPathStart keeps the name", () => {
   const lines = joinFit(["/check", "/review", "/scan", "/check-config", "/explain"], " · ", 30);
   assert.deepEqual(lines, ["/check · /review · /scan", "/check-config · /explain"]);
-  assert.equal(fitPathStart("C:\\Users\\Owner\\AppData\\Local\\Temp\\ember-ws", 24), "…\\Local\\Temp\\ember-ws");
+  assert.equal(fitPathStart("C:\\Users\\you\\AppData\\Local\\Temp\\ember-ws", 24), "…\\Local\\Temp\\ember-ws");
   assert.equal(fitPathStart("short", 24), "short");
 });
 

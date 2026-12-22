@@ -7,7 +7,7 @@ description: Get Ember, the local security model that the other ember-* skills u
 
 Ember's models run in Ollama on this computer, and every Ember skill calls one shared Node.js helper, `ember-check.mjs`, that sits in the skills folder next to the `ember-*` skill folders. The skills need three things: that helper with Node.js 18 or newer, a running Ollama, and one Ember size installed in it. This skill checks all of them and helps the user fix what is missing.
 
-**Never download or install anything without the user's explicit yes.** A model is a download of 0.8 to 2.8 GB. Never remove a model the user has, and never stop Ollama.
+**Never download or install anything without the user's explicit yes.** A model is a download of 0.8 to 5.8 GB. Never remove a model the user has, and never stop Ollama.
 
 ## When to use it
 

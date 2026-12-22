@@ -44,6 +44,30 @@ export function parseOneShot(prompt: string): { command: OneShotCommand; arg: st
   return command ? { command, arg: line.slice(first.length).trim() } : null;
 }
 
+/**
+ * Git Bash on Windows (MSYS) rewrites an argument that starts with "/" into a Windows path, so
+ * "/check text" arrives as "C:/Program Files/Git/check text". Returns the slash command such a
+ * prompt was meant as ("/check"), or null when it does not look rewritten.
+ */
+export function msysMangledCommand(prompt: string): string | null {
+  const m = /^[A-Za-z]:[\\/](?:[^\\/\r\n]*[\\/])*?(check-config|check|review|scan|explain)(?=\s|$)/.exec(prompt.trim());
+  return m ? `/${m[1]}` : null;
+}
+
+/** The message for a slash command that Git Bash rewrote into a path (the run exits with 2). */
+export function msysMangledMessage(command: string): string {
+  return (
+    `The prompt starts with a Windows path that ends in "${command.slice(1)}": Git Bash on Windows turned "${command}" ` +
+    `into a path, so nothing was checked (exit code 2). Put MSYS_NO_PATHCONV=1 in front, for example ` +
+    `MSYS_NO_PATHCONV=1 scripts/ember-terminal.sh --provider local --model ember "${command} ...", ` +
+    `or run scripts\\Ember-Terminal.cmd from Command Prompt or PowerShell.`
+  );
+}
+
+/** The message when a one-shot prompt stopped at the tool iteration limit without a final answer. */
+export const LIMIT_REACHED_MESSAGE =
+  "Stopped at the tool iteration limit without a final answer (exit code 2). Ask a narrower question, or use the interactive terminal.";
+
 const one = (s: string) => stripControl(String(s ?? "")).replace(/\s*[\r\n]+\s*/g, " ").trim();
 
 /** A verdict as plain lines: "UNSAFE  1 finding", then each finding with its evidence and fix. */

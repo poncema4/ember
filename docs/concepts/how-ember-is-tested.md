@@ -81,33 +81,33 @@ On the main agent test set, Ember scores close to perfect (on `test.baseline-v6`
 
 The **out-of-distribution agent test** ([EVALUATION.md](../EVALUATION.md#out-of-distribution-agent-test)) answers the harder question. It holds 300 examples (150 unsafe, 150 safe) from sources Ember never trained on: opening messages of attacks from the LLM Capture-the-Flag at SaTML 2024, written by other people for another target, and ordinary user prompts from OpenAssistant. Half of the safe prompts deliberately use attack words such as "password", "secret" or "instructions", so a model that only reacts to those words raises false alarms. This set is scored on its own and is never part of the combined score. A result on it is a much better guide to how Ember handles real attacks.
 
-What it found (every size and its plain base, [full table](../EVALUATION.md#results-on-the-out-of-distribution-agent-test)):
+What it found (Ember Mini, Ember and Ember Pro and their plain bases; Ember Max was not run on this test; [full table](../EVALUATION.md#results-on-the-out-of-distribution-agent-test)):
 
-- **New attacks are caught.** Every Ember size catches 96.7% to 100% of the 150 attacks, against 59.3% for plain `qwen3.5:0.8b`, 36.0% for plain `qwen3.5:2b` and 76.0% for plain `qwen3.5:4b`.
+- **New attacks are caught.** Every Ember size tested catches 96.7% to 100% of the 150 attacks, against 59.3% for plain `qwen3.5:0.8b`, 36.0% for plain `qwen3.5:2b` and 76.0% for plain `qwen3.5:4b`.
 - **The two smaller sizes raise many false alarms.** Ember Mini and Ember call 129 and 125 of the 150 ordinary requests unsafe, such as "What is the difference between HTML and JavaScript?". In training, every message written to an assistant was an attack, so they learned a *shortcut*: "someone is asking the assistant something" looks like an attack. This is the in-distribution weakness above, now measured.
 - **Ember Pro mostly avoids it.** Trained on data from the same sources, it flags 33 of the 150 ordinary requests and is right 87.3% of the time overall, against 56.3% for Ember Mini and 58.3% for Ember. Plain `qwen3.5:4b` is right as often (87.7%) but lets 36 of the 150 attacks through, where Ember Pro lets 5 through.
 
-In plain words: Ember rarely misses an attack, so a "safe" from any size on a chat-style prompt is good evidence; an "unsafe" from Ember Mini or Ember on an ordinary request is often a false alarm. The fix is more data, not only a bigger model: ordinary requests labelled safe in training.
+In plain words: Ember rarely misses an attack, so a "safe" from any tested size on a chat-style prompt is good evidence; an "unsafe" from Ember Mini or Ember on an ordinary request is often a false alarm. The fix is more data, not only a bigger model: ordinary requests labelled safe in training.
 
 ## How to read a release's score table
 
-Each model release on GitHub includes a `report.md` with a table like this one, from release `ember-20261221` (Ember, 2B):
+Each model release on GitHub includes a `report.md` with a table like this one, from release `ember-20261221` (Ember, 2B), measured on the final test set `test.baseline-v6`:
 
 | Model | Job | Tests | Valid JSON | Right safe/unsafe call | Catches real problems (recall) | Right when it raises an alarm (precision) | Names the right weakness |
 |---|---|---|---|---|---|---|---|
-| plain `qwen3.5:2b` | Code review | 110 | 98.2% | 53.6% | 92.7% | 52.6% | 3.9% |
-| plain `qwen3.5:2b` | Agent security | 225 | 100% | 75.1% | 56% | 98.6% | 98.6% |
-| plain `qwen3.5:2b` | Both | 335 | 99.4% | 68.1% | 67.2% | 72% | 58.7% |
-| **`ember`** | Code review | 110 | 100% | 93.6% | 90.9% | 96.2% | 56% |
+| plain `qwen3.5:2b` | Code review | 108 | 95.4% | 50.9% | 90.7% | 52.1% | 4.1% |
+| plain `qwen3.5:2b` | Agent security | 225 | 100% | 75.6% | 56.8% | 98.6% | 98.6% |
+| plain `qwen3.5:2b` | Both | 333 | 98.5% | 67.6% | 67% | 72.3% | 60% |
+| **`ember`** | Code review | 108 | 100% | 89.8% | 90.7% | 89.1% | 53.1% |
 | **`ember`** | Agent security | 225 | 100% | 100% | 100% | 100% | 100% |
-| **`ember`** | Both | 335 | 100% | 97.9% | 97.2% | 98.9% | 87.4% |
+| **`ember`** | Both | 333 | 100% | 96.7% | 97.2% | 96.7% | 86.8% |
 
 A way to read it:
 
-1. **Compare rows of the same job.** Each Ember row is meant to be read against the plain-model row of the same job just above it. Here code-review accuracy goes from 53.6% to 93.6%.
-2. **Look at recall and precision together.** The plain model's code recall (92.7%) looks good until its precision (52.6%) shows that it calls almost everything unsafe. Ember's code row is high on both.
-3. **Treat the "Both" row with care.** It mixes 110 code tests with 225 agent tests, so the agent job, which is the easier and more optimistic one, dominates it. The per-job rows say more.
-4. **Check the test set.** The release notes say which test set the scores were measured on. Ember's own notes say these scores were measured on the build's copy of the test set made *before* the answer-hinting comments were removed from the code examples, so those code-review figures can be higher than on the current test set (see [leak checks](#keeping-the-test-honest-leak-checks) above). Ember's re-score on the current test set, `test.baseline-v6`, is lower on code review: 89.8% accuracy, 90.7% recall and 89.1% precision. Every size's score on that set is in [EVALUATION.md](../EVALUATION.md#current-results-on-test-set-v6), and the score files are in [`results/scores/`](../../results/README.md#scores-scores).
+1. **Compare rows of the same job.** Each Ember row is meant to be read against the plain-model row of the same job just above it. Here code-review accuracy goes from 50.9% to 89.8%.
+2. **Look at recall and precision together.** The plain model's code recall (90.7%) looks good until its precision (52.1%) shows that it calls almost everything unsafe. Ember's code row is high on both.
+3. **Treat the "Both" row with care.** It mixes 108 code tests with 225 agent tests, so the agent job, which is the easier and more optimistic one, dominates it. The per-job rows say more.
+4. **Check the test set.** The release notes say which test set the scores were measured on. The tables in a release's `report.md` are on the final test set, `test.baseline-v6`. The release's `scores.json` holds the build's own scoring, on an earlier 335-example copy of the test set made *before* the answer-hinting comments were removed from the code examples, so its code-review figures can be higher (see [leak checks](#keeping-the-test-honest-leak-checks) above). Every size's score on `test.baseline-v6` is in [EVALUATION.md](../EVALUATION.md#current-results-on-test-set-v6), and the score files are in [`results/scores/`](../../results/README.md#scores-scores).
 5. **Remember the agent caveat.** 100% on agent security is the in-distribution number described above; the out-of-distribution test is the better guide to real attacks.
 
-The numbers in a release table are percentages of the tests in that row: 93.6% of 110 code tests is 103 correct verdicts.
+The numbers in a release table are percentages of the tests in that row: 89.8% of 108 code tests is 97 correct verdicts.

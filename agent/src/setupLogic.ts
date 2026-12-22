@@ -777,9 +777,9 @@ export function emberModelOf(name: string): EmberModel | null {
 export type EmberPlan = {
   /** The size marked "recommended for this computer", or null when none is installed or published. */
   pick: EmberModel | null;
-  /** Sizes that are neither installed nor published: shown as "coming soon", never offered. */
-  comingSoon: EmberModel[];
-  /** Why the pick differs from the device's size, e.g. "ember (2B) fits this computer but isn't published yet". */
+  /** Sizes that are neither installed nor found on GitHub: listed as "no release found", never offered. */
+  unavailable: EmberModel[];
+  /** Why the pick differs from the device's size, e.g. "ember (2B) fits this computer but no release of it was found on GitHub". */
   note?: string;
 };
 
@@ -790,22 +790,22 @@ export type EmberPlan = {
  */
 export function planEmberSizes(recommended: EmberModel, installed: readonly InstalledModel[], published: PublishedSizes): EmberPlan {
   const usable = (m: EmberModel) => isModelInstalled(m, installed) || published.has(m);
-  const comingSoon = EMBER_SIZES.filter((s) => !usable(s.model)).map((s) => s.model);
-  if (usable(recommended)) return { pick: recommended, comingSoon };
+  const unavailable = EMBER_SIZES.filter((s) => !usable(s.model)).map((s) => s.model);
+  if (usable(recommended)) return { pick: recommended, unavailable };
   const limit = EMBER_SIZES.findIndex((s) => s.model === recommended);
   const pick = [...EMBER_SIZES.slice(0, limit)].reverse().find((s) => usable(s.model))?.model ?? null;
-  const fits = `${recommended} (${emberSize(recommended).params}) fits this computer but isn't published yet`;
-  return { pick, comingSoon, note: pick ? `${fits}, so ${pick} is recommended for now.` : `${fits}.` };
+  const fits = `${recommended} (${emberSize(recommended).params}) fits this computer but no release of it was found on GitHub`;
+  return { pick, unavailable, note: pick ? `${fits}, so ${pick} is recommended.` : `${fits}.` };
 }
 
-/** Lines shown above the list: why the pick changed, which sizes are coming, or why GitHub wasn't asked. */
+/** Lines shown above the list: why the pick changed, which sizes have no release, or why GitHub wasn't asked. */
 export function emberListNotes(plan: EmberPlan, problem?: string): string[] {
   const out: string[] = [];
   if (plan.note) out.push(plan.note);
   if (problem) {
     out.push(`${problem} Only Ember sizes already on this computer are listed.`);
-  } else if (plan.comingSoon.length > 0) {
-    out.push(`Coming soon: ${plan.comingSoon.map((m) => `${m} (${emberSize(m).params})`).join(", ")}.`);
+  } else if (plan.unavailable.length > 0) {
+    out.push(`No release found on GitHub for: ${plan.unavailable.map((m) => `${m} (${emberSize(m).params})`).join(", ")}.`);
   }
   return out;
 }
@@ -867,7 +867,7 @@ export function localModelOptions(
   if (recommended) {
     const plan = planEmberSizes(recommended, installed, published);
     for (const s of EMBER_SIZES) {
-      if (plan.comingSoon.includes(s.model)) continue;
+      if (plan.unavailable.includes(s.model)) continue;
       const pick = s.model === plan.pick;
       add(s.model, pick ? `recommended for this computer, ${s.params}` : `Ember ${s.params}`);
       if (pick) options[options.length - 1]!.recommended = true;
@@ -900,9 +900,9 @@ export function localOptionNote(o: LocalModelOption): string {
 }
 
 export const EMBER_NOT_PUBLISHED_MESSAGE =
-  "This Ember size isn't available to download yet. Pick another model (qwen3.5:2b works today).";
+  "This Ember size could not be downloaded: no release was found on GitHub (or GitHub could not be reached). Try again later, or pick another size.";
 
-/** What to say when a download fails. A failed Ember size gets a clear "not available yet" message. */
+/** What to say when a download fails. A failed Ember size gets a clear "no release found" message. */
 export function pullFailureMessage(model: string, error: unknown): string {
   if (isEmberSizeName(model)) return EMBER_NOT_PUBLISHED_MESSAGE;
   return `Download failed: ${error instanceof Error ? error.message : String(error)}`;

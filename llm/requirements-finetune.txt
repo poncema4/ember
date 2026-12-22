@@ -1,4 +1,4 @@
-# Fine-tuning (phase 6), on top of requirements.txt. Versions used for the laptop proof run.
+# Fine-tuning, on top of requirements.txt. Pinned to the versions the published models were trained with.
 # Qwen3.5 (model_type qwen3_5) needs transformers 5.x; 5.27.1 maps it to Qwen3_5ForCausalLM (text-only).
 transformers==5.27.1
 peft==0.22.0

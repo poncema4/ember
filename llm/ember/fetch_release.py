@@ -31,6 +31,11 @@ NAMES = {"mini": "ember-mini", "ember": "ember", "pro": "ember-pro", "max": "emb
 SAFE_FILE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
 
+def size_mb(nbytes: int) -> str:
+    """A download size in decimal megabytes, as the docs write it: 834,000,000 bytes -> '834 MB'."""
+    return f"{round((nbytes or 0) / 1_000_000):,} MB"
+
+
 def tag_pattern(name: str) -> re.Pattern:
     return re.compile(rf"^{re.escape(name)}-\d{{8}}(?:-\d+)?$")
 
@@ -89,7 +94,7 @@ def fetch(tag: str | None, size: str | None, repo: str = REPO, dest_root: Path |
         if a is None:
             raise SystemExit(f"release {tag} is missing {fname}")
         digest = sha or (a.get("digest") or "")
-        log(f"downloading {fname} ({a.get('size', 0) >> 20} MB)")
+        log(f"downloading {fname} ({size_mb(a.get('size', 0))})")
         return download(a["browser_download_url"], dest / fname, HOSTS, digest=digest, max_bytes=2_200_000_000)
 
     (dest / "manifest.json").unlink(missing_ok=True)

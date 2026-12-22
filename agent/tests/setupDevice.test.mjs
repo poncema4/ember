@@ -1,5 +1,5 @@
 // Setup's device-aware model list: the recommended Ember size first when it is installed or
-// published on GitHub Releases, unpublished sizes as "coming soon", and a clear message when an
+// published on GitHub Releases, sizes with no release as "no release found", and a clear message when an
 // Ember size can't be downloaded yet. Ollama is a fake node:http server, GitHub and the device
 // are fakes; nothing touches the real Ollama on 11434 or the network.
 
@@ -46,17 +46,17 @@ test("localModelOptions, offline or nothing published: no Ember size is offered,
   const plan = planEmberSizes("ember-pro", installed, new Map());
   assert.equal(plan.pick, null);
   assert.deepEqual(emberListNotes(plan), [
-    "ember-pro (4B) fits this computer but isn't published yet.",
-    "Coming soon: ember-mini (0.8B), ember (2B), ember-pro (4B), ember-max (9B).",
+    "ember-pro (4B) fits this computer but no release of it was found on GitHub.",
+    "No release found on GitHub for: ember-mini (0.8B), ember (2B), ember-pro (4B), ember-max (9B).",
   ]);
-  // When GitHub could not be asked, the list says so instead of calling everything "coming soon".
+  // When GitHub could not be asked, the list says so instead of listing every size as having no release.
   assert.deepEqual(emberListNotes(plan, "Could not check GitHub for Ember downloads (timed out)."), [
-    "ember-pro (4B) fits this computer but isn't published yet.",
+    "ember-pro (4B) fits this computer but no release of it was found on GitHub.",
     "Could not check GitHub for Ember downloads (timed out). Only Ember sizes already on this computer are listed.",
   ]);
 });
 
-test("localModelOptions, ember-mini published and installed, 16 GB laptop: ember-mini is recommended, ember is coming soon", () => {
+test("localModelOptions, ember-mini published and installed, 16 GB laptop: ember-mini is recommended, ember has no release", () => {
   const installed = [{ name: "ember-mini:latest", size: GIB }, { name: "qwen3.5:2b", size: 1 }];
   const opts = localModelOptions(installed, "ember", published("ember-mini"));
   assert.deepEqual(
@@ -71,8 +71,8 @@ test("localModelOptions, ember-mini published and installed, 16 GB laptop: ember
   const plan = planEmberSizes("ember", installed, published("ember-mini"));
   assert.equal(plan.pick, "ember-mini");
   assert.deepEqual(emberListNotes(plan), [
-    "ember (2B) fits this computer but isn't published yet, so ember-mini is recommended for now.",
-    "Coming soon: ember (2B), ember-pro (4B), ember-max (9B).",
+    "ember (2B) fits this computer but no release of it was found on GitHub, so ember-mini is recommended.",
+    "No release found on GitHub for: ember (2B), ember-pro (4B), ember-max (9B).",
   ]);
 });
 
@@ -87,7 +87,7 @@ test("localModelOptions, ember published but not installed: offered as a GitHub 
   assert.equal(localOptionNote(opts[1]), "recommended for this computer, 2B, not installed: download about 2.1 GB from GitHub?");
   assert.equal(localOptionNote(opts[0]), "Ember 0.8B, not installed: download about 834 MB from GitHub?");
   assert.equal(localOptionNote(opts[2]), "installed, base model");
-  assert.deepEqual(planEmberSizes("ember", [], new Map([["ember", rel]])), { pick: "ember", comingSoon: ["ember-mini", "ember-pro", "ember-max"] });
+  assert.deepEqual(planEmberSizes("ember", [], new Map([["ember", rel]])), { pick: "ember", unavailable: ["ember-mini", "ember-pro", "ember-max"] });
 });
 
 test("planEmberSizes: never recommends a size bigger than the device's; a size above it is still listed when usable", () => {
@@ -141,10 +141,10 @@ test("emberModelOf: only the plain or :latest name maps to a release", () => {
   assert.equal(emberModelOf("qwen3.5:2b"), null);
 });
 
-test("pullFailureMessage: Ember sizes say 'not available yet', others show the error", () => {
+test("pullFailureMessage: Ember sizes say 'no release found', others show the error", () => {
   assert.equal(pullFailureMessage("ember-max", new Error("file does not exist")), EMBER_NOT_PUBLISHED_MESSAGE);
   assert.equal(pullFailureMessage("ember", new Error("x")), EMBER_NOT_PUBLISHED_MESSAGE);
-  assert.match(EMBER_NOT_PUBLISHED_MESSAGE, /this Ember size isn't available to download yet/i);
+  assert.match(EMBER_NOT_PUBLISHED_MESSAGE, /this Ember size could not be downloaded: no release was found on GitHub/i);
   assert.equal(pullFailureMessage("qwen3:4b", new Error("disk full")), "Download failed: disk full");
 });
 
@@ -264,7 +264,7 @@ function start(env, detectDevice, emberReleases = fakeReleases()) {
   return { stdin, stdout, done };
 }
 
-test("wizard, 16 GB laptop with only ember-mini published: ember-mini is recommended, ember is coming soon", async () => {
+test("wizard, 16 GB laptop with only ember-mini published: ember-mini is recommended, ember has no release", async () => {
   const ollama = await fakeOllama({ tags: ["qwen3.5:2b"] });
   try {
     const { stdin, stdout, done } = start({ OLLAMA_BASE_URL: ollama.base }, async () => fakeDevice(16), fakeReleases(["ember-mini"]));
@@ -273,8 +273,8 @@ test("wizard, 16 GB laptop with only ember-mini published: ember-mini is recomme
     await waitFor(stdout, "Which local model?");
     const screen = stdout.fresh.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "");
     assert.match(screen, /16 GB RAM, no NVIDIA GPU -> ember \(2B\)/);
-    assert.match(screen, /ember \(2B\) fits this computer but isn't published yet, so ember-mini is recommended for now\./);
-    assert.match(screen, /Coming soon: ember \(2B\), ember-pro \(4B\), ember-max \(9B\)\./);
+    assert.match(screen, /ember \(2B\) fits this computer but no release of it was found on GitHub, so ember-mini is recommended\./);
+    assert.match(screen, /No release found on GitHub for: ember \(2B\), ember-pro \(4B\), ember-max \(9B\)\./);
     const first = screen.indexOf("1. ember-mini");
     assert.ok(first >= 0, "item 1 is ember-mini");
     assert.match(screen.slice(first, first + 200), /recommended for this computer, 0\.8B, not installed: download about 2.1 GB from GitHub\?/);
@@ -423,7 +423,7 @@ test("wizard, offline: says GitHub could not be checked; a typed unpublished Emb
     await waitFor(stdout, "Type an Ollama model name");
     await press(stdin, stdout, "ember-max");
     await press(stdin, stdout, "\r");
-    await waitFor(stdout, "isn't available to download yet");
+    await waitFor(stdout, "no release was found on GitHub");
     assert.deepEqual(ollama.pulls, [], "ember-max is never pulled from the Ollama registry");
     assert.deepEqual(gh.installs, []);
     await pick(stdin, stdout, "1");

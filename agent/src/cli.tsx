@@ -440,12 +440,13 @@ export function modeCommand(arg: string, current: Mode): { mode: Mode; message: 
   };
 }
 
-/** What /explain shows when there is no local note for the id: how to build the notes, nothing else. */
+/** What /explain shows when there is no local note for the id: how to get the notes, nothing else. */
 export function missingCweMessage(id: string, dir: string = defaultCweDir()): string {
   const build =
-    "Build the notes from MITRE's CWE list: download cwec_latest.xml.zip from https://cwe.mitre.org/data/downloads.html " +
-    "into data/raw/cwe/, then from llm/ run: python -m ember.reference cwe ../data/raw/cwe/cwec_latest.xml.zip ../data/reference/cwe " +
-    "(see llm/README.md, Reference notes). EMBER_REFERENCE_DIR can point at another folder that holds a cwe/ subfolder.";
+    "Download them with one line from the llm folder: py -3 -m ember.data_release fetch --only reference-cwe (Windows) " +
+    "or python3 -m ember.data_release fetch --only reference-cwe (macOS and Linux). " +
+    "Or build them yourself from MITRE's CWE list (llm/README.md, Reference notes). " +
+    "EMBER_REFERENCE_DIR can point at another folder that holds a cwe/ subfolder.";
   return existsSync(dir)
     ? `No MITRE note for ${id} in ${dir} (it may be deprecated, or the notes are older). ${build}`
     : `No MITRE CWE notes on this computer (looked in ${dir}). ${build}`;

@@ -11,7 +11,6 @@
     "dev": "tsx src/index.ts",
     "proxy:compat": "tsx src/anthropicCompatProxy.ts",
     "proxy:ollama": "tsx src/ollamaCompatProxy.ts",
-    "proxy:gemini": "tsx src/anthropicCompatProxy.ts",
     "start": "tsx src/index.ts",
     "test": "node --import tsx --test \"tests/**/*.test.mjs\""
   },

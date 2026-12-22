@@ -1,4 +1,4 @@
-"""LoRA supervised fine-tuning (phase 6): teach a small base model Ember's two jobs and its JSON format.
+"""LoRA supervised fine-tuning: teach a small base model Ember's two jobs and its JSON format.
 
 Input:  data/sft/{train,val}.jsonl from `ember.sft` (rows: {"messages": [system, user, assistant], ...})
 Output: <out>/adapter/   the LoRA adapter (small, a few MB)
