@@ -61,7 +61,7 @@ Token counts here are characters divided by 4, a rough rule for English text. Cl
 
 Training on the same prompt the product sends is what makes the fine-tune carry over to real use.
 
-**A balanced mix (`--max-per-job`).** The two jobs have different amounts of data: 658 training examples for code review and 1,854 for agent security (splits of 2026-12-21). Without a cap the larger job dominates and a small model learns the smaller job poorly. `--max-per-job N` takes at most N training examples per job, split as evenly as the data allows between safe and unsafe answers. Building the set fails when a job has only safe or only unsafe training examples, because a model trained that way learns to always give the same answer.
+**A balanced mix (`--max-per-job`).** The two jobs have different amounts of data: 656 training examples for code review and 1,854 for agent security (splits of 2026-12-21). Without a cap the larger job dominates and a small model learns the smaller job poorly. `--max-per-job N` takes at most N training examples per job, split as evenly as the data allows between safe and unsafe answers. Building the set fails when a job has only safe or only unsafe training examples, because a model trained that way learns to always give the same answer.
 
 **How it trains** (`python -m ember.finetune`):
 
@@ -79,7 +79,7 @@ Training on the same prompt the product sends is what makes the fine-tune carry 
 | Pro | 800 | 2 | 1,800 | 3 |
 | Max | 1,000 | 1 | 1,800 | 2 |
 
-When a job has fewer examples than the cap, all of them are used (code review has 658).
+When a job has fewer examples than the cap, all of them are used (code review has 656).
 
 **4-bit base (QLoRA).** Ember Max, and Ember Pro on a GPU with less than 12 GB, keep the frozen base in 4-bit form while the LoRA weights train in full precision, so a 9B model fits in 16 GB of GPU memory.
 
@@ -105,7 +105,7 @@ The build scores the new model and the plain base model from Ollama's library (f
 | Steps | Fine-tuning, packaging and scoring (no continued pre-training) | All four steps |
 | Sizes | Measured with Mini (0.8B) | All four |
 | Number format | 32-bit floats (on the measured laptop, a bfloat16 run did not finish one step in 20 minutes; its CPU has no bfloat16 hardware) | bfloat16 when the GPU supports it, 4-bit base for Max |
-| Measured | Fine-tune of 300 examples on the 0.8B model: 77 minutes, 3.9 GB peak RAM (2026-12-21) | Time estimates only, see [PC_TRAINING.md](PC_TRAINING.md#how-long-it-takes) |
+| Measured | Fine-tune of 300 examples on the 0.8B model: 77 minutes, 3.9 GB peak RAM (2026-12-21) | Pre-training 10 M tokens in 1 h 13 min (2B) to 3 h 43 min (9B) on an RTX 5070 Ti, see [PC_TRAINING.md](PC_TRAINING.md#how-long-it-takes) |
 
 ### Training on a laptop CPU
 

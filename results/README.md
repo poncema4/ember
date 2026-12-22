@@ -1,6 +1,6 @@
 # Results
 
-The measured record behind the scores in the main README and [docs/EVALUATION.md](../docs/EVALUATION.md): every scoring run, the training logs of the models trained on a laptop CPU, and the corpus leak check. Files are named `<date>_<model>_<test set>`. Paths inside them are relative to the repository root.
+The measured record behind the scores in the main README and [docs/EVALUATION.md](../docs/EVALUATION.md): every scoring run, the training logs, and the corpus leak check. Files are named `<date>_<model>_<test set>`. Paths inside them are relative to the repository root.
 
 ## Scores (`scores/`)
 
@@ -38,9 +38,9 @@ The `train_log.jsonl` of each laptop fine-tune, and the GPU logs of the PC build
 | `2026-12-21_ember-0.8b-first-finetune_train_log.jsonl` | first Ember 0.8B fine-tune: 300 examples (298 within the length limit), one pass |
 | `2026-12-21_ember-mini_train_log.jsonl` | Ember Mini: 1,342 balanced examples, 168 steps, 5.2 hours on a laptop CPU |
 | `2026-12-21_ember-pro_pretrain_log.jsonl` | Ember Pro continued pre-training: 9.9M tokens, validation loss 1.972 to 1.318, RTX 5070 Ti |
-| `2026-12-21_ember-pro_finetune_log.jsonl` | Ember Pro fine-tune: 1,458 examples, 2 epochs, validation loss 0.461 to 0.072 |
+| `2026-12-21_ember-pro_finetune_log.jsonl` | Ember Pro fine-tune: 1,456 examples (1,449 within the length limit), 2 epochs, validation loss 0.461 to 0.072 |
 | `2026-12-22_ember-max_pretrain_log.jsonl` | Ember Max continued pre-training: 9.9M tokens with a 4-bit base (QLoRA), validation loss 1.847 to 1.258, RTX 5070 Ti |
-| `2026-12-22_ember-max_finetune_log.jsonl` | Ember Max fine-tune: 1,658 examples, 1 epoch, validation loss 0.583 to 0.069 |
+| `2026-12-22_ember-max_finetune_log.jsonl` | Ember Max fine-tune: 1,656 examples (1,648 within the length limit), 1 epoch, validation loss 0.583 to 0.069 |
 
 The models built on an NVIDIA GPU (Ember, Ember Pro, Ember Max) carry their training summary, validation losses and scores in the `report.md` and `scores.json` of their GitHub release.
 

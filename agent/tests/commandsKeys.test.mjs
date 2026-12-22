@@ -239,7 +239,7 @@ test("spinner frames are single-width, not emoji; the old Windows console gets A
 });
 
 test("spinner: double-click on Windows 11 22H2+ (no WT_SESSION/TERM) gets stars; macOS/Linux; overrides", () => {
-  // Marco's case: Windows Terminal as the default terminal sets none of the variables.
+  // A common case: Windows Terminal as the default terminal sets none of the variables.
   assert.equal(spinnerFrames({}, "win32", "10.0.22621"), STAR_FRAMES);
   assert.equal(spinnerFrames({}, "win32", "10.0.26300"), STAR_FRAMES);
   assert.equal(spinnerFrames({}, "win32", "garbage"), ASCII_FRAMES);
@@ -555,11 +555,11 @@ test("saving: the .env file is limited to the current user (icacls / chmod 600) 
   const calls = [];
   restrictToCurrentUser("C:\\ember\\agent\\.env", {
     platform: "win32",
-    username: "marco",
+    username: "alex",
     execFileSyncImpl: (file, args, opts) => calls.push({ file, args, opts }),
   });
   assert.deepEqual(calls, [
-    { file: system32Exe("icacls.exe"), args: ["C:\\ember\\agent\\.env", "/inheritance:r", "/grant:r", "marco:F"], opts: { stdio: "ignore", windowsHide: true } },
+    { file: system32Exe("icacls.exe"), args: ["C:\\ember\\agent\\.env", "/inheritance:r", "/grant:r", "alex:F"], opts: { stdio: "ignore", windowsHide: true } },
   ]);
   const modes = [];
   restrictToCurrentUser("/home/u/agent/.env", { platform: "linux", chmodSyncImpl: (f, m) => modes.push([f, m]) });

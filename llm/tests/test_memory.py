@@ -33,8 +33,8 @@ def test_cosine_basics():
 def test_index_and_search_find_the_right_fact(tmp_path):
     facts = tmp_path / "facts"
     facts.mkdir()
-    (facts / "school.md").write_text("Marco studies at school. School and study.", encoding="utf-8")
-    (facts / "games.md").write_text("Marco makes Roblox game projects. Game game.", encoding="utf-8")
+    (facts / "school.md").write_text("Alex studies at school. School and study.", encoding="utf-8")
+    (facts / "games.md").write_text("Alex makes game projects. Game game.", encoding="utf-8")
     idx = tmp_path / "index.json"
     assert build_index(fake_embed, facts, idx) == 2
     hits = search("what does he study at school", fake_embed, load_index(idx), k=1, min_score=0.1)

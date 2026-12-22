@@ -37,8 +37,8 @@ Ember comes in four sizes. The setup screen reads your computer's RAM and NVIDIA
 |---|---|
 | The Ember folder | about 2 MB |
 | The app's packages (`agent/node_modules`, installed on first start) | about 100 MB |
-| One Ember model in Ollama | the download size in the table above: 834 MB (`ember-mini`), 2.1 GB (`ember`) or 2.8 GB (`ember-pro`) |
-| Free space while a model installs | about twice the download size (about 1.7 GB, 4.2 GB or 5.6 GB); the extra copy is deleted when the install finishes |
+| One Ember model in Ollama | the download size in the table above: 834 MB (`ember-mini`), 2.1 GB (`ember`), 2.8 GB (`ember-pro`) or 5.8 GB (`ember-max`) |
+| Free space while a model installs | about twice the download size (about 1.7 GB, 4.2 GB, 5.6 GB or 11.7 GB); the extra copy is deleted when the install finishes |
 
 ## 2. Get Ember
 
@@ -640,6 +640,8 @@ If Windows does not know `py`, install Python from https://www.python.org/downlo
    ```
    ollama rm ember-mini
    ollama rm ember
+   ollama rm ember-pro
+   ollama rm ember-max
    ollama rm qwen3.5:2b
    ```
 2. **Delete the Ember folder.** This also deletes `agent/.env` with any saved choice, the app's packages, and any downloaded notes or models inside it.
@@ -660,7 +662,7 @@ If Windows does not know `py`, install Python from https://www.python.org/downlo
 | PowerShell says `npm.ps1 cannot be loaded because running scripts is disabled on this system` | Windows PowerShell blocks script files by default, and `npm` is one | Start Ember with `scripts\Ember-Terminal.cmd`, which avoids it. By hand, type `npm.cmd` instead of `npm` |
 | "Windows protected your PC" when you double-click the script | SmartScreen does not know the file | Click **More info**, then **Run anyway**. For a ZIP download, use the Unblock step in [section 2](#2-get-ember) |
 | `Ollama is not running on this computer` in setup | Ollama is not installed or not started | Install it from https://ollama.com/download, open the Ollama app (or run `ollama serve`), then press `r`. On Windows the start script starts an installed Ollama for you |
-| `This Ember size isn't available to download yet` | The size you picked or typed has no GitHub release yet | Pick a size that shows a download size, or `qwen3.5:2b`. Sizes listed under "Coming soon" cannot be picked yet |
+| `This Ember size isn't available to download yet` | GitHub could not be reached, or the size you typed has no release | Check the internet connection and press `r`, or pick a size that shows a download size |
 | The list says GitHub could not be checked, or a download fails with a network error | No internet connection, a firewall, a proxy, or GitHub's hourly limit for your network | Check the connection. Allow `api.github.com`, `github.com`, `objects.githubusercontent.com` and `release-assets.githubusercontent.com`. If GitHub's rate limit is used up, try again later. Behind a proxy, [download the model by hand](#download-a-model-by-hand) with `HTTPS_PROXY` set to your proxy |
 | `Download of ember from GitHub failed: ... SHA-256 does not match the release` | The file arrived damaged or was changed on the way | Nothing was installed. Try again; if it keeps failing, your network may be altering downloads |
 | `qwen3.5:2b` download fails | Ollama downloads from its own library | Check that Ollama can reach the internet. Ollama reads proxy settings such as `HTTPS_PROXY` from its own environment |

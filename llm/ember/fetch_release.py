@@ -2,7 +2,7 @@
 join the parts and add it to Ollama.
 
     .venv/Scripts/python.exe -m ember.fetch_release --size pro          # newest ember-pro-YYYYMMDD release
-    .venv/Scripts/python.exe -m ember.fetch_release --tag ember-pro-20261222
+    .venv/Scripts/python.exe -m ember.fetch_release --tag ember-pro-20261221
 
 Steps: find the release; download manifest.json, every .gguf part and the Modelfile into
 models/release/<tag>/ (finished parts that already match their SHA-256 are not downloaded again);
@@ -131,7 +131,7 @@ def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="ember-fetch-release", description=__doc__.split("\n\n")[0])
     g = p.add_mutually_exclusive_group(required=True)
     g.add_argument("--size", choices=sorted(NAMES), help="newest release of this size")
-    g.add_argument("--tag", help="an exact release tag, e.g. ember-pro-20261222")
+    g.add_argument("--tag", help="an exact release tag, e.g. ember-pro-20261221")
     p.add_argument("--repo", default=REPO)
     p.add_argument("--dest", default="", help="download folder (default models/release/)")
     p.add_argument("--no-create", action="store_true", help="download and check only; skip `ollama create`")

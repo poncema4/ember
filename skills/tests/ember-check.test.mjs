@@ -30,6 +30,9 @@ import {
   parseCweNoteFull,
   parseToolsConfig,
   parseVerdict,
+  pickModel,
+  MODEL_PREFERENCE,
+  EMBER_SIZES,
   prepareChanged,
   recommendSize,
   renderTable,
@@ -393,4 +396,25 @@ test("the by-hand download command is py -3 on Windows and python3 elsewhere", (
   assert.equal(fetchReleaseCommand("mini", "win32"), "py -3 -m ember.fetch_release --size mini");
   assert.equal(fetchReleaseCommand("pro", "darwin"), "python3 -m ember.fetch_release --size pro");
   assert.equal(fetchReleaseCommand("ember", "linux"), "python3 -m ember.fetch_release --size ember");
+});
+
+test("pickModel: every published size can be picked, ember-max included; the error names all of them", async () => {
+  assert.deepEqual([...MODEL_PREFERENCE].sort(), EMBER_SIZES.map((s) => s.model).sort());
+  const tagsServer = async (names) => {
+    const server = http.createServer((req, res) => {
+      res.setHeader("content-type", "application/json");
+      res.end(JSON.stringify({ models: names.map((name) => ({ name })) }));
+    });
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    return { url: `http://127.0.0.1:${server.address().port}`, close: () => server.close() };
+  };
+  const onlyMax = await tagsServer(["ember-max:latest", "nomic-embed-text:latest"]);
+  const none = await tagsServer(["qwen3.5:2b"]);
+  try {
+    assert.equal(await pickModel(onlyMax.url), "ember-max");
+    await assert.rejects(pickModel(none.url), /looked for ember, ember-pro, ember-max, ember-mini/);
+  } finally {
+    onlyMax.close();
+    none.close();
+  }
 });

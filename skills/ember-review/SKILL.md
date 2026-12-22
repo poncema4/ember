@@ -130,9 +130,10 @@ Code review on the 108 code tests of the held-out test set `test.baseline-v6` (v
 |---|---|---|---|---|
 | `ember` (2B) | 89.8% | 90.7% | 89.1% | 53.1% |
 | `ember-pro` (4B) | 85.2% | 77.8% | 91.3% | 66.7% |
+| `ember-max` (9B) | 77.8% | 59.3% | 94.1% | 68.8% |
 | `ember-mini` (0.8B) | 65.7% | 40.7% | 81.5% | 22.7% |
 
-- `ember` misses the least, `ember-pro` is a little more precise and names the right CWE more often, `ember-mini` misses more than half of vulnerable files.
+- `ember` misses the least. `ember-max` and `ember-pro` are the most precise and name the right CWE most often, but call more vulnerable code safe (`ember-max` catches 59.3%). `ember-mini` misses more than half of vulnerable files.
 - The test set is mostly short examples from one source (SecureCodePairs); real projects will score lower.
 - A file over 6,000 characters is read in parts, so a weakness that needs two distant places in the file (input read at the top, used at the bottom) can be missed.
 - One file is at most 60,000 characters.

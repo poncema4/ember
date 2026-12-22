@@ -125,7 +125,7 @@ Runs every stage on an NVIDIA GPU computer and skips finished stages on a rerun.
 
 ```
 python -m ember.fetch_release --size pro            # newest ember-pro-YYYYMMDD release: download, check, ollama create
-python -m ember.fetch_release --tag ember-pro-20261222 --no-create
+python -m ember.fetch_release --tag ember-pro-20261221 --no-create
 ```
 
 ```
