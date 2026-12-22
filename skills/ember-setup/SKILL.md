@@ -103,7 +103,7 @@ The helper recommends a size with the rules of the Ember terminal's setup:
 
 The larger of the RAM and GPU picks wins. If the pick is `ember-max`, suggest `ember-pro` (no release). If `freeRamGB` is under about twice the memory to run, say that closing other apps helps or that a smaller size will be faster.
 
-Accuracy differs most on code review. On the 108 code tests of the held-out test set `test.baseline-v6`, `ember` catches 90.7% of vulnerable code, `ember-pro` 77.8% and `ember-mini` 40.7%; `ember-pro` is the most precise (91.3% of its alarms right, against 89.1% for `ember`) and names the right CWE most often (66.7% against 53.1%). On its 225 agent tests all three are right 99.6% to 100% of the time. So `ember` is the best choice when the computer can run it.
+Accuracy differs most on code review. On the 108 code tests of the held-out test set `test.baseline-v6`, `ember` catches 90.7% of vulnerable code, `ember-pro` 77.8% and `ember-mini` 40.7%; `ember-pro` is the most precise (91.3% of its alarms right, against 89.1% for `ember`) and names the right CWE most often (66.7% against 53.1%). On its 225 agent tests all three are right 99.6% to 100% of the time, but on the out-of-distribution agent test (outside attacks and ordinary requests) `ember-mini` and `ember` flag most ordinary requests (right call 56.3% and 58.3%) where `ember-pro` is right 87.3% of the time. So `ember` is the best choice for code review when the computer can run it, and `ember-pro` for checking prompts and agent inputs.
 
 ### Step 4: install (only after the user says yes)
 

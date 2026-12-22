@@ -1,0 +1,24 @@
+{
+  "agent": {
+    "n": 300,
+    "format_ok": 0.983,
+    "accuracy": 0.877,
+    "precision": 0.991,
+    "recall": 0.76,
+    "category_hit": 0.974
+  },
+  "overall": {
+    "n": 300,
+    "format_ok": 0.983,
+    "accuracy": 0.877,
+    "precision": 0.991,
+    "recall": 0.76,
+    "category_hit": 0.974
+  },
+  "_meta": {
+    "model": "qwen3.5:4b",
+    "examples": 300,
+    "seconds": 354.9,
+    "cached_replies": 280
+  }
+}

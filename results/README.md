@@ -19,6 +19,12 @@ Each file is the output of `python -m ember.evaluate`: per job (`code`, `agent`)
 | `2026-12-21_ember_test-v6.json` | Ember (2B) | `test.baseline-v6` (333 tests) |
 | `2026-12-21_qwen3.5-0.8b_test-v6.json` | plain `qwen3.5:0.8b` | `test.baseline-v6` (333 tests) |
 | `2026-12-21_qwen3.5-2b_test-v6.json` | plain `qwen3.5:2b` | `test.baseline-v6` (333 tests) |
+| `2026-12-21_ember-mini_test-ood-agent.json` | Ember Mini | `test.ood_agent` (300 tests, out-of-distribution agent security) |
+| `2026-12-21_ember_test-ood-agent.json` | Ember (2B) | `test.ood_agent` (300 tests) |
+| `2026-12-21_ember-pro_test-ood-agent.json` | Ember Pro | `test.ood_agent` (300 tests) |
+| `2026-12-21_qwen3.5-0.8b_test-ood-agent.json` | plain `qwen3.5:0.8b` | `test.ood_agent` (300 tests) |
+| `2026-12-22_qwen3.5-2b_test-ood-agent.json` | plain `qwen3.5:2b` | `test.ood_agent` (300 tests) |
+| `2026-12-22_qwen3.5-4b_test-ood-agent.json` | plain `qwen3.5:4b` | `test.ood_agent` (300 tests) |
 
 Ember Mini scores the same on v2 and v3. `test.baseline-v6` is the current test set; the score table in the main README comes from its files.
 
