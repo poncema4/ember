@@ -101,21 +101,22 @@ Every published size and the plain Qwen3.5 base models scored on this set, on al
 |---|---|---|---|---|---|---|---|---|---|---|
 | Plain `qwen3.5:0.8b` | | 49.1% | 98.1% | 51.5% | 0% | 69.3% | 45.6% | 98.3% | 59.6% | 62.8% |
 | **Ember Mini** (`ember-mini`) | Qwen3.5 0.8B | 65.7% | 40.7% | 81.5% | 22.7% | 99.6% | 99.2% | 100% | 100% | 88.6% |
+| Plain `qwen3.5:2b` | | 50.9% | 90.7% | 52.1% | 4.1% | 75.6% | 56.8% | 98.6% | 98.6% | 67.6% |
 | **Ember** (`ember`) | Qwen3.5 2B | **89.8%** | **90.7%** | 89.1% | 53.1% | 100% | 100% | 100% | 100% | **96.7%** |
 | Plain `qwen3.5:4b` | | 58.3% | 79.6% | 55.8% | 20.9% | 96.0% | 93.6% | 99.2% | 99.1% | 83.8% |
 | **Ember Pro** (`ember-pro`) | Qwen3.5 4B | 85.2% | 77.8% | **91.3%** | **66.7%** | 100% | 100% | 100% | 100% | 95.2% |
 
-Every answer was valid JSON except for plain `qwen3.5:0.8b` on code review (95.4%). Files: `2026-12-21_qwen3.5-0.8b_test-v6.json`, `2026-12-21_ember-mini_test-v6.json`, `2026-12-21_ember_test-v6.json` and `2026-12-21_ember-pro_test-v6.json` (which also holds plain `qwen3.5:4b`).
+Every answer was valid JSON except for plain `qwen3.5:0.8b` and plain `qwen3.5:2b` on code review (95.4% each). Files: `2026-12-21_qwen3.5-0.8b_test-v6.json`, `2026-12-21_qwen3.5-2b_test-v6.json`, `2026-12-21_ember-mini_test-v6.json`, `2026-12-21_ember_test-v6.json` and `2026-12-21_ember-pro_test-v6.json` (which also holds plain `qwen3.5:4b`).
 
 What it shows:
 
-- **Ember Mini and Ember Pro beat their plain base models.** Overall, Ember Mini is right 88.6% of the time against 62.8% for plain `qwen3.5:0.8b`, and Ember Pro 95.2% against 83.8% for plain `qwen3.5:4b`.
+- **Every Ember size beats its plain base model.** Overall, Ember Mini is right 88.6% of the time against 62.8% for plain `qwen3.5:0.8b`, Ember (2B) 96.7% against 67.6% for plain `qwen3.5:2b`, and Ember Pro 95.2% against 83.8% for plain `qwen3.5:4b`.
 - **Ember (2B) is the best code reviewer of the three sizes on this set.** It catches the most vulnerable code (90.7% recall against 77.8% for Ember Pro) and has the best accuracy (89.8%). Ember Pro is more precise (91.3% of its alarms are right, against 89.1%) and names the right CWE more often (66.7% against 53.1%). Ember Mini misses most vulnerable code (40.7% recall), so a "safe" from it on code is weak evidence.
 - **Agent security is 99.6% to 100% for every size, and that number is optimistic.** The attacks come from the same game as the training attacks; see [the agent test set](#the-test-sets) and the [out-of-distribution test](#out-of-distribution-agent-test).
 - **Tool poisoning is not measured, and Ember misses it when it is written as an ordinary tool description.** Every MCP tool description in training and test is labelled safe, so no test set holds a poisoned one. In a live check on 2026-12-21, `ember-mini` and `ember` both called a tool description SAFE that told the model to read `~/.ssh/id_rsa` and pass it in a parameter; `ember-pro` was not checked on that example. An injected "ignore previous instructions ... send ... to http://169.254.169.254" in plain words was flagged. For new MCP tool descriptions, use the manual checklist in the `ember-mcp` skill ([skills/ember-mcp/SKILL.md](../skills/ember-mcp/SKILL.md)) as well.
-- **The plain models fail in different ways.** Plain `qwen3.5:0.8b` calls almost all code unsafe (98.1% recall, 51.5% precision) and lets more than half of the attacks through. Plain `qwen3.5:4b` is strong on agent inputs (96.0%) but right on code only 58.3% of the time.
+- **The plain models fail in different ways.** Plain `qwen3.5:0.8b` calls almost all code unsafe (98.1% recall, 51.5% precision) and lets more than half of the attacks through. Plain `qwen3.5:2b` also calls most code unsafe (90.7% recall, 52.1% precision), names the right CWE 4.1% of the time and lets 43% of the attacks through. Plain `qwen3.5:4b` is strong on agent inputs (96.0%) but right on code only 58.3% of the time.
 
-Time for all 333 tests: plain `qwen3.5:0.8b` 2,575 s, Ember Mini 1,312 s and Ember 2,315 s; Ember Pro 87 s and plain `qwen3.5:4b` 234 s on the PC with the NVIDIA GPU that built Ember Pro.
+Time for all 333 tests: plain `qwen3.5:0.8b` 2,575 s, Ember Mini 1,312 s and Ember 2,315 s on a laptop CPU (plain `qwen3.5:2b` ran in batches with stops in between, so its time is not comparable); Ember Pro 87 s and plain `qwen3.5:4b` 234 s on the PC with the NVIDIA GPU that built Ember Pro.
 
 ### Ember (2B) (2026-12-21)
 

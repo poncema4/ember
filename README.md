@@ -151,6 +151,8 @@ Every model is scored on held-out test examples that are never used in training.
 | Plain Qwen3.5 0.8B (`qwen3.5:0.8b`) | Agent security | 225 | 100% | 69.3% | 98.3% | 45.6% | 59.6% |
 | **Ember Mini** (`ember-mini`, 0.8B) | Code review | 108 | 100% | 65.7% | 81.5% | 40.7% | 22.7% |
 | **Ember Mini** (`ember-mini`, 0.8B) | Agent security | 225 | 100% | 99.6% | 100% | 99.2% | 100% |
+| Plain Qwen3.5 2B (`qwen3.5:2b`) | Code review | 108 | 95.4% | 50.9% | 52.1% | 90.7% | 4.1% |
+| Plain Qwen3.5 2B (`qwen3.5:2b`) | Agent security | 225 | 100% | 75.6% | 98.6% | 56.8% | 98.6% |
 | **Ember** (`ember`, 2B) | Code review | 108 | 100% | 89.8% | 89.1% | 90.7% | 53.1% |
 | **Ember** (`ember`, 2B) | Agent security | 225 | 100% | 100% | 100% | 100% | 100% |
 | Plain Qwen3.5 4B (`qwen3.5:4b`) | Code review | 108 | 100% | 58.3% | 55.8% | 79.6% | 20.9% |
@@ -160,9 +162,9 @@ Every model is scored on held-out test examples that are never used in training.
 
 What this shows:
 
-- **Ember Mini and Ember Pro beat their plain base models.** Overall (both jobs), Ember Mini is right 88.6% of the time against 62.8% for plain `qwen3.5:0.8b`, and Ember Pro 95.2% against 83.8% for plain `qwen3.5:4b`. Ember (2B) is right 96.7% of the time.
+- **Every Ember size beats its plain base model.** Overall (both jobs), Ember Mini is right 88.6% of the time against 62.8% for plain `qwen3.5:0.8b`, Ember (2B) 96.7% against 67.6% for plain `qwen3.5:2b`, and Ember Pro 95.2% against 83.8% for plain `qwen3.5:4b`.
 - **For code review, `ember` (2B) is the best choice.** It catches the most vulnerable code (90.7% recall, against 77.8% for `ember-pro`). `ember-pro` is more precise (91.3% of its alarms are right) and names the right CWE more often (66.7% against 53.1%). `ember-mini` misses most vulnerable code (40.7% recall), so a "safe" from it on code is weak evidence.
-- **The plain models** either call almost all code unsafe (`qwen3.5:0.8b`: 98.1% recall, 51.5% precision) or are right on code only 58.3% of the time (`qwen3.5:4b`).
+- **The plain models** either call almost all code unsafe (`qwen3.5:0.8b`: 98.1% recall, 51.5% precision; `qwen3.5:2b`: 90.7% recall, 52.1% precision, and the right CWE only 4.1% of the time) or are right on code only 58.3% of the time (`qwen3.5:4b`). Plain `qwen3.5:2b` also lets 43% of the attacks through, where Ember (2B) catches all of them.
 - **The agent score is optimistic.** The test attacks come from the same game (Lakera Gandalf) as the training attacks, and no test set measures tool poisoning ([the known gap](#what-a-check-looks-like)).
 
 Details and every result: [docs/EVALUATION.md](docs/EVALUATION.md#current-results-on-test-set-v6). The score files are in [results/scores/](results/README.md#scores-scores).
