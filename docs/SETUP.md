@@ -24,7 +24,7 @@ Ember comes in four sizes. The setup screen reads your computer's RAM and NVIDIA
 | `ember-mini` | Qwen3.5 0.8B | 834 MB | about 1 GB | less than 8 GB of RAM |
 | `ember` | Qwen3.5 2B | 2.1 GB | about 2 GB | 8 to 16 GB of RAM |
 | `ember-pro` | Qwen3.5 4B | 2.8 GB | about 3 GB | more than 16 GB of RAM (for example 24 GB), or an NVIDIA GPU with 6 GB or more |
-| `ember-max` | Qwen3.5 9B | no release | about 6 GB | 32 GB of RAM or more, or an NVIDIA GPU with 12 GB or more |
+| `ember-max` | Qwen3.5 9B | 5.8 GB | about 6 GB | 32 GB of RAM or more, or an NVIDIA GPU with 12 GB or more |
 
 - The download sizes are the files of the current GitHub Releases, in decimal units as GitHub and Ollama show them (1 GB = 1,000,000,000 bytes). Setup always shows the real size before it asks you to download.
 - When the size that fits your computer has no release, setup recommends the largest smaller size that is installed or published, and says so on screen.

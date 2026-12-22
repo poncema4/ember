@@ -42,6 +42,29 @@ function Ask-YesNo([string]$Question) {
     return ($a -match '^\s*[yY]')
 }
 function Test-Command([string]$Name) { return [bool](Get-Command $Name -ErrorAction SilentlyContinue) }
+# Runs a quick check command with a time limit, output hidden. Returns its exit code, or $null when it did not
+# finish in time (it is then stopped). Without the limit a stalled `gh auth status` (for example while GitHub
+# refreshes the sign-in) left the build waiting at "Checking Ollama and GitHub sign-in" with no message.
+function Invoke-Check([string]$Exe, [string]$Arguments, [int]$Seconds) {
+    $path = (Get-Command $Exe -ErrorAction SilentlyContinue | Select-Object -First 1).Source
+    if (-not $path) { return -1 }
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $path
+    $psi.Arguments = $Arguments
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.CreateNoWindow = $true
+    $p = [System.Diagnostics.Process]::Start($psi)
+    # Read both streams in the background so a full output buffer can never block the command.
+    $null = $p.StandardOutput.ReadToEndAsync()
+    $null = $p.StandardError.ReadToEndAsync()
+    if (-not $p.WaitForExit($Seconds * 1000)) {
+        try { $p.Kill() } catch { }
+        return $null
+    }
+    return $p.ExitCode
+}
 
 Say ''
 Say "Ember builder: $Name ($Size, $Mode build)"
@@ -175,8 +198,9 @@ Step 'Checking Ollama and GitHub sign-in'
 $HaveOllama = Test-Command 'ollama'
 if ($HaveOllama) {
     # A fresh install may not have its background service running yet: start it if it doesn't answer.
-    & ollama list 2>&1 | Out-Null
-    if ($LASTEXITCODE -ne 0) {
+    $code = Invoke-Check 'ollama' 'list' 20
+    if ($null -eq $code) { Say 'Ollama did not answer within 20 seconds; starting it.' }
+    if ($code -ne 0) {
         Start-Process -FilePath 'ollama' -ArgumentList 'serve' -WindowStyle Hidden
         Start-Sleep -Seconds 5
     }
@@ -192,15 +216,22 @@ if (-not (Test-Command 'gh')) {
     Stop-With ("The GitHub CLI (gh) is needed: Ember's training data includes real MCP tool descriptions read from GitHub.`n" +
         "Install it from https://cli.github.com/ (a free GitHub account is enough), then run this again.")
 }
-& gh auth status 2>&1 | Out-Null
-if ($LASTEXITCODE -ne 0) {
+$code = Invoke-Check 'gh' 'auth status' 30
+if ($null -eq $code) {
+    Say 'GitHub did not answer within 30 seconds (the sign-in may be refreshing, or the internet is slow). Trying once more...'
+    $code = Invoke-Check 'gh' 'auth status' 60
+    if ($null -eq $code) {
+        Stop-With ("Could not reach GitHub to check the sign-in. Check the internet connection, or run  gh auth status`n" +
+            "in another window to see what it says, then run this again. Nothing was lost; it continues where it stopped.")
+    }
+}
+if ($code -ne 0) {
     Say 'GitHub: not signed in. Signing in (free account) is needed for part of the training data.'
     if (-not (Ask-YesNo 'Sign in to GitHub now (opens your browser)?')) {
         Stop-With 'Not signed in, so the build cannot start. Run this again and answer y, or run  gh auth login  first.'
     }
     & gh auth login --hostname github.com --git-protocol https --web
-    & gh auth status 2>&1 | Out-Null
-    if ($LASTEXITCODE -ne 0) { Stop-With 'GitHub sign-in did not finish. Run this again to retry.' }
+    if ((Invoke-Check 'gh' 'auth status' 60) -ne 0) { Stop-With 'GitHub sign-in did not finish. Run this again to retry.' }
 }
 Say 'GitHub: signed in'
 $PyVer = (& $SysPy -c "import sys; print('%d.%d' % sys.version_info[:2])" 2>$null)
@@ -270,12 +301,19 @@ if (-not (Ask-YesNo "Upload the model to the public GitHub Releases of $GitHubRe
 if (-not (Test-Command 'gh')) {
     Stop-With 'The GitHub CLI is needed for the upload. Install it from https://cli.github.com/ and run this again.'
 }
-& gh auth status 2>&1 | Out-Null
-if ($LASTEXITCODE -ne 0) {
+$code = Invoke-Check 'gh' 'auth status' 30
+if ($null -eq $code) {
+    Say 'GitHub did not answer within 30 seconds (the sign-in may be refreshing). Trying once more...'
+    $code = Invoke-Check 'gh' 'auth status' 60
+    if ($null -eq $code) {
+        Stop-With ("Could not reach GitHub. The finished model is kept in $Out.`n" +
+            "Check the internet connection, then run this again and answer y: the build is not repeated, only the upload.")
+    }
+}
+if ($code -ne 0) {
     Say 'Signing in to GitHub in your browser...'
     & gh auth login --hostname github.com --git-protocol https --web
-    & gh auth status 2>&1 | Out-Null
-    if ($LASTEXITCODE -ne 0) { Stop-With 'GitHub sign-in did not finish. Run this again to retry the upload.' }
+    if ((Invoke-Check 'gh' 'auth status' 60) -ne 0) { Stop-With 'GitHub sign-in did not finish. Run this again to retry the upload.' }
 }
 Say 'Preparing the upload (the model is cut into parts under 2 GB, with a manifest of SHA-256 checksums)...'
 Push-Location $Llm
