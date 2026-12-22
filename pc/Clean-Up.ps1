@@ -49,6 +49,8 @@ $Data = Join-Path $Repo 'data'
 $Venvs = @((Join-Path $Repo '.venv-pc'), (Join-Path $Repo 'llm\.venv'), (Join-Path $Repo 'agent\node_modules'))
 $PipCache = Join-Path $env:LOCALAPPDATA 'pip\Cache'
 $EmberLocal = Join-Path $env:LOCALAPPDATA 'ember'
+# The terminal's saved settings and API keys (%APPDATA%\ember\keys.env), removed only by the full clean-up.
+$EmberRoaming = if ($env:APPDATA) { Join-Path $env:APPDATA 'ember' } else { $null }
 $HfRoot = Join-Path $env:USERPROFILE '.cache\huggingface'
 $HfHub = Join-Path $HfRoot 'hub'
 # Every download cache an Ember build fills, and only those: pip's cache, the Hugging Face entries of the Qwen3.5
@@ -153,7 +155,8 @@ if ($BetweenSizes) {
 }
 
 $total = $sizeModels + $sizeData + $sizeVenv + $sizeCache
-Say 'This removes everything Ember put on this PC: models, training data, Python packages and download caches.'
+Say 'This removes everything Ember put on this PC: models, training data, Python packages, download caches'
+Say 'and the Ember terminal''s saved API keys (%APPDATA%\ember).'
 if ($ollamaModels.Count -gt 0) { Say ('It also removes these Ollama models (' + ($ollamaModels -join ', ') + '): the Ember models stay downloadable from GitHub, and the plain Qwen3.5 ones were only used to score Ember.') }
 Say 'Python, git, the GitHub CLI and Ollama stay installed.'
 if (-not (Ask-YesNo ('Free about {0} now?' -f (GB $total)))) { Say 'Nothing removed.'; Wait-Close; exit 0 }
@@ -163,6 +166,7 @@ Remove-Folder $Output
 Remove-Folder $Data
 foreach ($v in $Venvs) { Remove-Folder $v }
 Remove-Folder $EmberLocal
+if ($EmberRoaming) { Remove-Folder $EmberRoaming }
 foreach ($d in $CacheDirs) { Remove-Folder $d }
 # Hugging Face folders left empty by the above (nothing else used them).
 foreach ($d in @($HfHub, $HfRoot)) {

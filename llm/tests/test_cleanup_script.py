@@ -27,7 +27,8 @@ def _sandbox(tmp_path: Path) -> dict:
              "home/.cache/huggingface/hub/models--someone--else/w", "home/Downloads/ember-main (1).zip",
              "home/Downloads/ember-main.zip", "home/Downloads/other.zip",
              "home/.cache/huggingface/xet/chunk-cache/c1", "home/.cache/huggingface/hub/.locks/models--Qwen--Qwen3.5-2B/l",
-             "temp/torchinductor_Owner/k.py", "temp/WinGet/installer.exe", "temp/keep-me.txt"]
+             "temp/torchinductor_Owner/k.py", "temp/WinGet/installer.exe", "temp/keep-me.txt",
+             "roam/ember/keys.env", "roam/other-app/keep.txt"]
     for f in files:
         p = tmp_path / f
         p.parent.mkdir(parents=True, exist_ok=True)
@@ -40,9 +41,11 @@ def _sandbox(tmp_path: Path) -> dict:
         'if "%1"=="list" (echo NAME ID SIZE MODIFIED& echo ember-pro:latest a 1 GB now& echo qwen3.5:2b b 2 GB now& echo nomic-embed-text:latest c 1 GB now& echo qwen3.5:27b d 9 GB now& echo emberx:latest e 1 GB now)\r\n',
         encoding="ascii")
     (bin_dir / "gh.cmd").write_text('@echo off\r\necho gh %*>>"%~dp0calls.log"\r\necho ember-20261221\r\n', encoding="ascii")
-    # TEMP too: the script clears PyTorch and winget scratch in Temp, so a test must never see the real one.
+    # TEMP and APPDATA too: the script clears PyTorch and winget scratch in Temp and the saved keys in
+    # %APPDATA%\ember, so a test must never see the real ones.
     (tmp_path / "temp").mkdir(exist_ok=True)
     env = {**os.environ, "LOCALAPPDATA": str(tmp_path / "lad"), "USERPROFILE": str(tmp_path / "home"),
+           "APPDATA": str(tmp_path / "roam"),
            "TEMP": str(tmp_path / "temp"), "TMP": str(tmp_path / "temp")}
     return {"repo": repo, "bin": bin_dir, "log": log, "env": env, "tmp": tmp_path}
 
@@ -72,6 +75,8 @@ def test_one_answer_removes_everything_but_unrelated_caches(tmp_path):
                  "temp/torchinductor_Owner", "temp/WinGet"):
         assert not (tmp_path / gone).exists(), gone
     assert (tmp_path / "temp/keep-me.txt").exists()
+    assert not (tmp_path / "roam/ember").exists(), "saved keys are removed"
+    assert (tmp_path / "roam/other-app/keep.txt").exists(), "other apps' settings stay"
     assert (tmp_path / "home/.cache/huggingface/hub/models--someone--else/w").exists(), "other HF models stay"
     assert (sb["repo"] / "llm" / "ember" / "keep.py").exists(), "source code is never removed"
     calls = sb["log"].read_text()
@@ -97,6 +102,7 @@ def test_between_sizes_keeps_data_and_packages(tmp_path):
     assert (tmp_path / "home/.cache/huggingface/hub/models--someone--else/w").exists()
     assert (tmp_path / "repo/data/raw/d.json").exists() and (tmp_path / "repo/.venv-pc/Lib/p.py").exists()
     assert (tmp_path / "repo/llm/.venv/Lib/q.py").exists() and (tmp_path / "lad/ember").exists()
+    assert (tmp_path / "roam/ember/keys.env").exists(), "between sizes keeps saved keys"
     calls = sb["log"].read_text()
     assert "ollama rm ember-pro:latest" in calls and "ollama rm qwen3.5:2b" in calls and "rm nomic" not in calls
     assert "freed" in out
