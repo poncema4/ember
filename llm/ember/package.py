@@ -1,4 +1,4 @@
-"""Package a fine-tuned Ember into an Ollama model (phase 6 proof; phase 7 reuses it for the real run).
+"""Package a fine-tuned Ember into an Ollama model (used by the laptop commands and by `ember.build_model`).
 
 Route (checked on Ollama 0.40.21 on Windows with Qwen3.5):
 1. Merge the LoRA adapter INTO A COPY OF THE ORIGINAL Hugging Face checkpoint files. The base

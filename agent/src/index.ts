@@ -7,7 +7,7 @@ import { loadConfig } from "./config.js";
 import { detectDevice, isEmberSizeName } from "./device.js";
 import { resolveMode, type Mode } from "./mode.js";
 import { listModelsFor } from "./modelList.js";
-import { EXIT_ERROR, parseOneShot, runOneShot } from "./oneShot.js";
+import { EXIT_ERROR, LIMIT_REACHED_MESSAGE, msysMangledCommand, msysMangledMessage, parseOneShot, runOneShot } from "./oneShot.js";
 import { cleanReply, emptyAnswerNote, redactApiKeys, stripControl } from "./sanitize.js";
 import { runReplSession } from "./session.js";
 import {
@@ -65,6 +65,14 @@ async function main(): Promise<void> {
   }
   if (showTools) {
     printTools();
+    return;
+  }
+  // Git Bash turned "/check ..." into "C:/Program Files/Git/check ...": never send that as chat,
+  // where it would end without a verdict and exit 0 (which a script reads as safe).
+  const mangled = prompt ? msysMangledCommand(prompt) : null;
+  if (mangled) {
+    process.stderr.write(`${pc.red(msysMangledMessage(mangled))}\n`);
+    process.exitCode = EXIT_ERROR;
     return;
   }
   if (args.moveKeys) {
@@ -138,6 +146,11 @@ async function main(): Promise<void> {
     const result = await agent.runTurn(prompt);
     const answer = cleanReply(result.text);
     process.stdout.write(`${stripControl(answer || emptyAnswerNote(isEmberSizeName(agent.model)))}\n`);
+    // Stopped at the tool iteration limit: no final answer, so an error for a script, never 0.
+    if (result.limitReached) {
+      process.stderr.write(`${pc.red(LIMIT_REACHED_MESSAGE)}\n`);
+      process.exitCode = EXIT_ERROR;
+    }
     return;
   }
 
@@ -155,5 +168,5 @@ main().catch((error) => {
   const message = redactApiKeys(error instanceof Error ? error.message : String(error));
   process.stderr.write(`${pc.red(`Error: ${message}`)}\n`);
   // A one-shot security check that could not run is an error (2), never "unsafe" (1).
-  process.exitCode = process.argv.slice(2).some((a) => parseOneShot(a)) ? EXIT_ERROR : 1;
+  process.exitCode = process.argv.slice(2).some((a) => parseOneShot(a) || msysMangledCommand(a)) ? EXIT_ERROR : 1;
 });

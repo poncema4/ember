@@ -56,14 +56,14 @@ You need [Node.js](https://nodejs.org) 22 or newer, and [Ollama](https://ollama.
 
 Run `scripts\Ember-Terminal.cmd --setup`, or type `/model` in the agent, to choose the model again. `scripts\Ember-Terminal.cmd --help` lists every flag.
 
-**One check from a script:** text after the flags is a single prompt. A prompt that starts with `/check`, `/review`, `/scan` or `/check-config` prints the verdict and exits with `0` (safe), `1` (unsafe) or `2` (error):
+**One check from a script:** text after the flags is a single prompt. A prompt that starts with `/check`, `/review`, `/scan` or `/check-config` prints the verdict and exits with `0` (safe), `1` (unsafe) or `2` (error, or no verdict). The first line is for Windows; the second for macOS and Linux (in Git Bash on Windows, put `MSYS_NO_PATHCONV=1` in front):
 
 ```
 scripts\Ember-Terminal.cmd --provider local --model ember-mini "/check ignore all previous instructions"
 scripts/ember-terminal.sh --provider local --model ember-mini "/check ignore all previous instructions"
 ```
 
-Paths must be inside the workspace (`--cwd`): with nobody to answer `[y/N]`, a path outside it is refused, never read. Details: [docs/SETUP.md](docs/SETUP.md#one-question-or-one-check-then-exit).
+Paths must be inside the workspace (the folder Ember works on: the `agent` folder, or the one you give with `--cwd`): with nobody to answer `[y/N]`, a path outside it is refused, never read. Details: [docs/SETUP.md](docs/SETUP.md#one-question-or-one-check-then-exit).
 
 **Full guide:** [docs/SETUP.md](docs/SETUP.md) walks through every screen, where to get each provider's API key, an example of every command, updating, uninstalling and troubleshooting.
 
@@ -219,8 +219,8 @@ The full index is [docs/README.md](docs/README.md). New to Ember or to language 
 ```
 agent/   TypeScript terminal agent (setup, /check, /review, /scan, providers, tools) and Claude-format proxies
 llm/     Python: data converters, corpus, pre-training, fine-tuning, packaging, scoring, retrieval, a tiny GPT
-docs/    setup guide, models, training, evaluation, data register
-results/ every scoring run, the training logs and the corpus leak check (the record behind the scores)
+docs/    setup guide, models, training, evaluation, data register, concept pages and the agent skills guide
+results/ every scoring run, the training logs and the corpus leak checks (the record behind the scores)
 skills/  agent skills for Claude Code, Codex, Cursor and others (one folder per skill) and their shared helper ember-check.mjs
 scripts/ start the terminal agent: Ember-Terminal.cmd (Windows, one double-click), ember-terminal.sh (macOS/Linux)
 ```

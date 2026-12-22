@@ -19,10 +19,10 @@ import { MAX_REVIEW_FILE_BYTES } from "../src/securityPrompts.ts";
 const win = process.platform === "win32";
 
 test("parsePathArg removes one pair of quotes and keeps spaces", () => {
-  assert.equal(parsePathArg('"C:\\Users\\Owner\\My Files\\app.py"'), "C:\\Users\\Owner\\My Files\\app.py");
+  assert.equal(parsePathArg('"C:\\Users\\you\\My Files\\app.py"'), "C:\\Users\\you\\My Files\\app.py");
   assert.equal(parsePathArg("'src/my file.py'"), "src/my file.py");
   assert.equal(parsePathArg("  src/db.py  "), "src/db.py");
-  assert.equal(parsePathArg("C:\\Users\\Owner\\Desktop\\app.py"), "C:\\Users\\Owner\\Desktop\\app.py");
+  assert.equal(parsePathArg("C:\\Users\\you\\Desktop\\app.py"), "C:\\Users\\you\\Desktop\\app.py");
   assert.equal(parsePathArg('"unclosed.py'), '"unclosed.py', "a lone quote is part of the name");
   assert.equal(parsePathArg(""), "");
   assert.equal(parsePathArg("~"), os.homedir());
@@ -40,7 +40,7 @@ test("resolveUserPath: relative paths stay inside, absolute paths elsewhere are 
     assert.equal(resolveUserPath(`${ws}-evil`, "a.py").outside, false); // its own workspace
     assert.equal(resolveUserPath(ws, `${ws}-evil${path.sep}a.py`).outside, true, "a sibling with the same prefix is outside");
     if (win) {
-      assert.equal(resolveUserPath(ws, "C:\\Users\\Owner\\Desktop\\app.py").outside, !ws.toLowerCase().startsWith("c:\\users\\owner\\desktop"));
+      assert.equal(resolveUserPath(ws, "C:\\Users\\you\\Desktop\\app.py").outside, !ws.toLowerCase().startsWith("c:\\users\\you\\desktop"));
       assert.equal(resolveUserPath(ws, ws.toUpperCase() + "\\a.py").outside, false, "case-insensitive on Windows");
     }
     assert.throws(() => resolveUserPath(ws, ""), /No path/);
@@ -102,7 +102,7 @@ test("smart routing: security questions about a real code file or folder become 
     [path.resolve(cwd, "src/db.py")]: "file",
     [path.resolve(cwd, "src")]: "dir",
     [path.resolve(cwd, "README.md")]: "file",
-    [path.resolve(cwd, "C:\\Users\\Owner\\Desktop\\app.py")]: "file",
+    [path.resolve(cwd, "C:\\Users\\you\\Desktop\\app.py")]: "file",
     [path.resolve(cwd, "C:\\My Files\\run.js")]: "file",
   };
   const kindOf = (p) => fs[p] ?? null;
@@ -114,7 +114,7 @@ test("smart routing: security questions about a real code file or folder become 
   assert.equal(route("can someone exploit src/db.py")?.kind, "review");
   assert.equal(route("how secure is app.py?")?.kind, "review");
   if (win) {
-    assert.equal(route("is C:\\Users\\Owner\\Desktop\\app.py safe")?.typed, "C:\\Users\\Owner\\Desktop\\app.py");
+    assert.equal(route("is C:\\Users\\you\\Desktop\\app.py safe")?.typed, "C:\\Users\\you\\Desktop\\app.py");
     assert.equal(route('is "C:\\My Files\\run.js" secure?')?.typed, "C:\\My Files\\run.js");
   }
 

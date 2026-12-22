@@ -1,8 +1,8 @@
 """Tiny client for the local Ollama server (no extra dependencies).
 
-Ollama runs models on this laptop at http://127.0.0.1:11434. We use two endpoints:
+Ollama runs models on this computer at http://127.0.0.1:11434. We use two endpoints:
 - /api/embed  turns text into a vector of numbers (for searching facts by meaning)
-- /api/chat   sends a conversation to a chat model (Qwen now, Ember after fine-tuning)
+- /api/chat   sends a conversation to a chat model (a plain Qwen model or Ember)
 """
 from __future__ import annotations
 

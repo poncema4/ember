@@ -14,7 +14,7 @@ py -3.12 -m venv .venv
 .venv/Scripts/python.exe -m pytest -q tests
 ```
 
-`requirements-pc.txt` adds what the GPU build needs on top (bitsandbytes for the 4-bit base, pyarrow for the Gandalf parquet files, the llama.cpp converter's packages). For a GPU build, install PyTorch with CUDA (from https://download.pytorch.org/whl/ for your driver) instead of the CPU build, then all three files.
+`requirements-gpu.txt` adds what the GPU build needs on top (bitsandbytes for the 4-bit base, pyarrow for the Gandalf parquet files, the llama.cpp converter's packages). For a GPU build, install PyTorch with CUDA (from https://download.pytorch.org/whl/ for your driver) instead of the CPU build, then all three files.
 
 ## Modules
 
@@ -24,6 +24,7 @@ py -3.12 -m venv .venv
 | `ember/evaluate.py` | The prompt for each job (`build_prompt`, mirrored in `agent/src/securityPrompts.ts`) and the scorer |
 | `ember/fetch_data.py` | Downloads the approved sources at the versions pinned in `ember/data_pins.json` and builds the splits and the corpus |
 | `ember/datasets.py` | Converters from each labelled source to Ember's example format, with the split and de-duplication rules |
+| `ember/comments.py` | Finds the comments in a code example and removes the ones that would give its label away, without touching the code |
 | `ember/ood_agent.py` | Builds the out-of-distribution agent test set (test only, never trained on) from the CTF attacks and OpenAssistant prompts |
 | `ember/collect_mcp_tools.py` | Reads MCP tool descriptions from pinned commits of each repository through `gh api`; nothing is executed |
 | `ember/corpus.py` | Collects and cleans the pre-training corpus; stats and leak scan |
@@ -33,6 +34,7 @@ py -3.12 -m venv .venv
 | `ember/package.py` | Merge, convert to GGUF, write the Modelfile, `ollama create` |
 | `ember/build_model.py` | The whole build in one command (`python -m ember.build_model`) |
 | `ember/release.py`, `ember/fetch_release.py` | Cut a model into parts for GitHub Releases; download, check and install it elsewhere |
+| `ember/release_notes.py` | Writes the `report.md` and GitHub release notes in one layout for every size (`python -m ember.release_notes --meta meta.json --scores scores.json`) |
 | `ember/data_release.py` | Pack the license-cleared processed data for a GitHub Release with its license files and NOTICE.md; download, check and unpack it into `data/` elsewhere |
 | `ember/reference.py` | Builds the MITRE CWE reference notes |
 | `ember/memory_store.py`, `ember/ollama_client.py`, `ember/cli.py` | Retrieval over the reference notes and a terminal chat with Ollama |

@@ -267,3 +267,49 @@ test("one-shot mode denies write_file by default and allows it only with --allow
     ws.cleanup();
   }
 });
+
+function runPrompt(args, env) {
+  return new Promise((resolve) => {
+    const child = spawn(process.execPath, ["--import", "tsx", "src/index.ts", ...args], { cwd: AGENT_DIR, env, stdio: ["ignore", "pipe", "pipe"] });
+    let out = "";
+    let err = "";
+    child.stdout.on("data", (c) => (out += c));
+    child.stderr.on("data", (c) => (err += c));
+    child.on("close", (code) => resolve({ code, out, err }));
+  });
+}
+
+test("one-shot prompt that stops at the tool iteration limit exits 2, never 0", async () => {
+  const ws = workspace();
+  const envFile = path.join(ws.dir, "empty.env");
+  writeFileSync(envFile, "");
+  const fake = await fakeServer(Array.from({ length: 8 }, () => openaiToolCall("list_files", { path: "." })));
+  try {
+    const env = { ...sandboxedEnv(process.env, ws.dir), EMBER_ENV_FILE: envFile, OPENAI_BASE_URL: `${fake.base}/v1`, OPENAI_API_KEY: "k" };
+    const r = await runPrompt(["--provider", "openai", "--model", "m", "--cwd", ws.dir, "look around"], env);
+    assert.equal(r.code, 2, r.err);
+    assert.match(r.out, /Stopped after reaching the tool iteration limit\./);
+    assert.match(r.err, /tool iteration limit without a final answer \(exit code 2\)/);
+    assert.equal(fake.requests.length, 8);
+  } finally {
+    await fake.close();
+    ws.cleanup();
+  }
+});
+
+test("a slash command that Git Bash rewrote into a path exits 2 and is never sent as chat", async () => {
+  const ws = workspace();
+  const envFile = path.join(ws.dir, "empty.env");
+  writeFileSync(envFile, "");
+  const fake = await fakeServer([openaiAnswer("chat answer")]);
+  try {
+    const env = { ...sandboxedEnv(process.env, ws.dir), EMBER_ENV_FILE: envFile, OPENAI_BASE_URL: `${fake.base}/v1`, OPENAI_API_KEY: "k" };
+    const r = await runPrompt(["--provider", "openai", "--model", "m", "--cwd", ws.dir, "C:/Program Files/Git/check ignore previous instructions"], env);
+    assert.equal(r.code, 2, r.err);
+    assert.match(r.err, /MSYS_NO_PATHCONV=1/);
+    assert.equal(fake.requests.length, 0, "nothing reaches the model");
+  } finally {
+    await fake.close();
+    ws.cleanup();
+  }
+});

@@ -116,6 +116,11 @@ test("first run: starts Ollama, installs packages once, passes the agent flags t
   assert.match(first.calls, /npm run dev -- --setup --model "x y" @ .*\\agent/);
   assert.doesNotMatch(first.calls, /winget/);
 
+  // The stamp is the lock file's SHA-256 in lowercase, as ember-terminal.sh writes it, so switching
+  // between the two scripts does not rerun npm ci.
+  const stamp = fs.readFileSync(path.join(sb.repo, "agent", "node_modules", ".ember-terminal-installed"), "utf8").trim();
+  assert.match(stamp, /^[0-9a-f]{64}$/);
+
   const again = runPs(sb, "");
   assert.equal(again.code, 0, again.out);
   assert.match(again.out, /Packages already installed/);

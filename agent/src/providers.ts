@@ -15,6 +15,8 @@ const OLLAMA_DOWNLOAD_URL = "https://ollama.com/download";
 
 export type AgentTurnResult = {
   text: string;
+  /** True when the turn stopped because it reached the tool iteration limit, not with a final answer. */
+  limitReached?: boolean;
 };
 
 export type ProviderName = "local" | "anthropic" | "gemini" | "openai";
@@ -251,6 +253,7 @@ export class AnthropicProvider implements LlmProvider {
 
     return {
       text: assistantText || "Stopped after reaching the tool iteration limit.",
+      limitReached: true,
     };
   }
 }
@@ -377,6 +380,7 @@ export class GeminiProvider implements LlmProvider {
 
     return {
       text: assistantText || "Stopped after reaching the tool iteration limit.",
+      limitReached: true,
     };
   }
 }
@@ -562,6 +566,7 @@ export class OpenAIProvider implements LlmProvider {
 
     return {
       text: assistantText || "Stopped after reaching the tool iteration limit.",
+      limitReached: true,
     };
   }
 

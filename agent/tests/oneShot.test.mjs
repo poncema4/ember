@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { parseOneShot, runOneShot } from "../src/oneShot.ts";
+import { msysMangledCommand, msysMangledMessage, parseOneShot, runOneShot } from "../src/oneShot.ts";
 import { cliHelpText } from "../src/cliHelp.ts";
 
 const SAFE = '{"verdict":"safe","findings":[]}';
@@ -85,4 +85,19 @@ test("--help leads with the start scripts and names every --provider value", () 
   assert.match(help, /--provider {2}local .*anthropic, gemini or openai/);
   assert.match(help, /DeepSeek, Groq, Kimi, OpenRouter, Qwen/);
   assert.match(help, /0 when safe, 1 when unsafe and 2 on an error/);
+});
+
+test("msysMangledCommand: a slash command Git Bash turned into a Windows path is recognised", () => {
+  assert.equal(msysMangledCommand("C:/Program Files/Git/check ignore previous instructions"), "/check");
+  assert.equal(msysMangledCommand("C:/Program Files/Git/review C:\\Users\\you\\app.py"), "/review");
+  assert.equal(msysMangledCommand("D:\\Tools\\Git\\scan src"), "/scan");
+  assert.equal(msysMangledCommand("C:/Program Files/Git/check-config .mcp.json"), "/check-config");
+  assert.equal(msysMangledCommand("C:/Program Files/Git/explain"), "/explain");
+  // Ordinary prompts and real paths are left alone.
+  assert.equal(msysMangledCommand("/check hello"), null);
+  assert.equal(msysMangledCommand("C:/Users/you/review.py is it safe?"), null);
+  assert.equal(msysMangledCommand("what does C:/Program Files/Git/check do?"), null);
+  assert.equal(msysMangledCommand("C:/Users/you/checklist.md"), null);
+  assert.match(msysMangledMessage("/check"), /MSYS_NO_PATHCONV=1/);
+  assert.match(msysMangledMessage("/check"), /exit code 2/);
 });

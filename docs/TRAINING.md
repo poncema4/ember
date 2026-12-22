@@ -141,7 +141,7 @@ It runs ten stages: check the computer, data, base model download, continued pre
 
 Ember, Ember Pro and Ember Max were built with `python -m ember.build_model` (quick builds) on one desktop computer: an NVIDIA RTX 5070 Ti with 16 GB of GPU memory, an AMD Ryzen 9 9950X3D and 32 GB of RAM. Ember Mini was built on a laptop CPU with the individual commands ([Training on a laptop CPU](#training-on-a-laptop-cpu)).
 
-**Measured times** on that GPU, from each release's training logs and report:
+**Measured times** on that GPU, from the training logs of Ember Pro and Ember Max ([results/training](../results/README.md#training-logs-training)) and, for Ember, its release report (Ember's losses and times are recorded there only):
 
 | Size | Pre-training (10 M tokens) | Speed | Fine-tune | Whole build, data already downloaded |
 |---|---|---|---|---|
@@ -164,4 +164,4 @@ Ember, Ember Pro and Ember Max were built with `python -m ember.build_model` (qu
 
 **QLoRA for Max.** Ember Max uses a 4-bit base (QLoRA) so that a 9B model fits in 16 GB of GPU memory: the frozen base weights are stored in 4 bits and only the small LoRA weights are trained in full precision. Ember Pro switches to the same method by itself on a card with less than 12 GB.
 
-**Building a size yourself.** On a computer with an NVIDIA GPU (6 GB or more for Mini, 8 GB for Ember and Pro, 12 GB for Max) and Python 3.12, from the `llm` folder: install PyTorch with CUDA from https://download.pytorch.org/whl/ for your driver, then `pip install -r requirements.txt -r requirements-finetune.txt -r requirements-pc.txt`. Sign in to the GitHub CLI once (`gh auth login`), because the safe agent-security examples (real MCP tool descriptions) are read through it. Then run `python -m ember.build_model --size <mini|ember|pro|max>`. The model, its Modelfile, `report.md`, `scores.json` and the training logs land in `output/<size>/`, and the model is added to Ollama when Ollama is installed. `python -m ember.release prepare ../output/<size>` cuts the model into parts with a manifest for a GitHub release.
+**Building a size yourself.** On a computer with an NVIDIA GPU (6 GB or more for Mini, 8 GB for Ember and Pro, 12 GB for Max) and Python 3.12, from the `llm` folder: install PyTorch with CUDA from https://download.pytorch.org/whl/ for your driver, then `pip install -r requirements.txt -r requirements-finetune.txt -r requirements-gpu.txt`. Sign in to the GitHub CLI once (`gh auth login`), because the safe agent-security examples (real MCP tool descriptions) are read through it. Then run `python -m ember.build_model --size <mini|ember|pro|max>`. The model, its Modelfile, `report.md`, `scores.json` and the training logs land in `output/<size>/`, and the model is added to Ollama when Ollama is installed. `python -m ember.release prepare ../output/<size>` cuts the model into parts with a manifest for a GitHub release.

@@ -11,7 +11,7 @@
 # the script was started in) and four that exist for the sandbox test
 # (agent/tests/launcher.test.mjs), which passes fakes by full path so a test never reaches the real tools:
 #   -NodeCmd <path>  -NpmCmd <path>  -OllamaCmd <path>  -WingetCmd <path>
-# No admin rights are needed. No param block on purpose: agent flags such as --debug must not bind to
+# No admin rights are needed. No param block on purpose: agent flags such as --deep must not bind to
 # PowerShell's own common parameters.
 
 $ErrorActionPreference = 'Continue'
@@ -204,7 +204,7 @@ Step 'Checking the agent packages'
 $Lock = Join-Path $Agent 'package-lock.json'
 $Modules = Join-Path $Agent 'node_modules'
 $Stamp = Join-Path $Modules '.ember-terminal-installed'
-$Want = (Get-FileHash -LiteralPath $Lock -Algorithm SHA256).Hash
+$Want = (Get-FileHash -LiteralPath $Lock -Algorithm SHA256).Hash.ToLowerInvariant()  # lowercase, as ember-terminal.sh writes it
 $Have = ''
 if (Test-Path -LiteralPath $Stamp) { $Have = "$(Get-Content -Raw -LiteralPath $Stamp)".Trim() }
 if ((Test-Path -LiteralPath $Modules) -and $Have -eq $Want) {

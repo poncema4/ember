@@ -144,3 +144,9 @@ def test_stream_download_checks_host_redirect_and_digest(tmp_path):
     with pytest.raises(ValueError, match="does not match"):
         stream_download("https://zenodo.org/f", tmp_path / "i", {"zenodo.org"}, digest="md5:" + "0" * 32, opener=ok)
     assert not (tmp_path / "i").exists() and not (tmp_path / "i.part").exists()
+
+
+def test_size_mb_is_decimal_like_the_docs():
+    assert fr.size_mb(834_000_000) == "834 MB"
+    assert fr.size_mb(2_815_891_616) == "2,816 MB"
+    assert fr.size_mb(0) == "0 MB"

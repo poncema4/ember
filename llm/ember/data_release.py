@@ -885,7 +885,7 @@ def fetch(tag: str | None = None, data: Path | None = None, repo: str = REPO, on
         a = assets.get(fname)
         if a is None:
             raise SystemExit(f"release {tag} is missing {fname}")
-        log(f"downloading {fname} ({a.get('size', 0) >> 20} MB)")
+        log(f"downloading {fname} ({round(a.get('size', 0) / 1_000_000):,} MB)")
         return download(a["browser_download_url"], work / fname, HOSTS, digest=digest or (a.get("digest") or ""),
                         max_bytes=2_200_000_000)
 

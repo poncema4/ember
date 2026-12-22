@@ -71,7 +71,7 @@ Do not use it for:
 
 5. **Act on the result** (below). After a fix, review the file again.
 
-Options: `--model NAME` (default: the `EMBER_MODEL` environment variable, else the first installed of `ember`, `ember-pro`, `ember-mini`), `--timeout SECONDS` (default 180 per request), `--chunk-chars N` (default 6,000), `--url URL` (default `http://127.0.0.1:11434`).
+Options: `--model NAME` (default: the `EMBER_MODEL` environment variable, else the first installed of `ember`, `ember-pro`, `ember-max`, `ember-mini`), `--timeout SECONDS` (default 180 per request), `--chunk-chars N` (default 6,000), `--url URL` (default `http://127.0.0.1:11434`).
 
 ## Read the result
 
