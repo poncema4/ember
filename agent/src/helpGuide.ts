@@ -7,7 +7,7 @@
 import { MAX_CONFIG_ITEMS } from "./mcpConfig.js";
 import { DEEP_MAX_TOKENS, QUICK_MAX_TOKENS } from "./mode.js";
 import { MAX_SCAN_ENTRIES, MAX_SCAN_FILES } from "./reviewTargets.js";
-import { MAX_CHECK_CHARS, MAX_REPLY_CHARS } from "./securityPrompts.js";
+import { LOCAL_PART_CHARS, MAX_CHECK_CHARS, MAX_REPLY_CHARS } from "./securityPrompts.js";
 
 export type CommandDoc = {
   /** The command as typed, without arguments: "/review". */
@@ -35,6 +35,7 @@ const VERDICT_FORMAT =
 const VERDICT_PARSE = `Reading the reply: Ember takes the first ${n(MAX_REPLY_CHARS)} characters and uses the last complete JSON object in it that has a "verdict" (text around it is ignored). If a small model stopped before its closing brackets, Ember closes them and tries once more. No verdict means the reply is shown as plain text.`;
 const MODE_NOTE = `The request uses the current mode: Quick (thinking off, up to ${n(QUICK_MAX_TOKENS)} tokens) or Deep (the model may think first, up to ${n(DEEP_MAX_TOKENS)} tokens).`;
 const SENT = "Where it goes: a local Ollama model runs on this computer, so nothing leaves it. A cloud model sends the request to that provider under its terms.";
+const PARTS = `Long inputs on a local model: a local model (Ollama, an Ember size, or an OpenAI-compatible server on localhost) reads about 4,096 tokens at a time, so text over ${n(LOCAL_PART_CHARS)} characters is sent in overlapping parts of ${n(LOCAL_PART_CHARS)} characters, one request each. The verdict is unsafe when any part is unsafe, every part's findings are shown, and a dim line says "checked in N parts". A cloud model gets the whole text in one request.`;
 const OUTSIDE = "A path outside the workspace asks y/N and shows the full path before anything there is read. Network (UNC) and device paths are refused.";
 
 export const COMMAND_DOCS: CommandDoc[] = [
@@ -54,6 +55,7 @@ export const COMMAND_DOCS: CommandDoc[] = [
       "The message is the agent-check instruction (check for prompt injection, tool poisoning, data exfiltration, leaked secrets or SSRF bait), the JSON format line, then your text between two --- lines. This is the same prompt the Ember models are trained and scored on.",
       VERDICT_FORMAT,
       `Limits: empty text is refused; text over ${limit} characters is refused before anything is sent.`,
+      PARTS,
       MODE_NOTE,
       SENT,
       VERDICT_PARSE,
@@ -79,6 +81,7 @@ export const COMMAND_DOCS: CommandDoc[] = [
       "One request, separate from the chat: no earlier messages, no tools offered, the security-checker system prompt.",
       "The message is the code-review instruction (review for security vulnerabilities, use CWE ids as categories, for example CWE-89), the JSON format line, then the file between two --- lines.",
       VERDICT_FORMAT,
+      PARTS,
       MODE_NOTE,
       SENT,
       VERDICT_PARSE,
@@ -104,6 +107,7 @@ export const COMMAND_DOCS: CommandDoc[] = [
       `Limits: the first ${MAX_SCAN_FILES} code files are reviewed; files over the size limit and binary files are skipped and counted. The folder listing stops after ${n(MAX_SCAN_ENTRIES)} entries.`,
       OUTSIDE,
       "Each file is one /review request of its own (same code-review prompt, no chat history, no tools), one after another. Nothing from one file is sent with another.",
+      PARTS,
       MODE_NOTE,
       SENT,
       VERDICT_PARSE,
@@ -223,7 +227,7 @@ export const COMMAND_DOCS: CommandDoc[] = [
       "Runs on this computer only: no model call.",
       "The tools run here, on this computer, only during a plain chat (never during a check). The model asks for a tool; Ember runs it and sends the result back.",
       "list_files, read_file and search_text run without asking, inside the workspace only (links that point outside are refused).",
-      "write_file and run_shell (PowerShell) show the exact file or command and run only after y. A command stops after 60 seconds; its output is cut at 100 KB.",
+      "write_file and run_shell (a shell command: PowerShell on Windows, sh on macOS and Linux) show the exact file or command and run only after y. A command stops after 60 seconds; its output is cut at 100 KB.",
       "Any API key Ember knows about is replaced with [redacted] in a tool's result before it goes to the model.",
     ],
   },

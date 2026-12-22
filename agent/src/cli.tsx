@@ -10,7 +10,16 @@ import { describeToolCall, toolDefinitions, resolveWithinCwd } from "./tools.js"
 import type { ProviderName } from "./providers.js";
 import { presetForBaseURL } from "./presets.js";
 import { cleanReply, emptyAnswerNote, redactApiKeys, stripControl as clean } from "./sanitize.js";
-import { buildSecurityPrompt, normalizeCategory, parseVerdict, readReviewFile, type Verdict } from "./securityPrompts.js";
+import {
+  buildSecurityPrompt,
+  checkSecurityText,
+  normalizeCategory,
+  parseVerdict,
+  partsNote,
+  readReviewFile,
+  type SecurityJob,
+  type Verdict,
+} from "./securityPrompts.js";
 import { glyph, productName, tagline, theme } from "./theme.js";
 import { displayWidth, fitPathStart, joinFit, padTo, wrapText, type Seg } from "./textLayout.js";
 import { Card, FlameBox, Line, Rich, Within, useColumns, useWidth } from "./ui.js";
@@ -783,7 +792,7 @@ export function Repl({ agent, options, onExit, interactive = Boolean(process.std
   }, [agent, askConfirm, interactive]);
 
   const ask = useCallback(
-    async (prompt: string, security: boolean, title = "", checked = "") => {
+    async (prompt: string, security: boolean, title = "", checked = "", job?: SecurityJob) => {
       setIsBusy(true);
       beginTask();
       let ended = false;
@@ -802,7 +811,15 @@ export function Repl({ agent, options, onExit, interactive = Boolean(process.std
       }
       let offerBack: { model: string; previous: string } | null = null;
       try {
-        const result = security ? await Promise.race([agent.check(prompt), stop]) : await agent.runTurn(prompt);
+        // A /check or /review of a long input on a local model goes in parts (checkSecurityText).
+        let parts = 1;
+        const runCheck = async () => {
+          if (!job) return agent.check(prompt);
+          const r = await checkSecurityText(agent, job, checked);
+          parts = r.parts;
+          return r;
+        };
+        const result = security ? await Promise.race([runCheck(), stop]) : await agent.runTurn(prompt);
         if (!result) {
           end(true);
           say("Stopped. The answer to that check will not be shown.");
@@ -829,6 +846,7 @@ export function Repl({ agent, options, onExit, interactive = Boolean(process.std
               ? { role: "assistant", text: answer }
               : { role: "note", text: emptyAnswerNote(isEmberSizeName(agent.model ?? options.model)) },
         );
+        if (parts > 1) push({ role: "note", text: partsNote(parts) });
       } catch (error) {
         end();
         sayError(error instanceof Error ? error.message : String(error));
@@ -919,11 +937,12 @@ export function Repl({ agent, options, onExit, interactive = Boolean(process.std
           if (control.cancelled) break;
           setProgress(`${item.progress} ${i + 1}/${items.length} ${item.label}`);
           try {
-            const prompt = buildSecurityPrompt(item.job, await item.load());
-            const reply = await Promise.race([agent.check(prompt), control.stopped.then(() => null)]);
+            const text = await item.load();
+            const reply = await Promise.race([checkSecurityText(agent, item.job, text), control.stopped.then(() => null)]);
             if (control.cancelled || !reply) break;
             const verdict = parseVerdict(reply.text);
-            rows.push(verdict ? { label: item.label, verdict } : { label: item.label, verdict: null, error: "no verdict in the reply" });
+            const label = reply.parts > 1 ? `${item.label} (checked in ${reply.parts} parts)` : item.label;
+            rows.push(verdict ? { label, verdict } : { label, verdict: null, error: "no verdict in the reply" });
           } catch (error) {
             rows.push({ label: item.label, verdict: null, error: error instanceof Error ? error.message : String(error) });
           }
@@ -986,7 +1005,7 @@ export function Repl({ agent, options, onExit, interactive = Boolean(process.std
         return;
       }
       const text = await readReviewFile(target.fullPath);
-      await ask(buildSecurityPrompt("code", text), true, `Review of ${target.fullPath}`, text);
+      await ask(buildSecurityPrompt("code", text), true, `Review of ${target.fullPath}`, text, "code");
     },
     [ask, reachable, scanFolder],
   );
@@ -1165,7 +1184,7 @@ export function Repl({ agent, options, onExit, interactive = Boolean(process.std
         case "/check":
           push({ role: "user", text: line });
           try {
-            await ask(buildSecurityPrompt("agent", arg), true, `Check of: ${arg.slice(0, 80)}`, arg);
+            await ask(buildSecurityPrompt("agent", arg), true, `Check of: ${arg.slice(0, 80)}`, arg, "agent");
           } catch (error) {
             fail(error);
           }

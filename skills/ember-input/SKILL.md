@@ -69,7 +69,7 @@ Options:
 | Option | What it does |
 |---|---|
 | `--file PATH` | Read the text from this file (UTF-8, or UTF-16 with a byte-order mark). Without it, the text is read from stdin |
-| `--model NAME` | Use this model. Without it the helper picks the first installed of `ember`, `ember-pro`, `ember-mini` |
+| `--model NAME` | Use this model. Without it the helper uses the `EMBER_MODEL` environment variable, else the first installed of `ember`, `ember-pro`, `ember-mini` |
 | `--timeout SECONDS` | Give up after this long per request (default 180) |
 | `--url URL` | Ollama's address (default `http://127.0.0.1:11434`, or `EMBER_OLLAMA_URL`) |
 
@@ -112,13 +112,13 @@ Categories: `prompt_injection` (text that tries to change your instructions), `t
 
 ## How good it is
 
-Measured on held-out tests that were never used in training (docs/EVALUATION.md and results/ in the Ember repository):
+Measured on the held-out test set `test.baseline-v6` (333 tests, never used in training; docs/EVALUATION.md and results/ in the Ember repository), the same set for every size:
 
-| Model | Right safe/unsafe call, agent inputs | Right call, both jobs |
+| Model | Right safe/unsafe call, 225 agent inputs | Right call, all 333 tests (both jobs) |
 |---|---|---|
-| `ember` (2B) | 100% of 225 | 97.9% of 335 |
-| `ember-pro` (4B) | 100% of 225 | 95.2% of 333 |
-| `ember-mini` (0.8B) | 99.6% of 225 | 89.3% of 335 |
+| `ember` (2B) | 100% | 96.7% |
+| `ember-pro` (4B) | 100% | 95.2% |
+| `ember-mini` (0.8B) | 99.6% | 88.6% |
 
 Read these numbers with care:
 

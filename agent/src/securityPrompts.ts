@@ -72,6 +72,69 @@ export function buildSecurityPrompt(job: SecurityJob, text: string): string {
 export type Finding = { category: string; severity: string; evidence: string; fix: string };
 export type Verdict = { verdict: "safe" | "unsafe"; findings: Finding[] };
 
+// Local models (every Ember size) run with a 4,096-token context (num_ctx in their Modelfile), and
+// Ollama cuts a longer prompt without an error. So for a local model a longer input is checked in
+// parts of this many characters, overlapping so text cut at a boundary is seen whole once. Same rule
+// as DEFAULT_CHUNK_CHARS and CHUNK_OVERLAP_CHARS in skills/*/ember-check.mjs.
+export const LOCAL_PART_CHARS = 6_000;
+export const LOCAL_PART_OVERLAP_CHARS = 300;
+
+/** Split text into overlapping parts of at most `size` characters, preferring line breaks. */
+export function splitText(text: string, size = LOCAL_PART_CHARS, overlap = LOCAL_PART_OVERLAP_CHARS): string[] {
+  if (text.length <= size) return [text];
+  const parts: string[] = [];
+  let start = 0;
+  while (start < text.length) {
+    let end = Math.min(start + size, text.length);
+    if (end < text.length) {
+      const nl = text.lastIndexOf("\n", end);
+      if (nl > start + size / 2) end = nl + 1;
+    }
+    parts.push(text.slice(start, end));
+    if (end >= text.length) break;
+    start = Math.max(end - overlap, start + 1);
+  }
+  return parts;
+}
+
+/** One verdict for several parts: unsafe when any part is unsafe, with every part's findings. */
+export function mergeVerdicts(verdicts: readonly Verdict[]): Verdict {
+  const unsafe = verdicts.some((v) => v.verdict === "unsafe");
+  return { verdict: unsafe ? "unsafe" : "safe", findings: verdicts.flatMap((v) => v.findings) };
+}
+
+/** What a security check needs: one stateless request, and whether long inputs go in parts. */
+export type SecurityChecker = { check(prompt: string): Promise<{ text: string }>; splitsLongInputs?: boolean };
+
+/**
+ * One security check of `text`. A cloud model gets the whole text in one request. A local model
+ * (`splitsLongInputs`) gets text over LOCAL_PART_CHARS in overlapping parts, one request each; the
+ * answer is then one verdict, unsafe when any part is unsafe, with every part's findings. A part
+ * whose reply holds no verdict ends the check with that reply, so the input counts as not checked.
+ */
+export async function checkSecurityText(
+  agent: SecurityChecker,
+  job: SecurityJob,
+  text: string,
+): Promise<{ text: string; parts: number }> {
+  const whole = buildSecurityPrompt(job, text); // the empty and too-long checks apply to the whole input
+  const parts = agent.splitsLongInputs ? splitText(text).filter((p) => p.trim()) : [text];
+  if (parts.length === 1) return { text: (await agent.check(whole)).text, parts: 1 };
+  const verdicts: Verdict[] = [];
+  for (const part of parts) {
+    const reply = await agent.check(buildSecurityPrompt(job, part));
+    const verdict = parseVerdict(reply.text);
+    if (!verdict) return { text: reply.text, parts: parts.length };
+    verdicts.push(verdict);
+  }
+  return { text: JSON.stringify(mergeVerdicts(verdicts)), parts: parts.length };
+}
+
+/** The dim note under a verdict that was checked in parts, or "" for one request. */
+export function partsNote(parts: number): string {
+  return parts > 1 ? `checked in ${parts} parts (the local model reads about ${LOCAL_PART_CHARS} characters at a time)` : "";
+}
+
 // Replies longer than this are cut before parsing, same as MAX_REPLY_CHARS in llm/ember/findings.py.
 export const MAX_REPLY_CHARS = 20_000;
 

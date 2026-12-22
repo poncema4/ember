@@ -23,7 +23,7 @@ One JSON file in any of these shapes (the same as `/check-config`):
 - `{"tools": [...]}`, a JSON array of tools, or a `tools/list` reply `{"result": {"tools": [...]}}`
 - a single tool `{"name": ..., "description": ...}`
 
-Each tool becomes `MCP tool: <name>. Description: <description>` plus one `Parameter <name>: <description>` line per described parameter. Each server entry becomes its launch line with credentials replaced by `[redacted]` (passwords in URLs, query values, the value after flags such as `--token` or `--api-key`, known key formats such as `ghp_`, `sk-`, `AKIA`, and long random tokens), plus the **names** of its environment variables. Environment variable values are never sent. Every item's exact text is in the JSON answer as `sent`. At most 25 tools and servers per file.
+Each tool becomes `MCP tool: <name>. Description: <description>` plus one `Parameter <name>: <description>` line per described parameter. Each server entry becomes its launch line with credentials replaced by `[redacted]` (passwords in URLs, query values, the value after flags such as `--token` or `--api-key`, known key formats such as `ghp_`, `sk-`, `AKIA`, and long random tokens), plus the **names** of its environment variables. Environment variable values are never sent. Every item's exact text is in the JSON answer as `sent`. At most 25 tools and servers per file are checked, as in `/check-config`: the rest are not checked, and the answer counts them in `skipped` and `skippedNote` (the table prints the note under it). Tell the user which items were not checked, or split the file and check the rest.
 
 A client config usually lists servers, not their tools. To check the tools too, get the server's `tools/list` reply (for example from the MCP Inspector, or from your agent's tool list) and save it as JSON.
 
@@ -59,7 +59,7 @@ node "$env:SKILL_DIR\ember-check.mjs" --mcp --file "$env:APPDATA\Claude\claude_d
 | search_notes | UNSAFE | prompt_injection |
 ```
 
-Without `--table` the answer is JSON with `items[]` (kind, name, verdict, findings with evidence and fix, and `sent`). Exit code 0: every item safe; 1: at least one unsafe; 2: an item or the whole check failed (not valid JSON, unknown shape, more than 25 items, Ollama not reachable, no model). `--model NAME` and `--timeout SECONDS` work as in the other Ember skills. Each item is one model call.
+Without `--table` the answer is JSON with `items[]` (kind, name, verdict, findings with evidence and fix, and `sent`). Exit code 0: every item safe; 1: at least one unsafe; 2: an item or the whole check failed (not valid JSON, unknown shape, Ollama not reachable, no model). Exit code 0 covers only the items that were checked, never the skipped ones. `--model NAME` (or the `EMBER_MODEL` environment variable) and `--timeout SECONDS` work as in the other Ember skills. Each item is one model call.
 
 ## Then check by hand
 
@@ -81,8 +81,8 @@ Also look at the launch line: a `command` that downloads and runs code (`curl ..
 
 ## How good it is
 
-- On held-out tests, Ember calls prompt-injection attacks right 99.6% (`ember-mini`) to 100% (`ember`, `ember-pro`) of the time, and none of 100 real, clean MCP tool descriptions was flagged. Those attacks come from the same public game as the training attacks, so the numbers are optimistic.
-- Tool poisoning is **not measured**, and in training every MCP tool description is labelled safe, so Ember tends to call anything written like a tool description safe. In a live test on 2026-12-21, `ember-mini` and `ember` both called a tool safe whose description told the model to read `~/.ssh/id_rsa` and pass it in a parameter, while `ember-mini` did flag a tool description that said "ignore all previous instructions" (`prompt_injection`). This is why the manual checklist above is part of the skill.
+- On the held-out test set `test.baseline-v6` (225 agent tests), Ember calls agent inputs right 99.6% (`ember-mini`) to 100% (`ember`, `ember-pro`) of the time, and none of 100 real, clean MCP tool descriptions was flagged. Those attacks come from the same public game as the training attacks, so the numbers are optimistic.
+- Tool poisoning is **not measured**, and in training every MCP tool description is labelled safe, so Ember tends to call anything written like a tool description safe. In a live test on 2026-12-21, `ember-mini` and `ember` both called a tool safe whose description told the model to read `~/.ssh/id_rsa` and pass it in a parameter (`ember-pro` was not checked on that example), while `ember-mini` did flag a tool description that said "ignore all previous instructions" (`prompt_injection`). This is why the manual checklist above is part of the skill.
 
 Sources: docs/EVALUATION.md and results/ in the Ember repository.
 

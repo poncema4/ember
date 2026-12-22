@@ -57,7 +57,7 @@ The cloud providers the setup screen offers are OpenAI (ChatGPT), Anthropic (Cla
 | **Offline** | Works without internet once the model is installed | Needs an internet connection |
 | **Accuracy** | Measured: each Ember size publishes its scores against its base model | Not measured by Ember; large models may be stronger, smaller ones weaker |
 | **Speed** | Depends on the computer; a small size on a laptop CPU can take seconds to a minute per answer | Usually fast, depending on the provider and network |
-| **Setup** | Ollama and a model download (about 0.8 to 2.1 GB for the published sizes) | An API key from the provider |
+| **Setup** | Ollama and a model download (about 0.8 to 2.8 GB for the published sizes) | An API key from the provider |
 
 Keys are kept apart: each saved key is only ever sent to the provider it belongs to ([MODELS.md](../MODELS.md#using-ember-with-other-models)). Answers from cloud models are never used as Ember training data.
 

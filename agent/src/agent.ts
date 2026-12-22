@@ -1,4 +1,12 @@
-import { AnthropicProvider, GeminiProvider, OpenAIProvider, type LlmProvider, type ProviderName } from "./providers.js";
+import { isEmberSizeName } from "./device.js";
+import {
+  AnthropicProvider,
+  GeminiProvider,
+  isLoopbackUrl,
+  OpenAIProvider,
+  type LlmProvider,
+  type ProviderName,
+} from "./providers.js";
 import type { Mode } from "./mode.js";
 import { redactApiKeys } from "./sanitize.js";
 import type { ConfirmTool } from "./tools.js";
@@ -19,6 +27,8 @@ export class CodingAgent {
   private readonly provider: LlmProvider;
   // Kept only to take it out of error messages (an SDK error can quote a request).
   private readonly apiKey: string;
+  // A model on this computer (Ollama, or an OpenAI-compatible server on localhost).
+  private readonly onThisComputer: boolean;
 
   // confirmTool is asked before every side-effecting tool call (write_file, run_shell). Without
   // one, those calls are denied: the safe default for scripts and pipes.
@@ -33,6 +43,8 @@ export class CodingAgent {
     mode?: Mode;
   }) {
     this.apiKey = args.apiKey;
+    this.onThisComputer =
+      args.provider === "local" || (args.provider === "openai" && isLoopbackUrl(args.baseURL ?? ""));
     const gate = { ...(args.confirmTool ? { confirmTool: args.confirmTool } : {}), mode: args.mode ?? "quick" };
     if (args.provider === "gemini") {
       this.provider = new GeminiProvider({
@@ -83,6 +95,15 @@ export class CodingAgent {
   /** The model requests go to. */
   get model(): string {
     return this.provider.model;
+  }
+
+  /**
+   * True for a local model (Ollama, an Ember size, or an OpenAI-compatible server on localhost).
+   * Local models run with a 4,096-token context, so a long security input is checked in parts;
+   * a cloud model gets the whole text in one request.
+   */
+  get splitsLongInputs(): boolean {
+    return this.onThisComputer || isEmberSizeName(this.provider.model);
   }
 
   /** Switch to another model of the same provider (same key, same server). The conversation stays. */

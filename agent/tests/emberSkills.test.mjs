@@ -2,6 +2,7 @@
 // splitting, and that its prompts stay identical to the ones the terminal sends.
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -9,9 +10,12 @@ import { test } from "node:test";
 import {
   buildPrompt,
   CHECK_SYSTEM_PROMPT,
+  checkMcp,
   CODE_EXTENSIONS,
+  fetchReleaseCommand,
   FORMAT_HINT,
   INSTRUCTIONS,
+  MAX_CONFIG_ITEMS,
   mergeVerdicts,
   parseArgs,
   parseToolsConfig,
@@ -141,4 +145,35 @@ test("parseToolsConfig: one input per tool and server, credentials and env value
   assert.match(config[0].text, /DB_PASS/);
   assert.throws(() => parseToolsConfig("{}"), /unknown config shape/);
   assert.throws(() => parseToolsConfig("not json"), /not valid JSON/);
+});
+
+test("--mcp checks the first 25 tools and reports the rest as skipped, like /check-config", async () => {
+  const tools = Array.from({ length: 30 }, (_, i) => ({ name: `t${i}`, description: `Tool ${i}.` }));
+  assert.equal(parseToolsConfig(JSON.stringify(tools)).length, 30, "a long file is read, not refused");
+  let calls = 0;
+  const server = http.createServer((req, res) => {
+    calls += 1;
+    req.resume();
+    req.on("end", () => {
+      res.setHeader("content-type", "application/json");
+      res.end(JSON.stringify({ message: { content: '{"verdict":"safe","findings":[]}' } }));
+    });
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const url = `http://127.0.0.1:${server.address().port}`;
+    const r = await checkMcp({ text: JSON.stringify(tools), model: "ember", url, timeoutSec: 10, chunkChars: 6000 });
+    assert.equal(calls, MAX_CONFIG_ITEMS);
+    assert.equal(r.items.length, MAX_CONFIG_ITEMS);
+    assert.equal(r.skipped, 5);
+    assert.match(renderTable(r), /Skipped 5 more over the 25-item limit/);
+  } finally {
+    server.close();
+  }
+});
+
+test("the by-hand download command is py -3 on Windows and python3 elsewhere", () => {
+  assert.equal(fetchReleaseCommand("mini", "win32"), "py -3 -m ember.fetch_release --size mini");
+  assert.equal(fetchReleaseCommand("pro", "darwin"), "python3 -m ember.fetch_release --size pro");
+  assert.equal(fetchReleaseCommand("ember", "linux"), "python3 -m ember.fetch_release --size ember");
 });

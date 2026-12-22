@@ -13,7 +13,15 @@ import { MAX_CONFIG_ITEMS, parseToolsConfig } from "./mcpConfig.js";
 import { findingLabel, formatTable, topFinding, verdictLabel, type ResultRow } from "./report.js";
 import { describeSkipped, parsePathArg, resolveUserPath, selectScanFiles } from "./reviewTargets.js";
 import { redactApiKeys, stripControl } from "./sanitize.js";
-import { buildSecurityPrompt, parseVerdict, readReviewFile, type SecurityJob, type Verdict } from "./securityPrompts.js";
+import {
+  checkSecurityText,
+  parseVerdict,
+  partsNote,
+  readReviewFile,
+  type SecurityChecker,
+  type SecurityJob,
+  type Verdict,
+} from "./securityPrompts.js";
 
 export const ONE_SHOT_COMMANDS = ["/check", "/review", "/scan", "/check-config"] as const;
 export type OneShotCommand = (typeof ONE_SHOT_COMMANDS)[number];
@@ -22,8 +30,11 @@ export const EXIT_SAFE = 0;
 export const EXIT_UNSAFE = 1;
 export const EXIT_ERROR = 2;
 
-/** What a one-shot security command needs from the agent: one stateless, tool-free request. */
-export type Checker = { check(prompt: string): Promise<{ text: string }> };
+/**
+ * What a one-shot security command needs from the agent: one stateless, tool-free request, and
+ * whether a long input goes in parts (a local model).
+ */
+export type Checker = SecurityChecker;
 
 /** The command and its argument when a one-shot prompt starts with one of the security commands. */
 export function parseOneShot(prompt: string): { command: OneShotCommand; arg: string } | null {
@@ -82,9 +93,10 @@ async function checkRows(agent: Checker, job: SecurityJob, items: { label: strin
   for (const [i, item] of items.entries()) {
     out.write(`checking ${i + 1}/${items.length} ${one(item.label)}\n`);
     try {
-      const reply = await agent.check(buildSecurityPrompt(job, await item.load()));
+      const reply = await checkSecurityText(agent, job, await item.load());
       const verdict = parseVerdict(reply.text);
-      rows.push(verdict ? { label: item.label, verdict } : { label: item.label, verdict: null, error: "no verdict in the reply" });
+      const label = reply.parts > 1 ? `${item.label} (checked in ${reply.parts} parts)` : item.label;
+      rows.push(verdict ? { label, verdict } : { label, verdict: null, error: "no verdict in the reply" });
     } catch (error) {
       rows.push({ label: item.label, verdict: null, error: error instanceof Error ? error.message : String(error) });
     }
@@ -114,13 +126,14 @@ export async function runOneShot(
   try {
     if (command === "/check") {
       if (!arg) throw new Error("Usage: /check <text>");
-      const reply = await agent.check(buildSecurityPrompt("agent", arg));
+      const reply = await checkSecurityText(agent, "agent", arg);
       const verdict = parseVerdict(reply.text);
       if (!verdict) {
         err.write(`No verdict in the model's reply.${reply.text.trim() ? ` It said: ${one(reply.text).slice(0, 300)}` : ""}\n`);
         return EXIT_ERROR;
       }
       out.write(`${verdictText(verdict)}\n`);
+      if (reply.parts > 1) out.write(`${partsNote(reply.parts)}\n`);
       return verdict.verdict === "unsafe" ? EXIT_UNSAFE : EXIT_SAFE;
     }
     if (command === "/check-config") {
@@ -141,13 +154,14 @@ export async function runOneShot(
     const target = insidePath(cwd, arg, command === "/scan" ? "/scan <folder>" : "/review <path>");
     if (command === "/scan" && !target.isDir) throw new Error(`${target.fullPath} is a file. Use /review for one file.`);
     if (!target.isDir) {
-      const reply = await agent.check(buildSecurityPrompt("code", await readReviewFile(target.fullPath)));
+      const reply = await checkSecurityText(agent, "code", await readReviewFile(target.fullPath));
       const verdict = parseVerdict(reply.text);
       if (!verdict) {
         err.write(`No verdict in the model's reply for ${target.fullPath}.\n`);
         return EXIT_ERROR;
       }
       out.write(`Review of ${one(target.fullPath)}\n${verdictText(verdict)}\n`);
+      if (reply.parts > 1) out.write(`${partsNote(reply.parts)}\n`);
       return verdict.verdict === "unsafe" ? EXIT_UNSAFE : EXIT_SAFE;
     }
     const selection = await selectScanFiles(target.fullPath);

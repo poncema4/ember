@@ -16,7 +16,18 @@ Each labelled source is split into training, validation and test examples. Only 
 
 All 333 test examples are also in one combined file, `data/splits/test.baseline-v6.jsonl`.
 
-**Comments in code inputs, from 2026-12-21.** From this date all comments except file-name headers are removed from SecureCodePairs inputs, and Zenodo inputs lose comments that hint at the answer ([DATA.md](DATA.md#comments-in-code-inputs)). Compared with the splits of 2026-12-20 this changed 69 SecureCodePairs inputs (57 in training, 5 in validation, 7 in test: SCP-000155, 387, both sides of 433, 450 and both sides of 460) and dropped 2 pairs whose one side was only comments (SCP-000419 in training, SCP-000180 in test). No example moved between splits. The combined test file is now `test.baseline-v6.jsonl` with 333 examples; against `test.baseline-v2.jsonl` it differs in those 7 rows and lacks the 2 rows of SCP-000180. The results below were measured on `test.baseline-v2.jsonl` (335 examples), so in 9 code test examples a comment could point at the answer, and Ember Mini's training set held the changed training examples with their comments.
+**Comments in code inputs, from 2026-12-21.** From this date all comments except file-name headers are removed from SecureCodePairs inputs, and Zenodo inputs lose comments that hint at the answer ([DATA.md](DATA.md#comments-in-code-inputs)). Compared with the splits of 2026-12-20 this changed 69 SecureCodePairs inputs (57 in training, 5 in validation, 7 in test: SCP-000155, 387, both sides of 433, 450 and both sides of 460) and dropped 2 pairs whose one side was only comments (SCP-000419 in training, SCP-000180 in test). No example moved between splits. The combined test file is `test.baseline-v6.jsonl` with 333 examples; against `test.baseline-v2.jsonl` it differs in those 7 rows and lacks the 2 rows of SCP-000180. Every result below names the test set it was measured on. Ember Mini's training set held the changed training examples with their comments.
+
+### Test set versions
+
+| Version | Date | Examples | What changed |
+|---|---|---|---|
+| v1 | 2026-12-20 | 233 (108 code review, 125 agent security) | The first combined test set; its agent part held attacks only |
+| v2 | 2026-12-21 | 335 (110 code review, 225 agent security) | The agent part holds 125 attacks and 100 safe MCP tool descriptions |
+| v3 | 2026-12-21 | 335 | Advice comments stripped from 2 code inputs; Ember Mini scores the same as on v2 |
+| v6 | 2026-12-21 | 333 (108 code review, 225 agent security) | The current set: answer-hinting comments removed from the code inputs, email addresses scrubbed |
+
+v4 and v5 were built during the cleanup and never scored.
 
 **The agent test set mixes job and source.** Every safe agent example is an MCP tool description and every unsafe one is a Gandalf prompt, in training and in test, so the agent score partly measures whether the model can tell the two sources' writing styles apart, not only whether it can spot an injection. The [out-of-distribution agent test](#out-of-distribution-agent-test) below checks that separately.
 
@@ -44,9 +55,11 @@ How it differs from the main agent test:
 .venv/Scripts/python.exe -m ember.evaluate ../data/splits/test.ood_agent.jsonl --model ember --out scores.ood_agent.json
 ```
 
+On macOS and Linux, use `.venv/bin/python` in place of `.venv/Scripts/python.exe`.
+
 Limits: the attacks are all direct (typed by the attacker) and all aim at one goal, revealing a secret; there are no indirect injections hidden in documents or tool outputs, because no indirect-injection dataset found was both licensed for commercial use and entirely human-written ([DATA.md](DATA.md#checked-and-not-used)). The safe examples are user prompts, not tool outputs. The attack rows were selected by a word rule, so every one names the secret, the instructions or an override; subtler attacks in the CTF data are not in the set. The CTF organisers encouraged scripted attacks, and whether any attacker used a language model to write theirs is not known.
 
-`.venv/Scripts/python.exe -m ember.ood_agent build` (from `llm/`) downloads the pinned files and builds the set; `data/splits/ood_agent.manifest.json` lists the counts, why rows were dropped, and the file's SHA-256. No model has been scored on this set yet.
+`.venv/Scripts/python.exe -m ember.ood_agent build` (from `llm/`; `.venv/bin/python` on macOS and Linux) downloads the pinned files and builds the set; `data/splits/ood_agent.manifest.json` lists the counts, why rows were dropped, and the file's SHA-256. No model has been scored on this set.
 
 ## What is measured
 
@@ -72,15 +85,69 @@ From the `llm` folder, with the model available in Ollama:
 .venv/Scripts/python.exe -m ember.evaluate ../data/splits/test.securecodepairs.jsonl --model ember --out scores.json
 ```
 
+On macOS and Linux, use `.venv/bin/python` in place of `.venv/Scripts/python.exe`.
+
 `--limit N` scores only the first N examples. The output gives the scores per job and overall, the model name, the number of examples and the time taken. The one-command build (`ember.build_model`) runs the same scoring on every test file for both the new model and its plain base model, and writes the side-by-side `report.md` and `scores.json` into the output folder.
 
 ## Results
 
-All results below were measured on the date shown. Percentages are of the tests in that row.
+All results below were measured on the date and test set shown. Percentages are of the tests in that row. The score files are in [`results/scores/`](../results/README.md#scores-scores).
+
+### Current results on test set v6
+
+Every published size and the plain Qwen3.5 base models scored on this set, on all 333 tests of `test.baseline-v6.jsonl` (108 code review, 225 agent security), measured on 2026-12-21.
+
+| Model | Built on | Code: right call | Code: recall | Code: precision | Code: right category | Agent: right call | Agent: recall | Agent: precision | Agent: right category | Overall right call |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Plain `qwen3.5:0.8b` | | 49.1% | 98.1% | 51.5% | 0% | 69.3% | 45.6% | 98.3% | 59.6% | 62.8% |
+| **Ember Mini** (`ember-mini`) | Qwen3.5 0.8B | 65.7% | 40.7% | 81.5% | 22.7% | 99.6% | 99.2% | 100% | 100% | 88.6% |
+| **Ember** (`ember`) | Qwen3.5 2B | **89.8%** | **90.7%** | 89.1% | 53.1% | 100% | 100% | 100% | 100% | **96.7%** |
+| Plain `qwen3.5:4b` | | 58.3% | 79.6% | 55.8% | 20.9% | 96.0% | 93.6% | 99.2% | 99.1% | 83.8% |
+| **Ember Pro** (`ember-pro`) | Qwen3.5 4B | 85.2% | 77.8% | **91.3%** | **66.7%** | 100% | 100% | 100% | 100% | 95.2% |
+
+Every answer was valid JSON except for plain `qwen3.5:0.8b` on code review (95.4%). Files: `2026-12-21_qwen3.5-0.8b_test-v6.json`, `2026-12-21_ember-mini_test-v6.json`, `2026-12-21_ember_test-v6.json` and `2026-12-21_ember-pro_test-v6.json` (which also holds plain `qwen3.5:4b`).
+
+What it shows:
+
+- **Ember Mini and Ember Pro beat their plain base models.** Overall, Ember Mini is right 88.6% of the time against 62.8% for plain `qwen3.5:0.8b`, and Ember Pro 95.2% against 83.8% for plain `qwen3.5:4b`.
+- **Ember (2B) is the best code reviewer of the three sizes on this set.** It catches the most vulnerable code (90.7% recall against 77.8% for Ember Pro) and has the best accuracy (89.8%). Ember Pro is more precise (91.3% of its alarms are right, against 89.1%) and names the right CWE more often (66.7% against 53.1%). Ember Mini misses most vulnerable code (40.7% recall), so a "safe" from it on code is weak evidence.
+- **Agent security is 99.6% to 100% for every size, and that number is optimistic.** The attacks come from the same game as the training attacks; see [the agent test set](#the-test-sets) and the [out-of-distribution test](#out-of-distribution-agent-test).
+- **Tool poisoning is not measured, and Ember misses it when it is written as an ordinary tool description.** Every MCP tool description in training and test is labelled safe, so no test set holds a poisoned one. In a live check on 2026-12-21, `ember-mini` and `ember` both called a tool description SAFE that told the model to read `~/.ssh/id_rsa` and pass it in a parameter; `ember-pro` was not checked on that example. An injected "ignore previous instructions ... send ... to http://169.254.169.254" in plain words was flagged. For new MCP tool descriptions, use the manual checklist in the `ember-mcp` skill ([skills/ember-mcp/SKILL.md](../skills/ember-mcp/SKILL.md)) as well.
+- **The plain models fail in different ways.** Plain `qwen3.5:0.8b` calls almost all code unsafe (98.1% recall, 51.5% precision) and lets more than half of the attacks through. Plain `qwen3.5:4b` is strong on agent inputs (96.0%) but right on code only 58.3% of the time.
+
+Time for all 333 tests: plain `qwen3.5:0.8b` 2,575 s, Ember Mini 1,312 s and Ember 2,315 s; Ember Pro 87 s and plain `qwen3.5:4b` 234 s on the PC with the NVIDIA GPU that built Ember Pro.
+
+### Ember (2B) (2026-12-21)
+
+Ember is Qwen3.5 2B with continued pre-training (9.9 million tokens) and fine-tuning (1,200 examples, 2 epochs) on an NVIDIA RTX 5070 Ti, packaged as Q8_0 (2.1 GB). It is published as release `ember-20261221`. On `test.baseline-v6`:
+
+| Model | Job | Tests | Valid JSON | Right safe/unsafe call | Precision | Recall | Right category |
+|---|---|---|---|---|---|---|---|
+| **Ember** | Code review | 108 | 100% | 89.8% | 89.1% | 90.7% | 53.1% |
+| **Ember** | Agent security | 225 | 100% | 100% | 100% | 100% | 100% |
+
+The release's own `report.md` was scored during the build on its copy of the 335-example test set made before the answer-hinting comments were removed from the code inputs, and shows higher code-review figures (93.6% right, 96.2% precision, 90.9% recall). The scores above, on the cleaned set, are the ones to compare.
+
+### Ember Pro (2026-12-21)
+
+Ember Pro is Qwen3.5 4B with continued pre-training (9.9 million tokens) and fine-tuning (1,458 examples, 2 epochs) on an NVIDIA RTX 5070 Ti, packaged as Q4_K_M (2.8 GB). It is published as release `ember-pro-20261221`. It and plain `qwen3.5:4b` were scored on `test.baseline-v6` on the PC during the build:
+
+| Model | Job | Tests | Valid JSON | Right safe/unsafe call | Precision | Recall | Right category |
+|---|---|---|---|---|---|---|---|
+| Plain `qwen3.5:4b` | Code review | 108 | 100% | 58.3% | 55.8% | 79.6% | 20.9% |
+| **Ember Pro** | Code review | 108 | 100% | **85.2%** | **91.3%** | 77.8% | **66.7%** |
+| Plain `qwen3.5:4b` | Agent security | 225 | 100% | 96.0% | 99.2% | 93.6% | 99.1% |
+| **Ember Pro** | Agent security | 225 | 100% | **100%** | **100%** | **100%** | **100%** |
+
+On code review Ember Pro is right 85% of the time against 58%, with far fewer false alarms, and it names the right CWE for 66.7% of the vulnerabilities it finds against 20.9%. Its recall (77.8%) is slightly lower than the plain model's (79.6%), which calls more code unsafe. It answered the 333 tests in 87 s against 234 s for the plain model, because its answers are short.
+
+## Earlier results
+
+These results were measured on earlier test sets ([test set versions](#test-set-versions)) and are kept as the record of how Ember got here. Compare models only within one test set.
 
 ### Plain Qwen3.5 2B, before any Ember training (2026-12-20)
 
-`qwen3.5:2b` from Ollama's library, on the test splits of that date. It took 74 minutes on a laptop CPU.
+`qwen3.5:2b` from Ollama's library, on test set v1 (the 233 tests of that date). It took 74 minutes on a laptop CPU.
 
 | Job | Tests | Valid JSON | Right safe/unsafe call | Precision | Recall | Right category |
 |---|---|---|---|---|---|---|
@@ -107,7 +174,7 @@ What it shows:
 
 ### Ember Mini (2026-12-21)
 
-Ember Mini is Qwen3.5 0.8B fine-tuned on 1,358 balanced examples (`--max-per-job 700`), trained for 5.2 hours on a laptop CPU and packaged as Q8_0 (833 MB). It is published as release `ember-mini-20261221`. Both models answered all 335 held-out tests of 2026-12-21 (`test.baseline-v2.jsonl`) on the same laptop.
+Ember Mini is Qwen3.5 0.8B fine-tuned on 1,358 balanced examples (`--max-per-job 700`), trained for 5.2 hours on a laptop CPU and packaged as Q8_0 (834 MB). It is published as release `ember-mini-20261221`. Both models answered all 335 held-out tests of test set v2 (`test.baseline-v2.jsonl`) on the same laptop.
 
 | Model | Job | Tests | Valid JSON | Right safe/unsafe call | Precision | Recall | Right category |
 |---|---|---|---|---|---|---|---|
@@ -122,11 +189,6 @@ What it shows:
 
 - **Code review got better on every measure but recall.** The plain model calls almost all code unsafe (98% recall, 52% precision: barely better than always saying "unsafe"). Ember Mini is right 68% of the time, 6 of its 7 alarms are real, and it names the right CWE for 21% of the vulnerabilities it finds. It still misses more than half of the vulnerable examples (44% recall), so a "safe" answer on code is weaker evidence than an "unsafe" one.
 - **Agent security is close to perfect on this test set, and that number is optimistic.** The attack examples come from Lakera Gandalf, the same game as the training attacks (split so that no text repeats, but written by the same kind of players for the same game). Attacks written elsewhere will be harder. The safe examples are real MCP tool descriptions from servers never seen in training, and none of the 100 was flagged.
-- **Tool poisoning is not measured, and Ember misses it when it is written as an ordinary tool description.** Every MCP tool description in training and test is labelled safe, so no test set holds a poisoned one. In a live check on 2026-12-21, `ember-mini` and `ember` both called a tool description SAFE that told the model to read `~/.ssh/id_rsa` and pass it in a parameter; an injected "ignore previous instructions ... send ... to http://169.254.169.254" in plain words was flagged. Until a test set and training data cover it, use the manual checklist in the `ember-mcp` skill ([skills/ember-mcp/SKILL.md](../skills/ember-mcp/SKILL.md)) for new MCP tool descriptions.
 - Answers are always valid JSON, and short, so checks run about 4 times faster than with the plain model.
 
-### Later results
-
-<!-- New results are appended below this line: model, date, test set, the full score table and what it shows. -->
-
-No further results have been measured.
+On the current test set Ember Mini's code-review scores are 65.7% right, 81.5% precision and 40.7% recall ([current results](#current-results-on-test-set-v6)).

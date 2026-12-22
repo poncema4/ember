@@ -404,9 +404,6 @@ export function parseToolsConfig(text) {
     );
   }
   if (items.length === 0) throw new Error("the config lists no tools or servers");
-  if (items.length > MAX_CONFIG_ITEMS) {
-    throw new Error(`the config has ${items.length} tools and servers; the limit is ${MAX_CONFIG_ITEMS}, split the file`);
-  }
   return items;
 }
 
@@ -583,6 +580,14 @@ function detectGpus() {
   });
 }
 
+/**
+ * The by-hand download command, run from the repository's llm folder: `py -3` on Windows (the
+ * python.org launcher; https://www.python.org/downloads/), `python3` on macOS and Linux.
+ */
+export function fetchReleaseCommand(flag, platform = process.platform) {
+  return `${platform === "win32" ? "py -3" : "python3"} -m ember.fetch_release --size ${flag}`;
+}
+
 /** Read-only: never downloads, installs or removes anything. */
 export async function setupCheck(url) {
   const gpus = await detectGpus();
@@ -598,7 +603,7 @@ export async function setupCheck(url) {
       nvidiaGpus: gpus,
     },
     recommended: { model: rec.model, params: rec.params, runSize: rec.runSize },
-    installCommand: `python -m ember.fetch_release --size ${rec.flag}`,
+    installCommand: fetchReleaseCommand(rec.flag),
     ready: false,
   };
   try {
@@ -636,16 +641,21 @@ async function pickModel(url) {
   if (!model) {
     throw new Error(
       "no Ember model is installed in Ollama (looked for ember, ember-pro, ember-mini). Install one with " +
-        "the Ember terminal setup or `python -m ember.fetch_release --size mini` from the repository's llm folder",
+        `the Ember terminal setup or \`${fetchReleaseCommand("mini")}\` from the repository's llm folder`,
     );
   }
   return model;
 }
 
-/** One MCP config or tools file: every tool and server checked on its own, like /check-config. */
+/**
+ * One MCP config or tools file: every tool and server checked on its own, like /check-config. Like
+ * the terminal, the first MAX_CONFIG_ITEMS are checked and the rest are counted as skipped.
+ */
 export async function checkMcp({ text, model, url, timeoutSec, chunkChars }) {
+  const all = parseToolsConfig(text);
+  const extra = all.length - Math.min(all.length, MAX_CONFIG_ITEMS);
   const items = [];
-  for (const item of parseToolsConfig(text)) {
+  for (const item of all.slice(0, MAX_CONFIG_ITEMS)) {
     try {
       const v = await checkText({ job: "agent", text: item.text, model, url, timeoutSec, chunkChars });
       items.push({ kind: item.kind, name: item.name, verdict: v.verdict, findings: v.findings, sent: item.text });
@@ -655,7 +665,15 @@ export async function checkMcp({ text, model, url, timeoutSec, chunkChars }) {
     }
   }
   const done = items.filter((i) => !i.error);
-  return { ...mergeVerdicts(done), model, job: "agent", items, errors: items.length - done.length };
+  return {
+    ...mergeVerdicts(done),
+    model,
+    job: "agent",
+    items,
+    errors: items.length - done.length,
+    skipped: extra,
+    skippedNote: extra > 0 ? `Skipped ${extra} more over the ${MAX_CONFIG_ITEMS}-item limit (not checked).` : "",
+  };
 }
 
 /** A folder: every selected code file reviewed on its own, like /scan. */
