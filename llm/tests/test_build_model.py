@@ -1,4 +1,4 @@
-"""Light tests for the one-command PC build: the size table, machine checks, stage commands,
+"""Light tests for the one-command GPU build: the size table, machine checks, stage commands,
 idempotent reruns and the report. Nothing is downloaded or trained."""
 import json
 import sys
@@ -312,7 +312,7 @@ def test_plain_failure_hides_the_traceback_but_logs_it(tmp_path):
         raise ConnectionError("Connection reset by peer")
     except ConnectionError as e:
         msg = bm.plain_failure(e, log)
-    assert "network problem" in msg and "Run the same script again" in msg and "Traceback" not in msg
+    assert "network problem" in msg and "Run the same command again" in msg and "Traceback" not in msg
     assert "Traceback" in log.read_text(encoding="utf-8")
 
 

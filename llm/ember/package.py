@@ -173,7 +173,7 @@ def quantize_gguf(llama_quantize: Path, src: Path, dst: Path, qtype: str) -> Non
     """bf16 GGUF -> a k-quant such as Q4_K_M with llama.cpp's llama-quantize binary."""
     exe = Path(llama_quantize)
     if not exe.is_file():
-        raise FileNotFoundError(f"{exe} not found (llama.cpp release binaries; see docs/PC_TRAINING.md)")
+        raise FileNotFoundError(f"{exe} not found (llama.cpp release binaries; see llm/README.md#packaging)")
     cmd = [str(exe), str(src), str(dst), qtype]
     print(" ".join(cmd), flush=True)
     subprocess.run(cmd, check=True)

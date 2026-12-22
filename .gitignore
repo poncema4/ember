@@ -7,7 +7,6 @@ dist/
 
 # Python (llm)
 .venv/
-.venv-pc/
 __pycache__/
 *.pyc
 

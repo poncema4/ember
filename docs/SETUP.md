@@ -611,7 +611,7 @@ Download ember-20261230 (about 2.1 GB) from GitHub and replace the installed emb
 
 `y` downloads the new release with the same SHA-256 checks as a first install, then replaces the model in Ollama under the same name. Any other answer keeps the installed model and goes on with it.
 
-Setup knows which release you have from `installed.json`, which it writes after each install from GitHub. A size installed [by hand](#download-a-model-by-hand), by the PC training scripts or by an older version of Ember has no entry there, so it shows plain `installed` and no update is offered. To update such a size (or any size), remove it from Ollama, then pick it again in `/model`:
+Setup knows which release you have from `installed.json`, which it writes after each install from GitHub. A size installed [by hand](#download-a-model-by-hand), by your own build (`python -m ember.build_model`) or by an older version of Ember has no entry there, so it shows plain `installed` and no update is offered. To update such a size (or any size), remove it from Ollama, then pick it again in `/model`:
 
 ```
 ollama rm ember

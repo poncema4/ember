@@ -7,7 +7,7 @@ Ember starts from a Qwen3.5 base model ([MODELS.md](MODELS.md)) and is trained i
 3. **Packaging** into a GGUF model file and an Ollama model.
 4. **Scoring** against the plain base model on held-out tests ([EVALUATION.md](EVALUATION.md)).
 
-All four run in one command, `python -m ember.build_model`, which the Windows one-click scripts call ([PC_TRAINING.md](PC_TRAINING.md)). Each step can also be run on its own; the commands are below and in [llm/README.md](../llm/README.md).
+All four run in one command, `python -m ember.build_model` ([Building on a GPU](#building-on-a-gpu)). How the published models were built, on what hardware and how long it took, is at the [end of this page](#how-the-published-models-were-built). Each step can also be run on its own; the commands are below and in [llm/README.md](../llm/README.md).
 
 Both training steps use **LoRA**: the base model's weights stay frozen and a small set of extra weights is trained on top of them (rank 32 for pre-training, rank 16 for fine-tuning, on every linear layer). That keeps training within the memory of one consumer GPU.
 
@@ -99,13 +99,13 @@ The build scores the new model and the plain base model from Ollama's library (f
 
 ## Laptop or GPU
 
-| | Laptop CPU | Windows PC with an NVIDIA GPU |
+| | Laptop CPU | Computer with an NVIDIA GPU |
 |---|---|---|
-| How | The individual commands below | One double-click, `pc/Ember.cmd` and friends ([PC_TRAINING.md](PC_TRAINING.md)) |
+| How | The individual commands below | One command, `python -m ember.build_model` ([Building on a GPU](#building-on-a-gpu)) |
 | Steps | Fine-tuning, packaging and scoring (no continued pre-training) | All four steps |
 | Sizes | Measured with Mini (0.8B) | All four |
 | Number format | 32-bit floats (on the measured laptop, a bfloat16 run did not finish one step in 20 minutes; its CPU has no bfloat16 hardware) | bfloat16 when the GPU supports it, 4-bit base for Max |
-| Measured | Fine-tune of 300 examples on the 0.8B model: 77 minutes, 3.9 GB peak RAM (2026-12-21) | Pre-training 10 M tokens in 1 h 13 min (2B) to 3 h 43 min (9B) on an RTX 5070 Ti, see [PC_TRAINING.md](PC_TRAINING.md#how-long-it-takes) |
+| Measured | Fine-tune of 300 examples on the 0.8B model: 77 minutes, 3.9 GB peak RAM (2026-12-21) | Pre-training 10 M tokens in 1 h 13 min (2B) to 3 h 43 min (9B) on an RTX 5070 Ti, see [How the published models were built](#how-the-published-models-were-built) |
 
 ### Training on a laptop CPU
 
@@ -136,3 +136,32 @@ python -m ember.build_model --size {mini,ember,pro,max} [--quick | --full]
 ```
 
 It runs ten stages: check the computer, data, base model download, continued pre-training, fine-tuning set, fine-tune, llama.cpp tools, packaging, scoring and output. Finished stages are skipped on a rerun, so a stopped build continues. `--plan` prints the settings and time estimates without doing anything.
+
+## How the published models were built
+
+Ember, Ember Pro and Ember Max were built with `python -m ember.build_model` (quick builds) on one desktop computer: an NVIDIA RTX 5070 Ti with 16 GB of GPU memory, an AMD Ryzen 9 9950X3D and 32 GB of RAM. Ember Mini was built on a laptop CPU with the individual commands ([Training on a laptop CPU](#training-on-a-laptop-cpu)).
+
+**Measured times** on that GPU, from each release's training logs and report:
+
+| Size | Pre-training (10 M tokens) | Speed | Fine-tune | Whole build, data already downloaded |
+|---|---|---|---|---|
+| Ember | 1 h 13 min | about 2,270 tokens/s | 14 min | not recorded |
+| Pro | 2 h 43 min | about 1,020 tokens/s | 24 min | not recorded |
+| Max | 3 h 43 min | about 740 tokens/s | 17 min (1 epoch) | 4 h 18 min |
+
+**Quick and full settings.** The published releases are quick builds. A full build (`--full`) trains on the whole corpus with more examples and epochs.
+
+| Size | Mode | Pre-training text | Fine-tuning examples (at most per job) | Epochs | Model file | Trains with |
+|---|---|---|---|---|---|---|
+| Mini | quick | 2 M tokens | 400 | 3 | Q8_0 | bf16 LoRA |
+| Ember | quick | 10 M tokens | 600 | 2 | Q8_0 | bf16 LoRA |
+| Pro | quick | 10 M tokens | 800 | 2 | Q4_K_M | bf16 LoRA |
+| Max | quick | 10 M tokens | 1,000 | 1 | Q4_K_M | 4-bit base (QLoRA) |
+| Mini | full | whole corpus (about 72 M tokens) | 1,000 | 4 | Q8_0 | bf16 LoRA |
+| Ember | full | whole corpus | 1,400 | 3 | Q8_0 | bf16 LoRA |
+| Pro | full | whole corpus | 1,800 | 3 | Q4_K_M | bf16 LoRA |
+| Max | full | whole corpus | 1,800 | 2 | Q4_K_M | 4-bit base (QLoRA) |
+
+**QLoRA for Max.** Ember Max uses a 4-bit base (QLoRA) so that a 9B model fits in 16 GB of GPU memory: the frozen base weights are stored in 4 bits and only the small LoRA weights are trained in full precision. Ember Pro switches to the same method by itself on a card with less than 12 GB.
+
+**Building a size yourself.** On a computer with an NVIDIA GPU (6 GB or more for Mini, 8 GB for Ember and Pro, 12 GB for Max) and Python 3.12, from the `llm` folder: install PyTorch with CUDA from https://download.pytorch.org/whl/ for your driver, then `pip install -r requirements.txt -r requirements-finetune.txt -r requirements-pc.txt`. Sign in to the GitHub CLI once (`gh auth login`), because the safe agent-security examples (real MCP tool descriptions) are read through it. Then run `python -m ember.build_model --size <mini|ember|pro|max>`. The model, its Modelfile, `report.md`, `scores.json` and the training logs land in `output/<size>/`, and the model is added to Ollama when Ollama is installed. `python -m ember.release prepare ../output/<size>` cuts the model into parts with a manifest for a GitHub release.

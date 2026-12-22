@@ -31,7 +31,7 @@ Ember Mini scores the same on v2 and v3. `test.baseline-v6` is the current test 
 
 ## Training logs (`training/`)
 
-The `train_log.jsonl` of each laptop fine-tune, and the GPU logs of the PC builds, one JSON object per line: a `start` record with the settings and parameter counts, a `step` record per optimizer step (training loss, learning rate, time) and an `eval` record with the validation loss, then `done`.
+The `train_log.jsonl` of each laptop fine-tune, and the GPU logs of the builds of Ember, Ember Pro and Ember Max, one JSON object per line: a `start` record with the settings and parameter counts, a `step` record per optimizer step (training loss, learning rate, time) and an `eval` record with the validation loss, then `done`.
 
 | File | Model |
 |---|---|
