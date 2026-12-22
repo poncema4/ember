@@ -49,7 +49,7 @@ $Data = Join-Path $Repo 'data'
 $Venvs = @((Join-Path $Repo '.venv-pc'), (Join-Path $Repo 'llm\.venv'), (Join-Path $Repo 'agent\node_modules'))
 $PipCache = Join-Path $env:LOCALAPPDATA 'pip\Cache'
 $EmberLocal = Join-Path $env:LOCALAPPDATA 'ember'
-# The terminal's saved settings and API keys (%APPDATA%\ember\keys.env), removed only by the full clean-up.
+# The terminal's saved API keys (%APPDATA%\ember\keys.env), removed only by the full clean-up.
 $EmberRoaming = if ($env:APPDATA) { Join-Path $env:APPDATA 'ember' } else { $null }
 $HfRoot = Join-Path $env:USERPROFILE '.cache\huggingface'
 $HfHub = Join-Path $HfRoot 'hub'
@@ -166,7 +166,12 @@ Remove-Folder $Output
 Remove-Folder $Data
 foreach ($v in $Venvs) { Remove-Folder $v }
 Remove-Folder $EmberLocal
-if ($EmberRoaming) { Remove-Folder $EmberRoaming }
+if ($EmberRoaming -and (Test-Path -LiteralPath $EmberRoaming)) {
+    # Only the terminal's own file, then the folder if nothing else is in it.
+    $keys = Join-Path $EmberRoaming 'keys.env'
+    if (Test-Path -LiteralPath $keys) { Remove-Item -LiteralPath $keys -Force -ErrorAction SilentlyContinue; Say "  removed $keys" }
+    if (-not @(Get-ChildItem -LiteralPath $EmberRoaming -Force -ErrorAction SilentlyContinue)) { Remove-Item -LiteralPath $EmberRoaming -Force -ErrorAction SilentlyContinue }
+}
 foreach ($d in $CacheDirs) { Remove-Folder $d }
 # Hugging Face folders left empty by the above (nothing else used them).
 foreach ($d in @($HfHub, $HfRoot)) {

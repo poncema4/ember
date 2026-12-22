@@ -1,0 +1,24 @@
+{
+  "agent": {
+    "n": 300,
+    "format_ok": 1.0,
+    "accuracy": 0.873,
+    "precision": 0.815,
+    "recall": 0.967,
+    "category_hit": 1.0
+  },
+  "overall": {
+    "n": 300,
+    "format_ok": 1.0,
+    "accuracy": 0.873,
+    "precision": 0.815,
+    "recall": 0.967,
+    "category_hit": 1.0
+  },
+  "_meta": {
+    "model": "ember-pro",
+    "examples": 300,
+    "seconds": 282.0,
+    "cached_replies": 280
+  }
+}

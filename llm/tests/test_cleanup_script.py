@@ -75,7 +75,7 @@ def test_one_answer_removes_everything_but_unrelated_caches(tmp_path):
                  "temp/torchinductor_Owner", "temp/WinGet"):
         assert not (tmp_path / gone).exists(), gone
     assert (tmp_path / "temp/keep-me.txt").exists()
-    assert not (tmp_path / "roam/ember").exists(), "saved keys are removed"
+    assert not (tmp_path / "roam/ember").exists(), "saved keys are removed, then the empty folder"
     assert (tmp_path / "roam/other-app/keep.txt").exists(), "other apps' settings stay"
     assert (tmp_path / "home/.cache/huggingface/hub/models--someone--else/w").exists(), "other HF models stay"
     assert (sb["repo"] / "llm" / "ember" / "keep.py").exists(), "source code is never removed"
@@ -83,6 +83,15 @@ def test_one_answer_removes_everything_but_unrelated_caches(tmp_path):
     assert "ollama rm ember-pro:latest" in calls and "ollama rm qwen3.5:2b" in calls
     for kept in ("nomic-embed-text", "qwen3.5:27b", "emberx"):
         assert f"rm {kept}" not in calls, kept
+
+
+def test_keeps_a_foreign_file_in_the_keys_folder(tmp_path):
+    sb = _sandbox(tmp_path)
+    other = tmp_path / "roam/ember/someone-elses.json"
+    other.write_text("{}")
+    _run(sb, "y\ny\nn\n\n")
+    assert not (tmp_path / "roam/ember/keys.env").exists()
+    assert other.exists(), "only keys.env is Ember's; the folder stays when anything else is in it"
 
 
 def test_no_keeps_everything(tmp_path):

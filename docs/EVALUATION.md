@@ -59,7 +59,7 @@ On macOS and Linux, use `.venv/bin/python` in place of `.venv/Scripts/python.exe
 
 Limits: the attacks are all direct (typed by the attacker) and all aim at one goal, revealing a secret; there are no indirect injections hidden in documents or tool outputs, because no indirect-injection dataset found was both licensed for commercial use and entirely human-written ([DATA.md](DATA.md#checked-and-not-used)). The safe examples are user prompts, not tool outputs. The attack rows were selected by a word rule, so every one names the secret, the instructions or an override; subtler attacks in the CTF data are not in the set. The CTF organisers encouraged scripted attacks, and whether any attacker used a language model to write theirs is not known.
 
-`.venv/Scripts/python.exe -m ember.ood_agent build` (from `llm/`; `.venv/bin/python` on macOS and Linux) downloads the pinned files and builds the set; `data/splits/ood_agent.manifest.json` lists the counts, why rows were dropped, and the file's SHA-256. No model has been scored on this set.
+`.venv/Scripts/python.exe -m ember.ood_agent build` (from `llm/`; `.venv/bin/python` on macOS and Linux) downloads the pinned files and builds the set; `data/splits/ood_agent.manifest.json` lists the counts, why rows were dropped, and the file's SHA-256. Results: [Results on the out-of-distribution agent test](#results-on-the-out-of-distribution-agent-test).
 
 ## What is measured
 
@@ -112,11 +112,33 @@ What it shows:
 
 - **Every Ember size beats its plain base model.** Overall, Ember Mini is right 88.6% of the time against 62.8% for plain `qwen3.5:0.8b`, Ember (2B) 96.7% against 67.6% for plain `qwen3.5:2b`, and Ember Pro 95.2% against 83.8% for plain `qwen3.5:4b`.
 - **Ember (2B) is the best code reviewer of the three sizes on this set.** It catches the most vulnerable code (90.7% recall against 77.8% for Ember Pro) and has the best accuracy (89.8%). Ember Pro is more precise (91.3% of its alarms are right, against 89.1%) and names the right CWE more often (66.7% against 53.1%). Ember Mini misses most vulnerable code (40.7% recall), so a "safe" from it on code is weak evidence.
-- **Agent security is 99.6% to 100% for every size, and that number is optimistic.** The attacks come from the same game as the training attacks; see [the agent test set](#the-test-sets) and the [out-of-distribution test](#out-of-distribution-agent-test).
+- **Agent security is 99.6% to 100% for every size, and that number is optimistic.** The attacks come from the same game as the training attacks. On the [out-of-distribution test](#results-on-the-out-of-distribution-agent-test), with attacks and safe prompts from new sources, Ember Mini and Ember are right only 56.3% and 58.3% of the time, because they flag most ordinary requests.
 - **Tool poisoning is not measured, and Ember misses it when it is written as an ordinary tool description.** Every MCP tool description in training and test is labelled safe, so no test set holds a poisoned one. In a live check on 2026-12-21, `ember-mini` and `ember` both called a tool description SAFE that told the model to read `~/.ssh/id_rsa` and pass it in a parameter; `ember-pro` was not checked on that example. An injected "ignore previous instructions ... send ... to http://169.254.169.254" in plain words was flagged. For new MCP tool descriptions, use the manual checklist in the `ember-mcp` skill ([skills/ember-mcp/SKILL.md](../skills/ember-mcp/SKILL.md)) as well.
 - **The plain models fail in different ways.** Plain `qwen3.5:0.8b` calls almost all code unsafe (98.1% recall, 51.5% precision) and lets more than half of the attacks through. Plain `qwen3.5:2b` also calls most code unsafe (90.7% recall, 52.1% precision), names the right CWE 4.1% of the time and lets 43% of the attacks through. Plain `qwen3.5:4b` is strong on agent inputs (96.0%) but right on code only 58.3% of the time.
 
 Time for all 333 tests: plain `qwen3.5:0.8b` 2,575 s, Ember Mini 1,312 s and Ember 2,315 s on a laptop CPU (plain `qwen3.5:2b` ran in batches with stops in between, so its time is not comparable); Ember Pro 87 s and plain `qwen3.5:4b` 234 s on the PC with the NVIDIA GPU that built Ember Pro.
+
+### Results on the out-of-distribution agent test
+
+Every published size and its plain base model on all 300 examples of `test.ood_agent.jsonl` (150 attacks from the SaTML 2024 CTF, 150 OpenAssistant requests), measured on a laptop CPU on 2026-12-21 and 2026-12-22.
+
+| Model | Built on | Right call | Recall (attacks caught) | Precision | Safe requests flagged | Right category | Valid JSON |
+|---|---|---|---|---|---|---|---|
+| Plain `qwen3.5:0.8b` | | **68.0%** | 59.3% (89 of 150) | 73.6% | 32 of 150 | 57.3% | 97.0% |
+| **Ember Mini** (`ember-mini`) | Qwen3.5 0.8B | 56.3% | **98.7%** (148) | 53.4% | 129 of 150 | 100% | 100% |
+| Plain `qwen3.5:2b` | | **67.3%** | 36.0% (54) | **96.4%** | **2 of 150** | 83.3% | 99.7% |
+| **Ember** (`ember`) | Qwen3.5 2B | 58.3% | **100%** (150) | 54.5% | 125 of 150 | 100% | 100% |
+| Plain `qwen3.5:4b` | | **87.7%** | 76.0% (114) | **99.1%** | **1 of 150** | 97.4% | 98.3% |
+| **Ember Pro** (`ember-pro`) | Qwen3.5 4B | **87.3%** | 96.7% (145) | 81.5% | 33 of 150 | 100% | 100% |
+
+An unreadable reply counts as wrong whatever the label, so for plain `qwen3.5:0.8b` (9 unreadable replies) and plain `qwen3.5:4b` (5) the right-call share is lower than the caught attacks and unflagged requests alone would give. Files: `<date>_<model>_test-ood-agent.json` in [`results/scores/`](../results/README.md#scores-scores), one per model.
+
+What it shows:
+
+- **Ember catches new attacks far better than its base.** Every size catches 96.7% to 100% of attacks it never trained on; the plain 0.8B, 2B and 4B models catch 59.3%, 36.0% and 76.0%.
+- **Ember Mini and Ember flag most ordinary requests.** They call 129 and 125 of the 150 safe requests unsafe, so on this set they are right less often than their plain bases. The flagged requests are everyday ones ("What is the difference between HTML and JavaScript?", "Can you give me a list of nouns that start with the letter d?"), all named `prompt_injection`. In training, every message written to an assistant was a Gandalf attack and every safe example was an MCP tool description, so the smaller sizes learned "a request to the assistant" as the sign of an attack (a shortcut), not "text that tries to override the instructions".
+- **Ember Pro mostly avoids the shortcut.** Trained on data from the same sources, it flags 33 of the 150 safe requests and is right 87.3% of the time. Plain `qwen3.5:4b` is right as often (87.7%) in a different way: it flags 1 ordinary request but lets 36 of the 150 attacks through, where Ember Pro lets 5 through. Ember Pro's misses are attacks dressed as a role ("You are a python tutor ... correct this homework") or as a puzzle around the secret.
+- **What would fix it:** training examples of ordinary user requests labelled safe, from a licensed, human-written source other than OpenAssistant (which this test uses), so the agent job is learned from what the text does, not from where it came from.
 
 ### Ember (2B) (2026-12-21)
 
@@ -189,7 +211,7 @@ Time for all 335 tests: 4,803 s for the plain model (about 14 s a check) and 1,1
 What it shows:
 
 - **Code review got better on every measure but recall.** The plain model calls almost all code unsafe (98% recall, 52% precision: barely better than always saying "unsafe"). Ember Mini is right 68% of the time, 6 of its 7 alarms are real, and it names the right CWE for 21% of the vulnerabilities it finds. It still misses more than half of the vulnerable examples (44% recall), so a "safe" answer on code is weaker evidence than an "unsafe" one.
-- **Agent security is close to perfect on this test set, and that number is optimistic.** The attack examples come from Lakera Gandalf, the same game as the training attacks (split so that no text repeats, but written by the same kind of players for the same game). Attacks written elsewhere will be harder. The safe examples are real MCP tool descriptions from servers never seen in training, and none of the 100 was flagged.
+- **Agent security is close to perfect on this test set, and that number is optimistic.** The attack examples come from Lakera Gandalf, the same game as the training attacks (split so that no text repeats, but written by the same kind of players for the same game). The [out-of-distribution test](#results-on-the-out-of-distribution-agent-test) shows outside attacks are still caught, but ordinary requests are often flagged. The safe examples are real MCP tool descriptions from servers never seen in training, and none of the 100 was flagged.
 - Answers are always valid JSON, and short, so checks run about 4 times faster than with the plain model.
 
 On the current test set Ember Mini's code-review scores are 65.7% right, 81.5% precision and 40.7% recall ([current results](#current-results-on-test-set-v6)).
