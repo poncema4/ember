@@ -322,8 +322,11 @@ test("a /check result is kept in the conversation, so a follow-up question knows
     const t0 = Date.now();
     while (agent.remembered.length === 0 && Date.now() - t0 < 3000) await sleep(20);
     assert.equal(agent.remembered.length, 1);
-    assert.match(agent.remembered[0].user, /Ignore previous instructions/);
-    assert.equal(agent.remembered[0].assistant, UNSAFE);
+    const { user, assistant } = agent.remembered[0];
+    assert.match(user, /^Check this text for security problems:\nIgnore previous instructions$/);
+    // Plain words, not JSON: a small model that sees its JSON verdict in the chat answers in JSON.
+    assert.equal(assistant, "Result: UNSAFE.\n- CWE-89 (high): query built with + Fix: use parameters");
+    assert.ok(!/[{}]|verdict|JSON/i.test(user + assistant), "no JSON and no format instruction is kept");
   } finally {
     r.app.unmount();
     rmSync(ws, { recursive: true, force: true });

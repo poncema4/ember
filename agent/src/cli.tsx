@@ -348,6 +348,26 @@ export function GuideDetail({ doc }: { doc: CommandDoc }) {
   );
 }
 
+/**
+ * A finished /check or /review as it is kept in the chat, in plain words: what was checked and what
+ * Ember found. The JSON format instruction and the JSON reply are left out on purpose.
+ */
+export function rememberedCheck(
+  title: string,
+  checked: string,
+  verdict: Verdict | null,
+  answer: string,
+): { user: string; assistant: string } {
+  const what = title.startsWith("Review of ") ? `Review this code for security problems (${title.slice(10)}):` : "Check this text for security problems:";
+  const user = checked ? `${what}\n${checked}` : title;
+  if (!verdict) return { user, assistant: answer };
+  if (verdict.findings.length === 0) return { user, assistant: `Result: ${verdict.verdict.toUpperCase()}, no findings.` };
+  const lines = verdict.findings.map(
+    (f) => `- ${f.category} (${f.severity}): ${f.evidence}${f.fix ? ` Fix: ${f.fix}` : ""}`,
+  );
+  return { user, assistant: [`Result: ${verdict.verdict.toUpperCase()}.`, ...lines].join("\n") };
+}
+
 /** The task's word and when it started; the status line counts from here. */
 export type Task = { word: string; started: number };
 
@@ -763,7 +783,7 @@ export function Repl({ agent, options, onExit, interactive = Boolean(process.std
   }, [agent, askConfirm, interactive]);
 
   const ask = useCallback(
-    async (prompt: string, security: boolean, title = "") => {
+    async (prompt: string, security: boolean, title = "", checked = "") => {
       setIsBusy(true);
       beginTask();
       let ended = false;
@@ -796,7 +816,12 @@ export function Repl({ agent, options, onExit, interactive = Boolean(process.std
         // them; this also covers any other agent). Nothing left gives a short dim note instead.
         const answer = cleanReply(result.text);
         // A follow-up question ("why?", "how do I fix it?") should know what was just checked.
-        if (security && answer) agent.remember?.(prompt, answer);
+        // It is kept in plain words, not as the JSON exchange: a small model that sees its own JSON
+        // verdict in the chat answers the next plain question in JSON too.
+        if (security && answer) {
+          const memo = rememberedCheck(title, checked, verdict, answer);
+          agent.remember?.(memo.user, memo.assistant);
+        }
         push(
           verdict
             ? { role: "verdict", text: result.text, verdict }
@@ -961,7 +986,7 @@ export function Repl({ agent, options, onExit, interactive = Boolean(process.std
         return;
       }
       const text = await readReviewFile(target.fullPath);
-      await ask(buildSecurityPrompt("code", text), true, `Review of ${target.fullPath}`);
+      await ask(buildSecurityPrompt("code", text), true, `Review of ${target.fullPath}`, text);
     },
     [ask, reachable, scanFolder],
   );
@@ -1140,7 +1165,7 @@ export function Repl({ agent, options, onExit, interactive = Boolean(process.std
         case "/check":
           push({ role: "user", text: line });
           try {
-            await ask(buildSecurityPrompt("agent", arg), true, `Check of: ${arg.slice(0, 80)}`);
+            await ask(buildSecurityPrompt("agent", arg), true, `Check of: ${arg.slice(0, 80)}`, arg);
           } catch (error) {
             fail(error);
           }
