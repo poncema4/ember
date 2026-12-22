@@ -141,7 +141,7 @@ On Windows, use the PowerShell commands in [docs/SKILLS.md](docs/SKILLS.md#insta
 | `ember-pro` | Qwen3.5 4B | about 3 GB | more than 16 GB of RAM (for example 24 GB), or an NVIDIA GPU with 6 GB or more |
 | `ember-max` | Qwen3.5 9B | about 6 GB | 32 GB of RAM or more, or an NVIDIA GPU with 12 GB or more |
 
-**Ember sizes are downloaded from GitHub Releases, not from the Ollama registry.** Each size is published as a release of this repository named `<size>-YYYYMMDD` (for example `ember-mini-20261221`). When setup starts, the agent asks GitHub which sizes have a release (no account needed; it gives up after about 5 seconds). A size that is not on your computer is offered as a download from GitHub, with its real download size. If GitHub can't be reached, only the Ember sizes already installed are listed, and the screen says why. After a yes, the agent downloads the release's manifest, model file parts and Modelfile into `%LOCALAPPDATA%\ember\models\<release>` on Windows (`~/.cache/ember/models/<release>` elsewhere), checks every part's size and SHA-256 and the joined file's SHA-256 against the manifest, runs `ollama create`, and then deletes the download folder (Ollama keeps its own copy). It notes which release it installed in `installed.json` next to that folder, so when a newer release of a size you have comes out, setup lists it as "installed, update available" and offers it after a yes. Downloads only come from GitHub's own hosts, and anything that doesn't match is deleted, not installed. An Ember size can also be built from this repository: on a Windows PC with an NVIDIA GPU, one double-click on `pc/Ember.cmd`, `pc/Ember-Pro.cmd` or `pc/Ember-Max.cmd` trains, scores and installs it in Ollama ([docs/PC_TRAINING.md](docs/PC_TRAINING.md)). How the training works: [docs/TRAINING.md](docs/TRAINING.md).
+**Ember sizes are downloaded from GitHub Releases, not from the Ollama registry.** Each size is published as a release of this repository named `<size>-YYYYMMDD` (for example `ember-mini-20261221`). When setup starts, the agent asks GitHub which sizes have a release (no account needed; it gives up after about 5 seconds). A size that is not on your computer is offered as a download from GitHub, with its real download size. If GitHub can't be reached, only the Ember sizes already installed are listed, and the screen says why. After a yes, the agent downloads the release's manifest, model file parts and Modelfile into `%LOCALAPPDATA%\ember\models\<release>` on Windows (`~/.cache/ember/models/<release>` elsewhere), checks every part's size and SHA-256 and the joined file's SHA-256 against the manifest, runs `ollama create`, and then deletes the download folder (Ollama keeps its own copy). It notes which release it installed in `installed.json` next to that folder, so when a newer release of a size you have comes out, setup lists it as "installed, update available" and offers it after a yes. Downloads only come from GitHub's own hosts, and anything that doesn't match is deleted, not installed. An Ember size can also be built from this repository: on a computer with an NVIDIA GPU, `python -m ember.build_model --size <size>` (from `llm/`) trains, scores and installs it in Ollama ([docs/TRAINING.md](docs/TRAINING.md#how-the-published-models-were-built)). How the training works: [docs/TRAINING.md](docs/TRAINING.md).
 
 ## Scores
 
@@ -202,10 +202,9 @@ The full index is [docs/README.md](docs/README.md). New to Ember or to language 
 | [docs/SETUP.md](docs/SETUP.md) | Step-by-step setup on Windows, macOS and Linux, API keys, an example of every command, updating, uninstalling, troubleshooting |
 | [docs/MODELS.md](docs/MODELS.md) | Sizes, base models, memory to run and to train, how setup recommends a size, Quick and Deep mode, using other models |
 | [docs/SKILLS.md](docs/SKILLS.md) | The nine agent skills for Claude Code, Codex, Cursor and other agents: what each does, how to install them, the helper and the limits |
-| [docs/TRAINING.md](docs/TRAINING.md) | How Ember is trained: the corpus, continued pre-training, fine-tuning, packaging, the commands |
+| [docs/TRAINING.md](docs/TRAINING.md) | How Ember is trained: the corpus, continued pre-training, fine-tuning, packaging, the commands, and how the published models were built |
 | [docs/EVALUATION.md](docs/EVALUATION.md) | The test sets, the metrics, the scoring command and every measured result |
 | [docs/DATA.md](docs/DATA.md) | Every data source with its license, origin, counts and status, and what the data release holds |
-| [docs/PC_TRAINING.md](docs/PC_TRAINING.md) | Building a model with one double-click on a Windows PC with an NVIDIA GPU |
 | [llm/README.md](llm/README.md) | Developer reference for the Python side (modules and commands) |
 
 ## Data rules
@@ -220,9 +219,8 @@ The full index is [docs/README.md](docs/README.md). New to Ember or to language 
 ```
 agent/   TypeScript terminal agent (setup, /check, /review, /scan, providers, tools) and Claude-format proxies
 llm/     Python: data converters, corpus, pre-training, fine-tuning, packaging, scoring, retrieval, a tiny GPT
-docs/    setup guide, models, training, evaluation, data register, PC build guide
+docs/    setup guide, models, training, evaluation, data register
 results/ every scoring run, the training logs and the corpus leak check (the record behind the scores)
-pc/      one-click Windows build scripts (NVIDIA GPU)
 skills/  agent skills for Claude Code, Codex, Cursor and others (one folder per skill) and their shared helper ember-check.mjs
 scripts/ start the terminal agent: Ember-Terminal.cmd (Windows, one double-click), ember-terminal.sh (macOS/Linux)
 ```

@@ -40,7 +40,7 @@ def pick_release(releases: list[dict], name: str) -> dict:
     pat = tag_pattern(name)
     hits = [r for r in releases if pat.match(r.get("tag_name", "")) and not r.get("draft")]
     if not hits:
-        raise SystemExit(f"no release named {name}-YYYYMMDD found; build and upload one on the PC first")
+        raise SystemExit(f"no release named {name}-YYYYMMDD found; build one with `python -m ember.build_model` and publish it first")
     return max(hits, key=lambda r: (r.get("published_at") or "", r["tag_name"]))
 
 

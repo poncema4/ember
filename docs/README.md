@@ -26,8 +26,7 @@ All of Ember's documentation, grouped by what it is for. The concept pages expla
 
 | Document | What it covers |
 |---|---|
-| [TRAINING.md](TRAINING.md) | The training steps in detail: the corpus, continued pre-training, fine-tuning, packaging and the commands |
-| [PC_TRAINING.md](PC_TRAINING.md) | Building a model with one double-click on a Windows PC with an NVIDIA GPU, time estimates, uploading a release |
+| [TRAINING.md](TRAINING.md) | The training steps in detail: the corpus, continued pre-training, fine-tuning, packaging and the commands; how the published models were built, on what hardware and how long it took |
 | [llm/README.md](../llm/README.md) | Developer reference for the Python side (modules and commands) |
 
 ## Data and evaluation

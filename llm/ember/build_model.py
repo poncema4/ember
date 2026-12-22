@@ -63,7 +63,7 @@ class Size:
     load_4bit: bool      # QLoRA
     min_vram_gb: int
     disk_gb: int         # free disk needed for this size (models, merges, GGUF); data adds ~4 GB once
-    pretrain_tps: int    # assumed pre-training tokens/s on an RTX 5070 Ti 16 GB (see docs/PC_TRAINING.md)
+    pretrain_tps: int    # assumed pre-training tokens/s on an RTX 5070 Ti 16 GB (measured speeds: docs/TRAINING.md)
     sft_tps: int         # assumed fine-tuning tokens/s (one example per pass, so slower)
 
 
@@ -91,7 +91,7 @@ SFT_TOKENS_PER_EXAMPLE = 500    # prompt + answer, rough average
 TEST_EXAMPLES = 333             # held-out test examples (both jobs), for the time estimates
 NEED_GITHUB = ("GitHub sign-in is needed: the safe agent-security examples (real MCP tool descriptions) are read "
                "through the GitHub CLI, and a model trained on attacks only learns to call everything unsafe. "
-               "Run `gh auth login` (free account; it opens the browser), then run the same script again. "
+               "Run `gh auth login` (free account; it opens the browser), then run the same command again. "
                "Everything downloaded so far is kept.")
 STAGES = ["check", "data", "base", "pretrain", "sft", "finetune", "tools", "package", "evaluate", "output"]
 
@@ -111,7 +111,7 @@ def plan(size: str, mode: str) -> dict:
 
 def estimate(size: str, mode: str, data_ready: bool = False) -> dict[str, float]:
     """Seconds per stage on an RTX 5070 Ti 16 GB / Ryzen 9 9950X3D / 32 GB, from the assumptions in
-    SIZES (tokens/s) and docs/PC_TRAINING.md. Rough: real numbers are printed while it runs."""
+    SIZES (tokens/s); measured times are in docs/TRAINING.md. Rough: real numbers are printed while it runs."""
     s, p = SIZES[size], plan(size, mode)
     return {
         "setup": 600,                                    # venv + PyTorch + packages, first run only
@@ -398,7 +398,7 @@ class Builder:
         missing = missing_shards(self.base_dir)
         if missing:
             raise SystemExit(f"the download of {self.s.hf_id} is incomplete (missing {', '.join(missing[:3])}); "
-                             "run the same script again to finish it")
+                             "run the same command again to finish it")
         self.mark("base", path=str(self.base_dir))
 
     def stage_pretrain(self) -> None:
@@ -702,7 +702,7 @@ def plain_failure(e: Exception, log: Path) -> str:
     network = isinstance(e, (OSError, ConnectionError, TimeoutError)) or "HTTP" in type(e).__name__ \
         or "Connection" in type(e).__name__ or "Timeout" in type(e).__name__
     hint = "This looks like a network problem: check the internet connection. " if network else ""
-    return (f"The build stopped: {type(e).__name__}: {first}\n{hint}Run the same script again to resume; "
+    return (f"The build stopped: {type(e).__name__}: {first}\n{hint}Run the same command again to resume; "
             f"finished work is kept. Details: {log}")
 
 
@@ -761,7 +761,7 @@ def fmt_loss(v) -> str:
 ANOTHER_BUILD_RUNNING = (
     "Another Ember build is already running on this computer. One graphics card trains one model at a "
     "time: two builds at once run out of GPU memory or slow each other down badly. Let the other window "
-    "finish (or close it), then run this file again. Finished stages are kept.")
+    "finish (or close it), then run the build again. Finished stages are kept.")
 
 
 def build_lock_path() -> Path:

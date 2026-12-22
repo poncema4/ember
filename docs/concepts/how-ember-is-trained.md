@@ -1,6 +1,6 @@
 # How Ember is trained
 
-This page explains the ideas behind Ember's training. The exact settings, commands and data counts are in [TRAINING.md](../TRAINING.md), the one-click GPU build in [PC_TRAINING.md](../PC_TRAINING.md), and every data source in [DATA.md](../DATA.md).
+This page explains the ideas behind Ember's training. The exact settings, commands and data counts are in [TRAINING.md](../TRAINING.md), how the published models were built in [TRAINING.md](../TRAINING.md#how-the-published-models-were-built), and every data source in [DATA.md](../DATA.md).
 
 ## The pipeline at a glance
 
@@ -48,9 +48,9 @@ There are no questions and answers here, only text. The goal is knowledge, not b
 | Pre-training text | 10 M tokens for Ember, Pro and Max; 2 M for Mini | the whole corpus, about 72 M tokens |
 | Fine-tuning examples per job (at most) | 400 to 1,000, by size | 1,000 to 1,800, by size |
 | Passes over the fine-tuning data | 1 to 3, by size | 2 to 4, by size |
-| Estimated build time on one RTX 5070 Ti, data already downloaded | from 53 min (Mini) to about 18 h (Max) | from about 9 h (Mini) to about 109 h (Max) |
+| Measured on one RTX 5070 Ti | pre-training from 1 h 13 min (Ember) to 3 h 43 min (Max); the whole Max build took 4 h 18 min | not used for the published models |
 
-The time estimates come from [PC_TRAINING.md](../PC_TRAINING.md#how-long-it-takes) and are calculations, not measurements. The trade-off is simple: the full build sees about seven times more security text and more examples, so it can learn more, but it takes several times longer. Whether the extra time buys a better score is decided by the exam, not assumed.
+The published models are quick builds; their measured times are in [TRAINING.md](../TRAINING.md#how-the-published-models-were-built). The trade-off is simple: the full build sees about seven times more security text and more examples, so it can learn more, but it takes several times longer. Whether the extra time buys a better score is decided by the exam, not assumed.
 
 ## Step 2: fine-tuning with LoRA
 
@@ -124,7 +124,7 @@ Ember Mini was built differently from the sizes built on a GPU:
 | Fine-tuning | 1,358 balanced examples (at most 700 per job), 1,342 of them within the 768-token length limit, one pass, 5 h 10 min | balanced examples per the size's plan, 1 to 4 passes |
 | Number format while training | 32-bit floats (the laptop's CPU has no bfloat16 hardware) | bfloat16, or a 4-bit base (QLoRA) |
 
-A CPU is many times slower than a GPU for this work, so on a laptop only the fine-tune was practical. Ember Mini therefore learned Ember's jobs and answer format but did not get the extra security reading of step 1. Its scores are still measured the same way as every other size's. A GPU build of Mini (`--size mini`) follows the full pipeline, with 2 M tokens of pre-training in a quick build ([PC_TRAINING.md](../PC_TRAINING.md#quick-and-full-builds)).
+A CPU is many times slower than a GPU for this work, so on a laptop only the fine-tune was practical. Ember Mini therefore learned Ember's jobs and answer format but did not get the extra security reading of step 1. Its scores are still measured the same way as every other size's. A GPU build of Mini (`--size mini`) follows the full pipeline, with 2 M tokens of pre-training in a quick build ([TRAINING.md](../TRAINING.md#how-the-published-models-were-built)).
 
 ## The data rules behind all of this
 

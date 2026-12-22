@@ -14,7 +14,7 @@ py -3.12 -m venv .venv
 .venv/Scripts/python.exe -m pytest -q tests
 ```
 
-`requirements-pc.txt` adds what the GPU build needs on top (bitsandbytes for the 4-bit base, pyarrow for the Gandalf parquet files, the llama.cpp converter's packages). The one-click PC script installs PyTorch with CUDA and all three files itself.
+`requirements-pc.txt` adds what the GPU build needs on top (bitsandbytes for the 4-bit base, pyarrow for the Gandalf parquet files, the llama.cpp converter's packages). For a GPU build, install PyTorch with CUDA (from https://download.pytorch.org/whl/ for your driver) instead of the CPU build, then all three files.
 
 ## Modules
 
@@ -31,7 +31,7 @@ py -3.12 -m venv .venv
 | `ember/sft.py` | Builds the fine-tuning chats from the splits; `--max-per-job` balances the mix |
 | `ember/finetune.py` | LoRA fine-tuning with the loss on the answer only |
 | `ember/package.py` | Merge, convert to GGUF, write the Modelfile, `ollama create` |
-| `ember/build_model.py` | The whole build in one command, used by `pc/*.cmd` |
+| `ember/build_model.py` | The whole build in one command (`python -m ember.build_model`) |
 | `ember/release.py`, `ember/fetch_release.py` | Cut a model into parts for GitHub Releases; download, check and install it elsewhere |
 | `ember/data_release.py` | Pack the license-cleared processed data for a GitHub Release with its license files and NOTICE.md; download, check and unpack it into `data/` elsewhere |
 | `ember/reference.py` | Builds the MITRE CWE reference notes |
@@ -121,7 +121,7 @@ git -C ../models/tools/llama.cpp sparse-checkout set --no-cone /convert_hf_to_gg
 python -m ember.build_model --size {mini,ember,pro,max} [--quick | --full] [--output DIR] [--plan] [--restart]
 ```
 
-Runs every stage on an NVIDIA GPU computer and skips finished stages on a rerun. `--plan` prints the settings and time estimates; `--restart` forgets finished stages but keeps downloads and data. See [docs/PC_TRAINING.md](../docs/PC_TRAINING.md).
+Runs every stage on an NVIDIA GPU computer and skips finished stages on a rerun. `--plan` prints the settings and time estimates; `--restart` forgets finished stages but keeps downloads and data. How the published models were built with it: [docs/TRAINING.md](../docs/TRAINING.md#how-the-published-models-were-built).
 
 ```
 python -m ember.fetch_release --size pro            # newest ember-pro-YYYYMMDD release: download, check, ollama create
