@@ -674,7 +674,7 @@ function shorten(text: string, max = 300): string {
 export const LOCAL_CHAT_FREQUENCY_PENALTY = 0.3;
 
 /** A server on this computer: localhost, 127.x or ::1. */
-function isLoopbackUrl(url: string): boolean {
+export function isLoopbackUrl(url: string): boolean {
   try {
     const host = new URL(url).hostname.replace(/^\[|\]$/g, "").toLowerCase();
     return host === "localhost" || host === "::1" || /^127\./.test(host);

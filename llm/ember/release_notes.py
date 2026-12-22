@@ -68,8 +68,9 @@ def notes(meta: dict, scores: dict | None) -> str:
              "## Run it", "",
              f"- **In the Ember terminal:** run `scripts\\Ember-Terminal.cmd` (Windows) or `scripts/ember-terminal.sh`, "
              f"type `/model` and pick `{name}`. The terminal downloads this release and checks every file's SHA-256.",
-             f"- **By hand:** from the repository's `llm` folder, `python -m ember.fetch_release --size {size}`, then "
-             f"`ollama run {name} --think=false`.", ""]
+             f"- **By hand:** from the repository's `llm` folder, `py -3 -m ember.fetch_release --size {size}` on Windows "
+             f"(Python from https://www.python.org/downloads/) or `python3 -m ember.fetch_release --size {size}` on "
+             f"macOS and Linux, then `ollama run {name} --think=false`.", ""]
     if scores:
         lines += [f"## Scores on {scores['examples']} held-out tests", "",
                   "Ember and its plain base model answer the same test examples, none of which was used in training.",

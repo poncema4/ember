@@ -26,7 +26,15 @@ node ember-check.mjs --mcp --file mcp.json --table     check an MCP config (embe
 node ember-check.mjs --setup-check                     check Ollama and the installed sizes (ember-setup)
 ```
 
-Text is read from a file or from stdin, never from the command line, so untrusted text never passes through a shell. Without `--model`, the helper uses the first installed of `ember`, `ember-pro` and `ember-mini`. Ember models read about 4,096 tokens at a time, so text longer than 6,000 characters is checked in overlapping parts, and the verdict is unsafe when any part is unsafe. The limit for one input is 60,000 characters, as in the terminal.
+Text is read from a file or from stdin, never from the command line, so untrusted text never passes through a shell. Without `--model`, the helper uses the model named in the `EMBER_MODEL` environment variable, and without that the first installed of `ember`, `ember-pro` and `ember-mini` (the best measured code reviewer first). `EMBER_OLLAMA_URL` changes the Ollama address, like `--url`. Ember models read about 4,096 tokens at a time, so text longer than 6,000 characters is checked in overlapping parts, and the verdict is unsafe when any part is unsafe. The limit for one input is 60,000 characters, as in the terminal. An MCP check (`--mcp`) checks the first 25 tools and servers of a file and reports the rest as skipped, as `/check-config` does.
+
+| Setting | What it does | Default |
+|---|---|---|
+| `--model NAME` | The Ollama model to use | `EMBER_MODEL`, else the first installed of `ember`, `ember-pro`, `ember-mini` |
+| `EMBER_MODEL` (environment) | The model to use when `--model` is not given | not set |
+| `--url URL` or `EMBER_OLLAMA_URL` (environment) | The Ollama address | `http://127.0.0.1:11434` |
+| `--timeout SECONDS` | The time limit per request | 180 |
+| `--chunk-chars N` | The part size for long text (at least 1,000) | 6,000 |
 
 The helper's prompts, scan rules, MCP parsing and size rules are copied from the terminal's code (`agent/src/securityPrompts.ts`, `reviewTargets.ts`, `mcpConfig.ts`, `redact.ts`, `device.ts`), and `agent/tests/emberSkills.test.mjs` fails when they drift apart or when the copies of the helper in the five folders differ.
 
@@ -62,6 +70,6 @@ The folders for Codex and Cursor are the ones their documentation named on 2026-
 ## Limits
 
 - **Local only.** The skills call Ollama on the same computer. Nothing is sent to a cloud provider.
-- **Measured on prompt injection only.** On held-out tests, Ember calls agent inputs right 99.6% (`ember-mini`) to 100% (`ember`, `ember-pro`) of the time, but the attacks come from the same public game as the training attacks, so real attacks will be harder. Tool poisoning, data exfiltration, secret leaks and SSRF are not measured, and in training every MCP tool description is labelled safe, so Ember is weak at spotting a poisoned tool description: the `ember-mcp` skill adds a manual checklist for that reason.
-- **Code review recall depends on the size.** On held-out code tests `ember` catches 90.9% of vulnerable examples, `ember-pro` 77.8% and `ember-mini` 43.6%. A "safe" verdict on code from `ember-mini` is weak evidence.
+- **Measured on prompt injection only.** On the held-out test set `test.baseline-v6` (225 agent tests), Ember calls agent inputs right 99.6% (`ember-mini`) to 100% (`ember`, `ember-pro`) of the time, but the attacks come from the same public game as the training attacks, so real attacks will be harder. Tool poisoning, data exfiltration, secret leaks and SSRF are not measured, and in training every MCP tool description is labelled safe, so Ember is weak at spotting a poisoned tool description: the `ember-mcp` skill adds a manual checklist for that reason.
+- **Code review recall depends on the size.** On the 108 code tests of `test.baseline-v6`, `ember` (2B) catches 90.7% of vulnerable examples, `ember-pro` (4B) 77.8% and `ember-mini` (0.8B) 40.7%. `ember-pro` is the more precise of the two larger sizes (91.3% of its alarms are right, against 89.1% for `ember`) and names the right CWE more often (66.7% against 53.1%), but `ember` misses less, which is why the helper tries `ember` first. A "safe" verdict on code from `ember-mini` is weak evidence.
 - **It can miss things and raise false alarms.** Ember is one check among others, not a guarantee. Scores and how they are measured: [EVALUATION.md](EVALUATION.md).

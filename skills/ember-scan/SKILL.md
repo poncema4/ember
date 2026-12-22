@@ -64,7 +64,7 @@ node "$env:SKILL_DIR\ember-check.mjs" --scan .\my-project --table
 
 Leave out `--table` for JSON with every finding of every file (`files[].findings`: category, severity, evidence, fix), the `skipped` counts and `errors`. Use the JSON when you need the evidence and fixes; show the table to the user.
 
-Each file is one or more model calls, so a 25-file scan on a laptop CPU can take several minutes. Run it in the background if your tools allow, and do not start two scans at once. `--model NAME` picks a model (default: the first installed of `ember`, `ember-pro`, `ember-mini`), `--timeout SECONDS` sets the limit per request (default 180).
+Each file is one or more model calls, so a 25-file scan on a laptop CPU can take several minutes. Run it in the background if your tools allow, and do not start two scans at once. `--model NAME` picks a model (default: the `EMBER_MODEL` environment variable, else the first installed of `ember`, `ember-pro`, `ember-mini`), `--timeout SECONDS` sets the limit per request (default 180).
 
 | Exit code | Meaning |
 |---|---|
@@ -81,7 +81,7 @@ Each file is one or more model calls, so a 25-file scan on a laptop CPU can take
 
 ## How good it is
 
-Per-file results are the same as the `ember-review` skill: on held-out code-review tests, `ember` (2B) catches 90.9% of vulnerable examples, `ember-pro` (4B) 77.8% and `ember-mini` (0.8B) 43.6%, with 96.2%, 91.3% and 85.7% of their alarms right. Sources: docs/EVALUATION.md, results/scores/ and the release notes in the Ember repository. Prefer `ember` or `ember-pro` for scans when the computer can run them.
+Per-file results are the same as the `ember-review` skill: on the 108 code tests of the held-out test set `test.baseline-v6`, `ember` (2B) catches 90.7% of vulnerable examples, `ember-pro` (4B) 77.8% and `ember-mini` (0.8B) 40.7%, with 89.1%, 91.3% and 81.5% of their alarms right. Sources: docs/EVALUATION.md and results/scores/ in the Ember repository. Prefer `ember` or `ember-pro` for scans when the computer can run them.
 
 ## Install this skill
 

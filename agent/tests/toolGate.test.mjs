@@ -18,6 +18,7 @@ import {
   executeTool,
   needsConfirmation,
   runCommand,
+  shellCommand,
   shellTimeoutMs,
   shellToolResult,
   toolDefinitions,
@@ -106,7 +107,7 @@ test("gate: write_file and run_shell need a yes; read-only tools run without ask
 
 test("gate: the prompt shows the exact command, or the path plus a short preview", () => {
   const cmd = describeToolCall("run_shell", { command: "Remove-Item -Recurse C:\\important" });
-  assert.match(cmd.title, /PowerShell command/);
+  assert.match(cmd.title, process.platform === "win32" ? /PowerShell command/ : /shell command/);
   assert.equal(cmd.body, "Remove-Item -Recurse C:\\important");
   const long = Array.from({ length: 50 }, (_, i) => `line ${i}`).join("\n");
   const w = describeToolCall("write_file", { path: "src/a.ts", content: long });
@@ -117,6 +118,18 @@ test("gate: the prompt shows the exact command, or the path plus a short preview
   const desc = toolDefinitions.find((t) => t.name === "run_shell").description;
   assert.match(desc, /approve/);
   assert.match(desc, /denied by user/);
+});
+
+test("run_shell uses PowerShell on Windows and /bin/sh -c on macOS and Linux", () => {
+  assert.deepEqual(shellCommand("dir", "win32"), {
+    file: "powershell.exe",
+    args: ["-NoLogo", "-NonInteractive", "-Command", "dir"],
+    name: "PowerShell",
+  });
+  for (const platform of ["darwin", "linux"]) {
+    assert.deepEqual(shellCommand("ls -la", platform), { file: "/bin/sh", args: ["-c", "ls -la"], name: "shell" });
+  }
+  assert.match(toolDefinitions.find((t) => t.name === "run_shell").description, /PowerShell on Windows, sh on macOS and Linux/);
 });
 
 test("openai provider: a denied write_file returns 'denied by user' to the model and writes nothing", async () => {

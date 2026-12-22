@@ -15,8 +15,11 @@ Each file is the output of `python -m ember.evaluate`: per job (`code`, `agent`)
 | `2026-12-21_ember-mini_test-v2.json` | Ember Mini | `test.baseline-v2` (335 tests) |
 | `2026-12-21_ember-mini_test-v3.json` | Ember Mini | `test.baseline-v3` (335 tests; advice comments stripped from 2 code inputs) |
 | `2026-12-21_ember-pro_test-v6.json` | Ember Pro and plain `qwen3.5:4b`, scored on the PC during the build | `test.baseline-v6` (333 tests) |
+| `2026-12-21_ember-mini_test-v6.json` | Ember Mini | `test.baseline-v6` (333 tests) |
+| `2026-12-21_ember_test-v6.json` | Ember (2B) | `test.baseline-v6` (333 tests) |
+| `2026-12-21_qwen3.5-0.8b_test-v6.json` | plain `qwen3.5:0.8b` | `test.baseline-v6` (333 tests) |
 
-Ember Mini scores the same on v2 and v3.
+Ember Mini scores the same on v2 and v3. `test.baseline-v6` is the current test set; the score table in the main README comes from its files.
 
 ## Training logs (`training/`)
 

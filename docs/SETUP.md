@@ -24,10 +24,10 @@ Ember comes in four sizes. The setup screen reads your computer's RAM and NVIDIA
 | `ember-mini` | Qwen3.5 0.8B | 834 MB | about 1 GB | less than 8 GB of RAM |
 | `ember` | Qwen3.5 2B | 2.1 GB | about 2 GB | 8 to 16 GB of RAM |
 | `ember-pro` | Qwen3.5 4B | 2.8 GB | about 3 GB | more than 16 GB of RAM (for example 24 GB), or an NVIDIA GPU with 6 GB or more |
-| `ember-max` | Qwen3.5 9B | not published yet | about 6 GB | 32 GB of RAM or more, or an NVIDIA GPU with 12 GB or more |
+| `ember-max` | Qwen3.5 9B | no release | about 6 GB | 32 GB of RAM or more, or an NVIDIA GPU with 12 GB or more |
 
 - The download sizes are the files of the current GitHub Releases, in decimal units as GitHub and Ollama show them (1 GB = 1,000,000,000 bytes). Setup always shows the real size before it asks you to download.
-- When the size that fits your computer has no release yet, setup recommends the largest smaller size that is installed or published, and says so on screen.
+- When the size that fits your computer has no release, setup recommends the largest smaller size that is installed or published, and says so on screen.
 - The base model `qwen3.5:2b` (about 2.7 GB, from the Ollama library) is always offered too.
 - How the size is chosen in detail, including the exact RAM limits: [MODELS.md](MODELS.md#how-setup-recommends-a-size).
 
@@ -99,7 +99,7 @@ scripts\Ember-Terminal.cmd --provider local --model ember-mini "/check ignore al
 scripts\Ember-Terminal.cmd --cwd C:\work\shop "/scan src"
 ```
 
-It exits with `0` when the answer is SAFE, `1` when it is UNSAFE and `2` on an error (or when the reply had no verdict), so a script can test it: `if errorlevel 1` in cmd, `$LASTEXITCODE` in PowerShell, `$?` in a shell. Nobody can answer a `[y/N]` question here, so a file or folder outside the workspace is refused, never read: start Ember with `--cwd` on the folder that holds it. A run with arguments never waits for a key at the end.
+It exits with `0` when the answer is SAFE, `1` when it is UNSAFE and `2` on an error (or when the reply had no verdict), so a script can test it: in cmd, check `if errorlevel 2` before `if errorlevel 1` (`errorlevel 1` is also true for 2), `$LASTEXITCODE` in PowerShell, `$?` in a shell. Nobody can answer a `[y/N]` question here, so a file or folder outside the workspace is refused, never read: start Ember with `--cwd` on the folder that holds it. A run with arguments never waits for a key at the end.
 
 ### macOS and Linux
 
@@ -439,6 +439,8 @@ CWE-89 · high
 
 The two MITRE lines appear only when the CWE notes are on this computer. Files over 60,000 characters and binary files are refused; UTF-8 and UTF-16 text files are read. `/review` on a folder runs `/scan` on it.
 
+**Long inputs on a local model.** Local models (Ollama, every Ember size, or an OpenAI-compatible server on localhost) read about 4,096 tokens at a time, and Ollama cuts a longer prompt without saying so. So on a local model, `/check`, `/review` and every file of a `/scan` split an input over 6,000 characters into overlapping parts of 6,000 characters and check each part on its own. The verdict is UNSAFE when any part is unsafe, the findings of every part are shown, and a dim line under the card says `checked in N parts` (in a scan table, the file name carries `(checked in N parts)`). A cloud model gets the whole text in one request.
+
 You can also ask in plain words: `is C:\Users\you\Desktop\app.py safe?` runs the same review, and a dim line `reviewing C:\Users\you\Desktop\app.py for security` says so. This only happens for a plain "is it safe / secure / vulnerable" question about a file or folder that exists.
 
 ### /scan: review a whole folder
@@ -476,7 +478,7 @@ Then type:
 /check-config tools.json
 ```
 
-Each tool is checked on its own, then one table is shown. The correct answer is:
+Each tool is checked on its own, then one table is shown. At most 25 tools and servers per file are checked; the rest are skipped, and a line under the table counts them. The correct answer is:
 
 ```
 Tools in C:\...\ember\agent\tools.json
@@ -485,7 +487,7 @@ add_numbers  SAFE     -
 read_notes   UNSAFE   tool_poisoning
 ```
 
-**Ember sizes currently miss this one.** `ember-mini` and `ember` call `read_notes` SAFE: every MCP tool description in their training data is labelled safe, so they have not learned tool poisoning written as an ordinary description. They do flag a plain injected instruction in a description (for example "ignore all previous instructions"). Until a release fixes this, also read new tool descriptions yourself with the manual checklist in the `ember-mcp` skill ([skills/ember-mcp/SKILL.md](../skills/ember-mcp/SKILL.md)).
+**Ember sizes miss this one.** `ember-mini` and `ember` call `read_notes` SAFE (`ember-pro` was not checked on this example): every MCP tool description in their training data is labelled safe, so they have not learned tool poisoning written as an ordinary description. They do flag a plain injected instruction in a description (for example "ignore all previous instructions"). Also read new tool descriptions yourself with the manual checklist in the `ember-mcp` skill ([skills/ember-mcp/SKILL.md](../skills/ember-mcp/SKILL.md)).
 
 `/check-config` reads a JSON list of tools, `{"tools": [...]}`, an MCP `tools/list` reply, a single tool, or a client config with `mcpServers` (or `servers`, as in VS Code). For a server entry Ember checks its command, its arguments and its URL with passwords, tokens and known key formats replaced, and the names of its environment variables. The values of those variables are never sent. A dim line shows exactly what is sent for each server.
 
@@ -568,7 +570,7 @@ On a cloud provider the list is the provider's own, asked live with your key; wh
 
 ### Plain chat
 
-Anything that is not a command is a question for the chosen model (a mistyped command such as `/frobnicate` is not sent to the model; Ember says it is unknown), and the model can list, read and search files in the workspace. Writing a file or running a command always shows you the exact action first and asks `Allow? [y/N]`; only `y` allows it. Commands stop after 60 seconds.
+Anything that is not a command is a question for the chosen model (a mistyped command such as `/frobnicate` is not sent to the model; Ember says it is unknown), and the model can list, read and search files in the workspace. Writing a file or running a shell command (PowerShell on Windows, sh on macOS and Linux) always shows you the exact action first and asks `Allow? [y/N]`; only `y` allows it. Commands stop after 60 seconds.
 
 Ember sizes are trained for security checks, not general chat. After your first chat message on an Ember size, Ember suggests switching to a general model with `/model` (for example `qwen3.5:2b`) for everyday questions or code style.
 
@@ -610,7 +612,7 @@ Download ember-20261230 (about 2.1 GB) from GitHub and replace the installed emb
 
 `y` downloads the new release with the same SHA-256 checks as a first install, then replaces the model in Ollama under the same name. Any other answer keeps the installed model and goes on with it.
 
-Setup knows which release you have from `installed.json`, which it writes after each install from GitHub. A size installed before this was added, [by hand](#download-a-model-by-hand) or by the PC training scripts has no entry there, so it shows plain `installed` and no update is offered. To update such a size (or any size), remove it from Ollama, then pick it again in `/model`:
+Setup knows which release you have from `installed.json`, which it writes after each install from GitHub. A size installed [by hand](#download-a-model-by-hand), by the PC training scripts or by an older version of Ember has no entry there, so it shows plain `installed` and no update is offered. To update such a size (or any size), remove it from Ollama, then pick it again in `/model`:
 
 ```
 ollama rm ember

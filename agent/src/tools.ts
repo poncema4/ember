@@ -136,7 +136,13 @@ export function runCommand(
   opts: { cwd: string; timeoutMs: number; maxOutputBytes: number },
 ): Promise<CommandResult> {
   return new Promise((resolve, reject) => {
-    const child = spawn(file, args, { cwd: opts.cwd, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+    // On macOS and Linux the child leads its own process group, so a timeout can stop its children too.
+    const child = spawn(file, args, {
+      cwd: opts.cwd,
+      windowsHide: true,
+      detached: process.platform !== "win32",
+      stdio: ["ignore", "pipe", "pipe"],
+    });
     const chunks: Buffer[] = [];
     let size = 0;
     let truncated = false;
@@ -178,7 +184,27 @@ function killTree(pid: number | undefined): void {
     } catch {
       // already gone
     }
+    return;
   }
+  try {
+    process.kill(-pid, "SIGKILL");
+  } catch {
+    // already gone
+  }
+}
+
+/**
+ * The program and arguments that run one shell command: PowerShell on Windows, /bin/sh on macOS
+ * and Linux. `name` is the shell's name as the confirm question shows it.
+ */
+export function shellCommand(
+  command: string,
+  platform: NodeJS.Platform = process.platform,
+): { file: string; args: string[]; name: string } {
+  if (platform === "win32") {
+    return { file: "powershell.exe", args: ["-NoLogo", "-NonInteractive", "-Command", command], name: "PowerShell" };
+  }
+  return { file: "/bin/sh", args: ["-c", command], name: "shell" };
 }
 
 async function runShell(input: Record<string, unknown>, cwd: string): Promise<ToolResult> {
@@ -186,7 +212,8 @@ async function runShell(input: Record<string, unknown>, cwd: string): Promise<To
     throw new Error("command is required");
   }
   const timeoutMs = shellTimeoutMs();
-  const r = await runCommand("powershell.exe", ["-NoLogo", "-NonInteractive", "-Command", input.command], {
+  const shell = shellCommand(input.command);
+  const r = await runCommand(shell.file, shell.args, {
     cwd,
     timeoutMs,
     maxOutputBytes: MAX_SHELL_OUTPUT_BYTES,
@@ -252,11 +279,11 @@ export const toolDefinitions: ToolDefinition[] = [
   {
     name: "run_shell",
     description:
-      "Run a PowerShell command in the current workspace and capture stdout and stderr. NOT sandboxed: the command runs with the user's full permissions, so the user is shown the exact command and must approve it first (a denied call returns \"denied by user\"). Stopped after 60 seconds by default (EMBER_SHELL_TIMEOUT_MS); output is cut at 100 KB.",
+      "Run a shell command (PowerShell on Windows, sh on macOS and Linux) in the current workspace and capture stdout and stderr. NOT sandboxed: the command runs with the user's full permissions, so the user is shown the exact command and must approve it first (a denied call returns \"denied by user\"). Stopped after 60 seconds by default (EMBER_SHELL_TIMEOUT_MS); output is cut at 100 KB.",
     input_schema: {
       type: "object",
       properties: {
-        command: { type: "string", description: "PowerShell command to execute." },
+        command: { type: "string", description: "Shell command to execute (PowerShell on Windows, sh on macOS and Linux)." },
       },
       required: ["command"],
     },
@@ -335,7 +362,7 @@ const PREVIEW_CHARS = 600;
  */
 export function describeToolCall(name: string, input: Record<string, unknown>): { title: string; body: string } {
   if (name === "run_shell") {
-    return { title: "Run this PowerShell command?", body: String(input.command ?? "") };
+    return { title: `Run this ${shellCommand("").name} command?`, body: String(input.command ?? "") };
   }
   if (name === "write_file") {
     const content = typeof input.content === "string" ? input.content : "";

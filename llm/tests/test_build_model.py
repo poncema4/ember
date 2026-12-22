@@ -222,7 +222,8 @@ def test_score_table_and_report(tmp_path):
     heads = [l for l in text.splitlines() if l.startswith("#")]
     assert heads == ["# Ember (2B), 2026-12-22", "## Run it", "## Scores on 10 held-out tests", "## How it was built",
                      "## Notes", "## Files"]
-    assert "python -m ember.fetch_release --size ember" in text
+    assert "py -3 -m ember.fetch_release --size ember" in text
+    assert "python3 -m ember.fetch_release --size ember" in text
 
 
 def test_published_logs_and_scores_carry_no_local_paths(tmp_path):

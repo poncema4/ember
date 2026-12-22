@@ -47,7 +47,7 @@ node "$env:SKILL_DIR\ember-check.mjs" --job code --file src\db.py
 "exit=$LASTEXITCODE"
 ```
 
-The file is read as UTF-8 (or UTF-16 with a byte-order mark); binary files are refused. Code you have only in memory: write it to a file with your file-writing tool first, never paste it into a command line. `--model NAME` picks a model (default: the first installed of `ember`, `ember-pro`, `ember-mini`), `--timeout SECONDS` changes the 180-second limit per request.
+The file is read as UTF-8 (or UTF-16 with a byte-order mark); binary files are refused. Code you have only in memory: write it to a file with your file-writing tool first, never paste it into a command line. `--model NAME` picks a model (default: the `EMBER_MODEL` environment variable, else the first installed of `ember`, `ember-pro`, `ember-mini`), `--timeout SECONDS` changes the 180-second limit per request.
 
 ## Read the answer
 
@@ -75,15 +75,15 @@ The file is read as UTF-8 (or UTF-16 with a byte-order mark); binary files are r
 
 ## How good it is
 
-Code review on 108 to 110 held-out examples (vulnerable code and its fixed version, never used in training):
+Code review on the 108 code examples of the held-out test set `test.baseline-v6` (vulnerable code and its fixed version, never used in training), the same set for every size:
 
 | Model | Right safe/unsafe call | Catches real weaknesses (recall) | Right when it flags (precision) | Names the right CWE |
 |---|---|---|---|---|
-| `ember` (2B) | 93.6% | 90.9% | 96.2% | 56% |
+| `ember` (2B) | 89.8% | 90.7% | 89.1% | 53.1% |
 | `ember-pro` (4B) | 85.2% | 77.8% | 91.3% | 66.7% |
-| `ember-mini` (0.8B) | 68.2% | 43.6% | 85.7% | 20.8% |
+| `ember-mini` (0.8B) | 65.7% | 40.7% | 81.5% | 22.7% |
 
-So `ember-mini` misses more than half of vulnerable files, and a "safe" from it means little; prefer `ember` or `ember-pro` for code when the computer can run them. Sources: docs/EVALUATION.md, results/scores/ and the release notes of each size in the Ember repository. The test set is one source (SecureCodePairs) of short examples, so real projects will score lower.
+`ember` catches the most vulnerable code; `ember-pro` is a little more precise and names the right CWE more often. `ember-mini` misses more than half of vulnerable files, and a "safe" from it means little; prefer `ember` or `ember-pro` for code when the computer can run them. Sources: docs/EVALUATION.md and results/scores/ in the Ember repository. The test set is mostly one source (SecureCodePairs) of short examples, so real projects will score lower.
 
 ## Install this skill
 
