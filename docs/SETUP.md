@@ -176,20 +176,19 @@ Do that and press `r`. If Ollama runs on another computer, set `OLLAMA_BASE_URL`
 
 ```
 This computer: 16 GB RAM, no NVIDIA GPU -> ember (2B). 16 GB of RAM runs ember (2B, about 2 GB to run) comfortably.
-Coming soon: ember-max (9B).
 Installed models start right away. Others need a download first (you will be asked).
 
  1. ember-mini · Ember 0.8B, not installed: download about 834 MB from GitHub?
  2. ember · recommended for this computer, 2B, not installed: download about 2.1 GB from GitHub?
  3. ember-pro · Ember 4B, not installed: download about 2.8 GB from GitHub?
- 4. qwen3.5:2b · base model, not installed: download about 2.7 GB?
- 5. Type another model name (for example qwen3:4b)
+ 4. ember-max · Ember 9B, not installed: download about 5.8 GB from GitHub?
+ 5. qwen3.5:2b · base model, not installed: download about 2.7 GB?
+ 6. Type another model name (for example qwen3:4b)
 ```
 
 - The list is always in the same order: the Ember sizes from smallest to largest (`ember-mini`, `ember`, `ember-pro`, `ember-max`), then the plain Qwen3.5 base models, then any other model you have in Ollama.
 - The cursor starts on the entry marked `recommended for this computer`; press Enter to take it unless you have a reason not to.
 - Models you already have show `installed` and start straight away. An Ember size that setup installed and that has a newer release on GitHub shows `installed, update available (download about 2.1 GB from GitHub)?` instead ([Update a model](#update-a-model)).
-- "Coming soon" sizes have no release yet and cannot be picked.
 - If GitHub could not be reached, the list says so and shows only the Ember sizes already on this computer.
 - "Type another model name" takes any model from the Ollama library (https://ollama.com/library). Embedding-only models are never listed, since they cannot answer.
 - If only a little RAM is free, a line says `Only 1.5 GB of RAM is free right now; closing other apps helps.`
